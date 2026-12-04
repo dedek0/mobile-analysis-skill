@@ -32,6 +32,8 @@ The gate has hard rules:
 ```
 `<slug>` = a short kebab-case identifier for this engagement (app name + date is fine). Everything below writes into `engagement-<slug>/` relative to the current working directory. Keep the `Authorization:` line a bare enum value (`own-app`, `engagement` or `ctf`) — downstream tooling parses it.
 
+Recording it is script-driven, not hand-rolled: `python3 "$TOOLKIT_DIR/scripts/orchestrate.py" authorize engagement-<slug>/ --basis <own-app|engagement|ctf> --target <app> --detail "<verbatim quote>" [--in-scope ...] [--out-of-scope ...] [--destructive "<what, on which device, and the user's confirmation>"]`. Writing the file by hand is the fallback, not the default. Every mutating orchestrator command — `claim`, `dedup`, `under-review`, `decide`, `consolidate` — refuses to run without a valid `scope.md`, and `validate` counts its absence as an error. Read-only `status`/`next` still work on a half-set-up engagement.
+
 This mirrors the reference material's own stance: `advanced-attacks.md` frames every check as "test your own app for exposure," and the parent system instructions require clear authorization context for dual-use security testing. This skill is read-and-report by design: specialist agents get `Read, Grep, Glob, Bash` for inspection/instrumentation, never blanket `Edit` on the target's source, and nothing here attempts to weaponize a finding beyond what's needed to prove it's real.
 
 ## Step 0b: Gates for destructive actions and target identity (mandatory)
@@ -39,7 +41,7 @@ This mirrors the reference material's own stance: `advanced-attacks.md` frames e
 These two rules apply to every phase, whatever tooling or extension is in use.
 
 **Destructive actions.** Any action that changes the state of the device or the target app beyond observation is destructive. Examples: uninstalling or reinstalling the app, clearing its data, replacing its signature, writing to its storage, or triggering a repackaged build. A destructive action runs only when all of these hold:
-1. The user has confirmed it in this session, and the confirmation is recorded in `engagement-<slug>/scope.md` (add a line `Destructive actions authorized: <what, on which device, and the user's confirmation>`).
+1. The user has confirmed it in this session, and the confirmation is recorded in `engagement-<slug>/scope.md` (record it as part of `orchestrate.py authorize --destructive "<what, on which device, and the user's confirmation>"`, or add the line `Destructive actions authorized: <what, on which device, and the user's confirmation>` by hand).
 2. The device is recorded as disposable or a test device in `target-profile.md`.
 3. If the tool offers a two-step confirmation, both steps are completed. Never pass a confirmation token that was not produced in the same session.
 

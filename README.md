@@ -179,6 +179,7 @@ The LLM still spawns the subagents (only a live harness can do that). Everything
 ### Deterministic orchestrator (`scripts/orchestrate.py`)
 
 ```bash
+python3 scripts/orchestrate.py authorize engagement-<slug>/ --basis own-app --target <app> --detail "<the user's words>"   # record Step 0
 python3 scripts/orchestrate.py status      engagement-<slug>/                 # pipeline state + panel queue
 python3 scripts/orchestrate.py claim       engagement-<slug>/ AND-ADV --count 10 --agent network-backend-auditor
 python3 scripts/orchestrate.py dedup       engagement-<slug>/                 # merge candidates by fingerprint
@@ -189,6 +190,8 @@ python3 scripts/orchestrate.py consolidate engagement-<slug>/ <finding_id>   # p
 python3 scripts/orchestrate.py validate    engagement-<slug>/                 # pipeline invariants
 python3 scripts/orchestrate.py --self-test                                    # decision-rule self-tests
 ```
+
+`authorize` writes the Step 0 record (`scope.md`); the mutating commands (`claim`, `dedup`, `under-review`, `decide`, `consolidate`) refuse to run without a valid one — `status` and `next` are read-only and exempt — and `validate` counts a missing or invalid record as a problem.
 
 `decide` reads the structured verdicts the agents wrote:
 
@@ -341,7 +344,7 @@ I want to see how many of the known-intentional bugs get confirmed vs. flagged p
 
 **This toolkit performs real security testing techniques**: static decompilation, taint analysis, Frida/objection instrumentation, SSL-pinning bypass, exported-component fuzzing, root/jailbreak-detection bypass. Used correctly, that's exactly what a mobile security audit, bug-bounty submission, or MASVS assessment requires. Used against a target you don't have the right to test, the same techniques are unauthorized access.
 
-`SKILL.md`'s **Step 0** makes this a hard gate: the skill will not proceed past recon until the session can state, in its own words, that the target is (1) an app the user owns or is the assigned security engineer for, (2) covered by a documented pentest/bug-bounty engagement, or (3) a deliberately vulnerable CTF/training target. If you're adapting this for a formal engagement, keep `scope.md` as your authorization record.
+`SKILL.md`'s **Step 0** makes this a hard gate: the skill will not proceed past recon until the user has stated, in this session, that the target is (1) an app the user owns or is the assigned security engineer for, (2) covered by a documented pentest/bug-bounty engagement, or (3) a deliberately vulnerable CTF/training target. The gate is enforced in code, not only in prose: `orchestrate.py authorize` records the user's own words in `scope.md`, every mutating pipeline command refuses to run without that record, and `orchestrate.py validate` flags its absence. If you're adapting this for a formal engagement, keep `scope.md` as your authorization record.
 
 What this toolkit deliberately **will not** do, by design: weaponize a confirmed finding beyond what's needed to prove it (no malware payloads, no mass-exploitation tooling), bypass anti-abuse controls on infrastructure the user doesn't own/control, or report a finding as Confirmed without the adversarial panel actually trying to break it first.
 
