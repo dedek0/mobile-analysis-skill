@@ -5,6 +5,7 @@ The LLM still spawns the specialist/prosecutor/skeptic subagents (only a live
 harness can do that), but this script owns everything that can be made
 deterministic and is currently left to the orchestrating model's memory:
 
+* ``authorize``     — record the Step 0 authorization gate (writes ``scope.md``);
 * ``status``        — print the pipeline state of an engagement;
 * ``dedup``         — merge candidate findings that share a fingerprint;
 * ``under-review``  — flip ``candidate`` -> ``under-review`` atomically;
@@ -49,6 +50,7 @@ import json
 import re
 import sys
 import tempfile
+from datetime import date
 from pathlib import Path
 
 try:
@@ -62,6 +64,9 @@ from validate_findings import fingerprint  # noqa: E402  (single source of truth
 TERMINAL = {"confirmed", "potential", "informational", "false-positive"}
 SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
 SEVERITIES = set(SEVERITY_RANK)
+
+# Authorization bases accepted in a scope.md `Authorization:` line (SKILL.md Step 0)
+AUTH_BASES = {"own-app", "engagement", "ctf"}
 
 
 # --------------------------------------------------------------------------- #
@@ -101,6 +106,48 @@ def save_findings(engagement: Path, records: list[dict]) -> None:
 
 def prosecutor_json(engagement: Path, fid: str) -> Path:
     return engagement / "exploitation" / f"{fid}.prosecutor.json"
+
+
+# --------------------------------------------------------------------------- #
+# authorization record (SKILL.md Step 0)
+# --------------------------------------------------------------------------- #
+
+def scope_path(engagement: Path) -> Path:
+    return engagement / "scope.md"
+
+
+def parse_scope(engagement: Path) -> dict[str, str] | None:
+    """Return the '- Key: value' fields of scope.md, or None if absent."""
+    path = scope_path(engagement)
+    if not path.exists():
+        return None
+    fields: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        match = re.match(r"^-\s*([^:]+):\s*(.*)$", line)
+        if match:
+            fields[match.group(1).strip().lower()] = match.group(2).strip()
+    return fields
+
+
+def scope_basis(fields: dict[str, str] | None) -> str | None:
+    """Return the authorization basis if the record is present and valid."""
+    if not fields:
+        return None
+    basis = fields.get("authorization", "").strip().lower()
+    return basis if basis in AUTH_BASES else None
+
+
+def ensure_authorized(engagement: Path, action: str) -> str:
+    """Refuse `action` without a valid Step 0 authorization record."""
+    basis = scope_basis(parse_scope(engagement))
+    if basis is None:
+        raise SystemExit(
+            f"error: refusing to {action}: no valid authorization record in {engagement}/scope.md\n"
+            "  SKILL.md Step 0 requires the user's own words recorded before any pipeline write.\n"
+            "  Fix: python3 scripts/orchestrate.py authorize <engagement-dir>/ "
+            "--basis <own-app|engagement|ctf> --target <app> --detail '<verbatim quote of what the user said>'"
+        )
+    return basis
 
 
 def prosecutor_md(engagement: Path, fid: str) -> Path:
@@ -150,6 +197,32 @@ def panel_progress(engagement: Path, rec: dict) -> dict:
 # commands
 # --------------------------------------------------------------------------- #
 
+def cmd_authorize(args: argparse.Namespace) -> int:
+    """Record the Step 0 authorization gate: write scope.md, never silently rewrite it."""
+    engagement = args.engagement.resolve()
+    path = scope_path(engagement)
+    if path.exists() and not args.force:
+        raise SystemExit(
+            f"error: {path} already exists; an authorization record is not silently rewritten.\n"
+            "  Correcting a mistake? re-run with --force."
+        )
+    engagement.mkdir(parents=True, exist_ok=True)
+    lines = [
+        "# Scope",
+        f"- Target: {args.target}",
+        f"- Authorization: {args.basis}",
+        f"- Basis (user's words): \"{args.detail}\"",
+        f"- In scope: {args.in_scope or '(not stated)'}",
+        f"- Out of scope: {args.out_of_scope or '(not stated)'}",
+        f"- Date: {date.today().isoformat()}",
+    ]
+    if args.destructive:
+        lines.append(f"- Destructive actions authorized: {args.destructive}")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"wrote {path} (basis={args.basis}, target={args.target})")
+    return 0
+
+
 def cmd_status(args: argparse.Namespace) -> int:
     engagement = args.engagement.resolve()
     records, warnings = load_findings(engagement)
@@ -194,6 +267,7 @@ def cmd_status(args: argparse.Namespace) -> int:
 
 def cmd_dedup(args: argparse.Namespace) -> int:
     engagement = args.engagement.resolve()
+    ensure_authorized(engagement, "merge candidate findings")
     records, warnings = load_findings(engagement)
     for w in warnings:
         print(f"warning: {w}", file=sys.stderr)
@@ -236,6 +310,7 @@ def cmd_dedup(args: argparse.Namespace) -> int:
 
 def cmd_under_review(args: argparse.Namespace) -> int:
     engagement = args.engagement.resolve()
+    ensure_authorized(engagement, "move findings to under-review")
     records, warnings = load_findings(engagement)
     for w in warnings:
         print(f"warning: {w}", file=sys.stderr)
@@ -315,6 +390,7 @@ def _claim(records: list[dict], reservations: list[dict], prefix: str, count: in
 def cmd_claim(args: argparse.Namespace) -> int:
     """Atomically reserve finding ids for a <PLATFORM>-<DOMAIN> prefix."""
     engagement = args.engagement.resolve()
+    ensure_authorized(engagement, "allocate finding ids")
     prefix = args.prefix.upper()
     if not re.match(r"^(AND|IOS|BOTH)-[A-Z0-9]{2,6}$", prefix):
         raise SystemExit(f"error: prefix must be <PLATFORM>-<DOMAIN>, e.g. AND-ADV or BOTH-OAU (got {prefix!r})")
@@ -421,6 +497,7 @@ def _decide(records: list[dict], engagement: Path, fid: str, severity_override: 
 
 def cmd_decide(args: argparse.Namespace) -> int:
     engagement = args.engagement.resolve()
+    ensure_authorized(engagement, "write a panel decision")
     records, warnings = load_findings(engagement)
     for w in warnings:
         print(f"warning: {w}", file=sys.stderr)
@@ -442,6 +519,7 @@ def cmd_decide(args: argparse.Namespace) -> int:
 
 def cmd_consolidate(args: argparse.Namespace) -> int:
     engagement = args.engagement.resolve()
+    ensure_authorized(engagement, "consolidate panel transcripts")
     fid = args.finding_id
 
     pmd = prosecutor_md(engagement, fid)
@@ -480,8 +558,15 @@ def cmd_validate(args: argparse.Namespace) -> int:
     for w in warnings:
         print(f"warning: {w}", file=sys.stderr)
 
-    seen: set[str] = set()
     problems = 0
+    if scope_basis(parse_scope(engagement)) is None:
+        print(
+            "error: no valid authorization record: scope.md is missing or its "
+            "Authorization line is not one of own-app|engagement|ctf (SKILL.md Step 0)"
+        )
+        problems += 1
+
+    seen: set[str] = set()
     for r in records:
         fid = r.get("finding_id", "?")
         status = r.get("status")
@@ -595,6 +680,76 @@ def run_self_test() -> int:
     if not ok:
         failures += 1
 
+    # authorization-gate self-tests
+    with tempfile.TemporaryDirectory() as tmp:
+        eng = Path(tmp) / "engagement-auth"
+        args = argparse.Namespace(
+            engagement=eng, basis="own-app", target="com.example.app",
+            detail="I own this app, it is my team's production build",
+            in_scope=None, out_of_scope=None, destructive=None, force=False,
+        )
+        cmd_authorize(args)
+        fields = parse_scope(eng)
+        ok = fields is not None and fields.get("target") == "com.example.app" \
+            and scope_basis(fields) == "own-app"
+        print(f"self-test [{'ok' if ok else 'FAIL'}] authorize writes a parseable, valid scope.md")
+        if not ok:
+            failures += 1
+
+        try:
+            cmd_authorize(args)
+            ok = False
+        except SystemExit:
+            ok = True
+        print(f"self-test [{'ok' if ok else 'FAIL'}] authorize refuses to overwrite without --force")
+        if not ok:
+            failures += 1
+
+        args.force = True
+        try:
+            cmd_authorize(args)
+            ok = scope_basis(parse_scope(eng)) == "own-app"
+        except SystemExit:
+            ok = False
+        print(f"self-test [{'ok' if ok else 'FAIL'}] authorize --force overwrites the record")
+        if not ok:
+            failures += 1
+
+        noauth = Path(tmp) / "engagement-noauth"
+        try:
+            ensure_authorized(noauth, "allocate finding ids")
+            ok = False
+        except SystemExit:
+            ok = True
+        print(f"self-test [{'ok' if ok else 'FAIL'}] guard refuses an engagement without scope.md")
+        if not ok:
+            failures += 1
+
+        badbasis = Path(tmp) / "engagement-badbasis"
+        badbasis.mkdir()
+        scope_path(badbasis).write_text(
+            "# Scope\n- Authorization: maybe\n- Target: x\n", encoding="utf-8")
+        try:
+            ensure_authorized(badbasis, "allocate finding ids")
+            ok = False
+        except SystemExit:
+            ok = True
+        print(f"self-test [{'ok' if ok else 'FAIL'}] guard refuses an invalid Authorization basis")
+        if not ok:
+            failures += 1
+
+        destr = Path(tmp) / "engagement-destr"
+        cmd_authorize(argparse.Namespace(
+            engagement=destr, basis="ctf", target="vulnapp", detail="public training target",
+            in_scope="full sweep", out_of_scope=None,
+            destructive="reinstall on emulator-5554, user confirmed this session", force=False,
+        ))
+        text = scope_path(destr).read_text(encoding="utf-8")
+        ok = "Destructive actions authorized: reinstall on emulator-5554" in text
+        print(f"self-test [{'ok' if ok else 'FAIL'}] authorize --destructive records the Step 0b line")
+        if not ok:
+            failures += 1
+
     return 1 if failures else 0
 
 
@@ -608,6 +763,24 @@ def build_parser() -> argparse.ArgumentParser:
 
     def engagement_arg(sp):
         sp.add_argument("engagement", type=Path, help="engagement-<slug>/ directory")
+
+    sp = sub.add_parser(
+        "authorize",
+        help="record the Step 0 authorization gate (writes scope.md); required by every mutating command",
+    )
+    engagement_arg(sp)
+    sp.add_argument("--basis", required=True, choices=sorted(AUTH_BASES),
+                    help="own-app | engagement | ctf")
+    sp.add_argument("--target", required=True, help="app name / package id / bundle id")
+    sp.add_argument("--detail", required=True, metavar="QUOTE",
+                    help="verbatim quote of what the user said this session")
+    sp.add_argument("--in-scope", help="what the user wants covered")
+    sp.add_argument("--out-of-scope", help="anything explicitly excluded")
+    sp.add_argument("--destructive",
+                    help="Step 0b record: what, on which device, and the user's confirmation")
+    sp.add_argument("--force", action="store_true",
+                    help="overwrite an existing authorization record (for corrections only)")
+    sp.set_defaults(func=cmd_authorize)
 
     sp = sub.add_parser("status", help="pipeline state of an engagement")
     engagement_arg(sp)
