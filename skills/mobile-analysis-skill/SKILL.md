@@ -10,21 +10,27 @@ A pipeline of specialist subagents that performs an OWASP MASTG-aligned mobile s
 
 ## Step 0: Authorization & scope (mandatory, do this before anything else)
 
-Do not run any phase of this skill, not even recon, against a target until you can state in your own words, back to the user, one of:
+Do not run any phase of this skill — not recon, not even unpacking or hashing the target artifact — until the user has stated, in this session, one of:
 1. **Own app**: the user owns this app or its source, or it's an internal app at their employer and they're the engineer/security team assigned to it.
 2. **Authorized engagement**: a pentest/bug-bounty engagement with documented scope that covers this target (ask for the scope doc or program rules if not already provided).
 3. **CTF / training target**: a deliberately vulnerable app built for practice (e.g. DVIA, InsecureBankv2, OWASP MSTG crackmes).
 
-If none of these is clearly true, stop and ask. Do not proceed on an assumption of authorization. Write a one-line record to `engagement-<slug>/scope.md`:
+The gate has hard rules:
+
+- **Obtain, don't assume.** The basis must come from the user, in this session, in their own words. If the request does not already state it, ask, then **stop and wait for the reply** — never proceed on an assumption of authorization. Use your harness's interactive question mechanism when one exists (opencode: the `question` tool; Claude Code: a plain-text question), offering exactly the three bases above as the choices.
+- **A refusal or a non-answer is final.** If the user cannot or will not state one of the three bases, do not proceed — not partially, not "just recon", not "static only". Say what would make the target authorized (ownership, an engagement scope doc, or a training target) and stop there. Reading the target's files is already touching it; never take "a quick look" first.
+- **Authorization is per target.** Clearing Step 0 for one app never covers a second app dropped into the same session. Re-run the gate for every new target, with its own engagement directory and its own `scope.md`.
+- **Record before you touch anything.** Write `engagement-<slug>/scope.md` before any artifact is opened, unpacked or hashed, quoting the user verbatim:
 ```markdown
 # Scope
 - Target: <app name / package id / bundle id>
-- Authorization: <own-app | engagement | ctf>, <one line of detail the user gave>
+- Authorization: <own-app | engagement | ctf>
+- Basis (user's words): "<verbatim quote of what the user said this session>"
 - In scope: <what the user wants covered, e.g. full MASVS sweep, or a specific concern>
 - Out of scope: <anything explicitly excluded, e.g. "don't touch the production backend, static APK only">
 - Date: <today>
 ```
-`<slug>` = a short kebab-case identifier for this engagement (app name + date is fine). Everything below writes into `engagement-<slug>/` relative to the current working directory.
+`<slug>` = a short kebab-case identifier for this engagement (app name + date is fine). Everything below writes into `engagement-<slug>/` relative to the current working directory. Keep the `Authorization:` line a bare enum value (`own-app`, `engagement` or `ctf`) — downstream tooling parses it.
 
 This mirrors the reference material's own stance: `advanced-attacks.md` frames every check as "test your own app for exposure," and the parent system instructions require clear authorization context for dual-use security testing. This skill is read-and-report by design: specialist agents get `Read, Grep, Glob, Bash` for inspection/instrumentation, never blanket `Edit` on the target's source, and nothing here attempts to weaponize a finding beyond what's needed to prove it's real.
 
