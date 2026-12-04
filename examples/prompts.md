@@ -8,7 +8,7 @@ Every example below still has to clear **Step 0** first: the skill will ask you 
 
 ## Full audits
 
-Runs the whole five-phase pipeline: recon, the relevant subset of the 13 static specialists, dynamic confirmation if a device is connected, the adversarial panel on everything that matters, and a final report.
+Runs the whole five-phase pipeline: recon, the Phase 1b stack/tooling preflight, the routed subset of the 13 static specialists, dynamic confirmation if a device is connected, the adversarial panel on everything that matters, and a final report.
 
 > Do a full mobile security audit of this APK: `/builds/app-release.apk`. I own this app, it's the production build of my own product. Give me a complete MASVS-style report.
 
@@ -17,6 +17,12 @@ Runs the whole five-phase pipeline: recon, the relevant subset of the 13 static 
 > Here's our React Native app's bundle and source. I'm the security lead, this is our own app. Run the full assessment. I especially care about anything in the Hermes bundle or AsyncStorage.
 
 > Full OWASP MASTG assessment of this Flutter app (`app-release.aab`). My own app, pre-launch review before we submit to the Play Store.
+
+**Static-only is still a full audit.** Declining live testing only disables Phase 3 — the static phases run unchanged and the report's coverage attestation shows each one as `done`:
+
+> Analyze this APK, static only — no device, no backend calls. It's my own app (staging build). I want the full static pipeline: recon, preflight, all the applicable specialists, the adversarial panel on everything it finds, and the bilingual report.
+
+> Audit our Cordova app's `assets/www` and plugin layer, static analysis only. Own app. Same full treatment minus the dynamic phase — flag anything that would need a device to confirm.
 
 ## Quick targeted checks
 

@@ -32,6 +32,7 @@ This is a hardened, restructured fork of [`harshdhamaniya/mobile-security-skill`
 - **Atomic finding-ID allocation** — `orchestrate.py claim` reserves `<PLATFORM>-<DOMAIN>-<NNN>` blocks under a file lock, so parallel specialists never collide (several share the `ADV-*` domain).
 - **`scripts/taint_engine.py`** — a deterministic taint pre-pass: **Semgrep** rules (`rules/semgrep/`) over decompiled Java/Kotlin/Swift/JS, **FlowDroid** for Android when configured, and **Hermes/React Native** support via `hbc-decompiler` (hermes-dec) plus a deterministic JS pattern extractor.
 - **`scripts/preflight.py`** — a deterministic **Phase 1b stack & tooling gate** (issue #13): fingerprints the framework from the artifact itself (Hermes/Flutter/Unity/Cordova/native, APK/AAB/IPA or decompiled dir), verifies the toolchain that stack requires and fails fast with the exact install command, and emits the routing table that decides which of the 13 static specialists are REQUIRED / RECOMMENDED / N/A. The orchestrator keeps no discretion over *which phases run* — "static only" disables Phase 3 only, and coverage (`full-audit` vs `targeted-check`) is recorded in `scope.md` by `authorize --coverage`.
+- **`references/framework-playbooks.md`** — per-stack addenda so a React Native/Flutter/Cordova/Unity target never gets a Java-only audit: where the business logic actually lives (Hermes bundle via `hbc-disassembler`, Flutter `libapp.so` snapshot, `assets/www`, IL2CPP metadata), the read order, and stack-specific checks mapped to the same STO/TNT/WEB/OAU/ADV ref IDs. Routed specialists receive the matching section alongside their primary reference.
 - **Bilingual, parity-checked reports** — English + Portuguese (BR), HTML + Markdown, with CWE and CVSS 3.1 per finding, and a `check_report_parity.py` gate that the two renderings state the same facts.
 
 It has been run end-to-end against a deliberately vulnerable training APK — see [Credits](#credits).
@@ -256,6 +257,7 @@ It writes reproducible traces to `findings/taint.jsonl` (each with rule id, refe
 | Agent | Phase | Reference doc(s) it's grounded in |
 |---|---|---|
 | [`mobile-recon-triage`](agents/mobile-recon-triage.md) | 1 | Builds the attack-surface map every other agent uses |
+| *(deterministic)* [`scripts/preflight.py`](scripts/preflight.py) | 1b | Stack fingerprint + REQUIRED-tool gate + specialist routing; cross-platform specialists additionally get the matching section of [`framework-playbooks.md`](skills/mobile-analysis-skill/references/framework-playbooks.md) (Hermes bundle, Flutter snapshot, `assets/www`, IL2CPP) |
 | [`android-manifest-auditor`](agents/android-manifest-auditor.md) | 2 | [`manifest-plist.md`](skills/mobile-analysis-skill/references/manifest-plist.md) Part A (MAN-01..21) |
 | [`ios-plist-entitlements-auditor`](agents/ios-plist-entitlements-auditor.md) | 2 | [`manifest-plist.md`](skills/mobile-analysis-skill/references/manifest-plist.md) Part B (PLS-01..18) |
 | [`storage-crypto-auditor`](agents/storage-crypto-auditor.md) | 2 | [`storage-crypto.md`](skills/mobile-analysis-skill/references/storage-crypto.md) (STO-*, CRY-*) |
@@ -299,12 +301,14 @@ mobile-analysis-skill/
 │       ├── clipboard-webview-oauth.md     # CLP/WEB/OAU/DLK checklists
 │       ├── manifest-plist.md              # MAN-*/PLS-* checklists
 │       ├── storage-crypto.md              # STO-*/CRY-* checklists
+│       ├── framework-playbooks.md         # per-stack addenda: Hermes bundle, Flutter snapshot, assets/www, IL2CPP
 │       ├── finding-schema.md              # the JSON shape every agent writes
 │       ├── severity-rating.md             # the adversarial confirmation decision rule
 │       ├── report-template.md / .html     # report skeletons (EN + PT-BR)
 │       └── report-i18n.md                 # EN / PT-BR labels, enum translations, glossary
 ├── scripts/
 │   ├── orchestrate.py                     # deterministic pipeline state machine + decision rule
+│   ├── preflight.py                       # Phase 1b stack fingerprint + tool gate + specialist routing
 │   ├── taint_engine.py                    # Semgrep / FlowDroid / Hermes taint pre-pass
 │   ├── validate_findings.py               # findings.jsonl contract check (warns only)
 │   ├── cvss31.py                          # CVSS 3.1 base score from a finding's vector
