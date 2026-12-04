@@ -26,7 +26,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cvss31  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+# Repository layout: skills/mobile-analysis-skill/references/. Installed bundle
+# layout (scripts/ copied next to SKILL.md): references/ sits right beside it.
 REFERENCES_DIR = REPO_ROOT / "skills" / "mobile-analysis-skill" / "references"
+if not REFERENCES_DIR.is_dir():
+    REFERENCES_DIR = REPO_ROOT / "references"
 
 STATUS_VALUES = {
     "candidate",

@@ -62,9 +62,11 @@ This picks up `.claude-plugin/plugin.json` (and `.claude-plugin/marketplace.json
 git clone https://github.com/dedek0/mobile-analysis-skill.git
 cd mobile-analysis-skill
 
-# Copy the skill
-mkdir -p ~/.claude/skills
-cp -r skills/mobile-analysis-skill ~/.claude/skills/
+# Copy the skill, including the helper scripts and taint rules it drives
+mkdir -p ~/.claude/skills/mobile-analysis-skill/scripts ~/.claude/skills/mobile-analysis-skill/rules
+cp -r skills/mobile-analysis-skill/. ~/.claude/skills/mobile-analysis-skill/
+cp scripts/*.py ~/.claude/skills/mobile-analysis-skill/scripts/
+cp -r rules/. ~/.claude/skills/mobile-analysis-skill/rules/
 
 # Copy the agents
 mkdir -p ~/.claude/agents
@@ -72,7 +74,9 @@ cp agents/*.md ~/.claude/agents/
 ```
 Restart Claude Code (or start a new session) so it picks up the new skill and agents. To scope this to one project instead of globally, copy into `.claude/skills/` and `.claude/agents/` inside that project's root instead of `~/.claude/`.
 
-The installer below performs the same copy, so you can use it instead of the manual commands:
+Copying only `skills/mobile-analysis-skill` is the classic broken install: the skill advertises `orchestrate.py`, `taint_engine.py` and the taint rules, but never ships them. If you see "the `scripts/` directory does not exist", that is what happened — reinstall with the commands above or with the installer.
+
+Better: the installer performs the same copy (skill + scripts + rules + agents) and then verifies the bundle is complete, so you can use it instead of the manual commands:
 
 ```bash
 python3 scripts/install.py --target claude
@@ -85,7 +89,7 @@ git clone https://github.com/dedek0/mobile-analysis-skill.git
 cd mobile-analysis-skill
 python3 scripts/install.py --target opencode
 ```
-That installs the skill into `~/.config/opencode/skills/mobile-analysis-skill/` and the 18 agents into `~/.config/opencode/agents/`, in opencode's own agent format (generated from the canonical Claude Code definitions). Start a new opencode session afterwards and the skill shows up as `mobile-analysis-skill`.
+That installs the skill into `~/.config/opencode/skills/mobile-analysis-skill/` and the 18 agents into `~/.config/opencode/agents/`, in opencode's own agent format (generated from the canonical Claude Code definitions). Each installed bundle is self-contained: `scripts/` (the six runtime helpers) and `rules/` are copied inside it, so `python3 "$SKILL_DIR/scripts/orchestrate.py" ...` works from the skill directory with no checkout in sight. Start a new opencode session afterwards and the skill shows up as `mobile-analysis-skill`.
 
 Useful variations:
 ```bash
@@ -94,17 +98,16 @@ python3 scripts/install.py --target both                                        
 python3 scripts/install.py --target opencode --dry-run                                    # preview only
 ```
 
+The installer exits non-zero if the resulting bundle is missing `SKILL.md`, `scripts/orchestrate.py`, `scripts/validate_findings.py` or `rules/semgrep/mobile-taint.yaml`, so a packaging regression fails loudly instead of producing a skill that cannot run its own pipeline.
+
 Working inside this repo itself? Nothing to install: `opencode.jsonc` points opencode at `skills/` and `.opencode/agents/` holds the opencode-native agent definitions, so `opencode` in the repo root already has the whole toolkit.
 
 ### One install, both harnesses
 
-`~/.claude/skills/` is a location opencode also reads, so copying just the skill there makes it available in Claude Code *and* opencode at once:
+`~/.claude/skills/` is a location opencode also reads, so one skill install serves both harnesses; only the agent files differ. `--target both` does the whole thing in one pass:
 
 ```bash
-mkdir -p ~/.claude/skills
-cp -r skills/mobile-analysis-skill ~/.claude/skills/   # both harnesses
-cp agents/*.md ~/.claude/agents/                        # Claude Code only
-python3 scripts/install.py --target opencode            # opencode agents only
+python3 scripts/install.py --target both   # skill (with scripts/ + rules/) + both agent sets
 ```
 
 ### Tool grants: how the two harnesses map
@@ -272,6 +275,8 @@ mobile-analysis-skill/
 ```
 
 `agents/*.md` is the single source of truth for the 18 specialists. `.opencode/agents/*.md` is generated from it by `scripts/sync_opencode_agents.py` (run it after editing an agent; `--check` fails if the generated copies drifted). Never edit the generated copies by hand.
+
+The tree above is the source checkout. An **installed** bundle is self-contained by design: `scripts/` (all runtime helpers except `install.py` and `sync_opencode_agents.py`) and `rules/` are copied next to `SKILL.md`, so the skill can drive its own pipeline without the checkout. The installer verifies this and exits non-zero if any piece is missing.
 
 ### Checking an engagement
 

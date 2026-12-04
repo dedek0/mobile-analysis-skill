@@ -333,7 +333,8 @@ def cmd_check(args: argparse.Namespace) -> int:
     fd_cmd = flowdroid_command()
     print("engine    available  notes")
     print("-------   ---------  -----")
-    print(f"semgrep   {'yes' if semgrep_ok else 'no'}        rules: rules/semgrep/mobile-taint.yaml")
+    print(f"semgrep   {'yes' if semgrep_ok else 'no'}        rules: {SEMGREP_RULES}"
+          f"{'' if SEMGREP_RULES.exists() else ' (MISSING — re-run the installer)'}")
     if fd_cmd:
         note = f"invoked as: {' '.join(fd_cmd)}"
     else:

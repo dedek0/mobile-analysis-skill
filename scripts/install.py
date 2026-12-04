@@ -15,6 +15,14 @@ under ``skills/`` can be selected with ``--skill``, or installed all at once
 with ``--all-skills``. Extra bundles may be local-only and are never copied
 into this repository by the installer.
 
+Each installed bundle is self-contained: besides SKILL.md and ``references/``,
+the installer copies the runtime helpers (``scripts/*.py``) and ``rules/`` into
+``<destination>/scripts/`` and ``<destination>/rules/``, so
+``python3 "$SKILL_DIR/scripts/orchestrate.py" ...`` works after install even
+when the repository checkout is long gone. Without this, a project-scoped or
+global install advertises the skill but the model has no ``scripts/`` to drive
+the pipeline.
+
 The opencode agent files are generated on the fly from ``agents/*.md`` (see
 ``sync_opencode_agents.py``), so the canonical Claude Code definitions stay the
 single source of truth.
@@ -43,6 +51,19 @@ from sync_opencode_agents import generate  # noqa: E402
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SKILLS_DIR = REPO_ROOT / "skills"
 DEFAULT_SKILL_ID = "mobile-analysis-skill"
+
+# Scripts that only make sense inside the repository checkout. Everything else
+# under scripts/ is a runtime helper and is copied into each installed bundle.
+INSTALLER_ONLY_SCRIPTS = {"install.py", "sync_opencode_agents.py"}
+
+
+def runtime_scripts() -> list[Path]:
+    """Return the runtime helper scripts bundled with every installed skill."""
+    return [
+        path
+        for path in sorted((REPO_ROOT / "scripts").glob("*.py"))
+        if path.name not in INSTALLER_ONLY_SCRIPTS
+    ]
 
 
 def discover_skills() -> dict[str, Path]:
@@ -112,6 +133,49 @@ def install_skill(source: Path, destination: Path, dry_run: bool) -> None:
         shutil.rmtree(destination)
     shutil.copytree(source, destination)
     print(f"  installed {source.name} -> {destination}")
+
+
+def install_toolkit(destination: Path, dry_run: bool) -> None:
+    """Copy the runtime helpers and rules into an installed skill bundle.
+
+    This is what makes the bundle self-contained: SKILL.md drives the pipeline
+    with ``python3 "$TOOLKIT_DIR/scripts/..."``, so the scripts have to live
+    next to the skill, not only in the source checkout.
+    """
+    scripts_dst = destination / "scripts"
+    rules_src = REPO_ROOT / "rules"
+    rules_dst = destination / "rules"
+
+    if dry_run:
+        for source in runtime_scripts():
+            print(f"  would copy {source.relative_to(REPO_ROOT)} -> {scripts_dst / source.name}")
+        if rules_src.is_dir():
+            print(f"  would copy {rules_src.relative_to(REPO_ROOT)} -> {rules_dst}")
+        return
+
+    scripts_dst.mkdir(parents=True, exist_ok=True)
+    for source in runtime_scripts():
+        shutil.copy2(source, scripts_dst / source.name)
+    if rules_src.is_dir():
+        if rules_dst.exists():
+            shutil.rmtree(rules_dst)
+        shutil.copytree(
+            rules_src,
+            rules_dst,
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+        )
+    print(f"  installed {len(runtime_scripts())} helper scripts + rules -> {destination}")
+
+
+def verify_install(destination: Path) -> list[str]:
+    """Return the pieces a working install must have but lacks."""
+    required = [
+        destination / "SKILL.md",
+        destination / "scripts" / "orchestrate.py",
+        destination / "scripts" / "validate_findings.py",
+        destination / "rules" / "semgrep" / "mobile-taint.yaml",
+    ]
+    return [str(path) for path in required if not path.exists()]
 
 
 def install_agents(destination: Path, harness: str, dry_run: bool) -> None:
@@ -192,9 +256,28 @@ def main() -> int:
         paths = layout[harness]
         print(f"[{harness}] scope={args.scope} skills={', '.join(name for name, _ in skills)}")
         for name, source in skills:
-            install_skill(source, paths["skills"] / name, args.dry_run)
+            destination = paths["skills"] / name
+            install_skill(source, destination, args.dry_run)
+            install_toolkit(destination, args.dry_run)
         if not args.no_agents:
             install_agents(paths["agents"], harness, args.dry_run)
+
+    if not args.dry_run:
+        incomplete = {
+            name: missing
+            for name, _ in skills
+            for harness in harnesses
+            if (missing := verify_install(layout[harness]["skills"] / name))
+        }
+        if incomplete:
+            for name, missing in incomplete.items():
+                print(f"error: incomplete install of {name}: missing {', '.join(missing)}", file=sys.stderr)
+            print(
+                "error: the skill would advertise helper scripts it does not have. "
+                "Re-run the installer from a full checkout of the repository.",
+                file=sys.stderr,
+            )
+            return 1
 
     print("\nNext: start a new session in your harness (or restart it) so it picks the changes up.")
     if "opencode" in harnesses:
