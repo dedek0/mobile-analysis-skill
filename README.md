@@ -164,7 +164,7 @@ This skill doesn't. Every finding that matters goes through `exploit-verifier-pr
 ## Architecture
 
 ```
-Phase 0  Authorization & scope                         (you, orchestrator)
+Step 0   Authorization & scope                         (you, orchestrator)
 Phase 1  Recon & triage                                  mobile-recon-triage
 Phase 1b Taint pre-pass (optional, deterministic)        scripts/taint_engine.py
 Phase 2  Static specialists (parallel, ID-scoped)        the 13 static specialists

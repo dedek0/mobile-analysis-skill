@@ -2,7 +2,7 @@
 
 Copy-paste starting points, organized by what you actually want to happen. Each one is a real prompt you could type to Claude Code or opencode once the skill is installed (see the [README](../README.md#installation)). It's plain language, not command syntax. The skill's own description is written to trigger on this kind of request automatically; you don't need to name any agent by hand.
 
-Every example below still has to clear **Step 0** first: the skill will ask you to confirm the target is your own app, a documented engagement, or a CTF/training target before it touches anything. The prompts that already state this explicitly will sail through that gate; the ones that don't will just get asked once.
+Every example below still has to clear **Step 0** first: the skill will ask you to confirm the target is your own app, a documented engagement, or a CTF/training target before it touches anything. The prompts that already state this explicitly will sail through that gate; the ones that don't will just get asked once — **per target**: authorization for one app never covers a second one dropped into the same session. Step 0 will also ask whether you want dynamic testing at all, and whether it should run over `adb` or through your harness's MCP tool servers (it lists what's available, so you can choose then or defer to the dynamic phase).
 
 **Jump to:** [Full audits](#full-audits) · [Quick targeted checks](#quick-targeted-checks) · [Confirm one finding](#confirm-one-already-found-finding) · [Framework-specific](#framework-specific-apps) · [Dynamic / device-connected](#dynamic-device-connected) · [CTF & training](#ctf--training) · [Re-test after a fix](#re-test-after-a-fix) · [Tips for better results](#tips-for-better-results)
 
@@ -94,7 +94,7 @@ Named practice targets clear Step 0 on their own.
 
 ## Tips for better results
 
-- **State your authorization up front** ("my own app," "authorized engagement, scope attached," "CTF target"); it clears Step 0 in one pass instead of a back-and-forth.
+- **State your authorization up front** ("my own app," "authorized engagement, scope attached," "CTF target"); it clears Step 0 in one pass instead of a back-and-forth. If you already know whether you want live device testing — and whether via `adb` or your harness's MCP tools — say so in the same breath; it clears the dynamic-testing question too.
 - **Say what you already know.** If you have a device connected, a prior report, a specific file/class you're worried about, or a scanner's raw finding, hand it over. The pipeline uses whatever's already true rather than re-deriving it from scratch.
 - **Name the framework if recon can't guess it from the artifact** (minified/obfuscated builds sometimes hide the tell). Saves a round-trip and gets you the right framework-specific checks in `supply-chain-framework-auditor`.
 - **Ask narrow when you mean narrow.** "Does this app pin certs?" runs in minutes. "Full audit" is thorough but takes longer. Both are legitimate asks; the skill scales to which one you actually made (see `SKILL.md`'s "Scaling to the ask").
