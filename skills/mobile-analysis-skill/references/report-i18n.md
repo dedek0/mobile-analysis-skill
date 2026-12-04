@@ -26,6 +26,11 @@ Rules:
 | `S_EXEC` | Executive summary | Sumário executivo |
 | `S_SCOPE` | Scope and authorization | Escopo e autorização |
 | `S_METHOD` | Methodology | Metodologia |
+| `S_ATTESTATION` | Coverage attestation | Attestação de cobertura |
+| `ATTESTATION_NOTE` | What actually ran, recorded by the pipeline ledger — not by prose. | O que de fato rodou, registrado pelo ledger do pipeline — não por prosa. |
+| `H_PHASE` | Phase / specialist | Fase / especialista |
+| `H_STATE` | State | Estado |
+| `H_RUN_BY` | Run by | Executado por |
 | `S_COVERAGE` | MASVS coverage | Cobertura MASVS |
 | `S_SUMMARY` | Findings summary | Resumo dos achados |
 | `S_CONFIRMED` | Confirmed findings | Achados confirmados |
@@ -102,6 +107,10 @@ Rules:
 | coverage `tested` | Tested | Testado |
 | coverage `partial` | Partial | Parcial |
 | coverage `not-tested` | Not tested | Não testado |
+| phase state `done` | done | done (não traduzir) |
+| phase state `missing` | missing | missing (não traduzir) |
+| phase state `skipped-declined` | skipped (declined by the user) | skipped (recusado pelo usuário) |
+| phase state `degraded` | degraded (tooling missing) | degraded (ferramenta ausente) |
 | priority `P1` | P1, fix now | P1, corrigir agora |
 | priority `P2` | P2, next release | P2, próxima release |
 | priority `P3` | P3, backlog | P3, backlog |
