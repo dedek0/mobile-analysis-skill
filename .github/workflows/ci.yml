@@ -20,6 +20,11 @@ jobs:
       - name: Self-test the validator
         run: python3 scripts/validate_findings.py --self-test
 
+      - name: Lint SKILL.md frontmatter (Agent Skills spec limits)
+        run: |
+          python3 scripts/install.py --lint --all-skills
+          python3 scripts/install.py --self-test
+
       - name: Self-test the orchestrator decision rule
         run: python3 scripts/orchestrate.py --self-test
 

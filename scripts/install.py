@@ -40,8 +40,10 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import re
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -178,6 +180,134 @@ def verify_install(destination: Path) -> list[str]:
     return [str(path) for path in required if not path.exists()]
 
 
+# --------------------------------------------------------------------------- #
+# SKILL.md frontmatter lint (Agent Skills spec limits)
+# --------------------------------------------------------------------------- #
+#
+# The Agent Skills specification caps `description` at 1024 characters and
+# `compatibility` at 500; `name` is max 64, lowercase alphanumerics/hyphens,
+# and must match the bundle directory. A description over the limit is
+# truncated by Claude Code (and rejected outright by claude.ai / the Skills
+# API), so a violation silently drops whatever sits at the end of the text —
+# historically the Step 0 authorization clause. Lint it, never append to it.
+
+FRONTMATTER_NAME_MAX = 64
+FRONTMATTER_DESCRIPTION_MAX = 1024
+FRONTMATTER_COMPATIBILITY_MAX = 500
+FRONTMATTER_NAME_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+
+
+def parse_frontmatter(skill_md: Path) -> dict[str, str]:
+    """Return the single-line YAML frontmatter fields of a SKILL.md."""
+    if not skill_md.is_file():
+        return {}
+    text = skill_md.read_text(encoding="utf-8")
+    if not text.startswith("---\n"):
+        return {}
+    end = text.find("\n---", 4)
+    if end == -1:
+        return {}
+    fields: dict[str, str] = {}
+    for line in text[4:end].splitlines():
+        match = re.match(r"^([A-Za-z0-9_-]+):\s*(.*)\r?$", line)
+        if match:
+            fields[match.group(1)] = match.group(2).strip()
+    return fields
+
+
+def lint_frontmatter(skill_md: Path) -> list[str]:
+    """Return Agent-Skills-spec violations for one bundle's SKILL.md."""
+    label = skill_md.parent.name
+    if not skill_md.is_file():
+        return [f"{label}: SKILL.md not found"]
+    fields = parse_frontmatter(skill_md)
+    if not fields:
+        return [f"{label}: SKILL.md has no parseable YAML frontmatter"]
+
+    problems: list[str] = []
+    name = fields.get("name", "")
+    description = fields.get("description", "")
+    compatibility = fields.get("compatibility", "")
+
+    if not name:
+        problems.append(f"{label}: frontmatter field `name` is required")
+    else:
+        if len(name) > FRONTMATTER_NAME_MAX:
+            problems.append(f"{label}: name is {len(name)} chars (max {FRONTMATTER_NAME_MAX})")
+        if not FRONTMATTER_NAME_PATTERN.match(name):
+            problems.append(f"{label}: name must be lowercase alphanumeric/hyphen, no leading/trailing/double hyphen")
+        if name != label:
+            problems.append(f"{label}: name {name!r} does not match the bundle directory name {label!r}")
+    if not description:
+        problems.append(f"{label}: frontmatter field `description` is required")
+    elif len(description) > FRONTMATTER_DESCRIPTION_MAX:
+        problems.append(f"{label}: description is {len(description)} chars (max {FRONTMATTER_DESCRIPTION_MAX})")
+    if compatibility and len(compatibility) > FRONTMATTER_COMPATIBILITY_MAX:
+        problems.append(f"{label}: compatibility is {len(compatibility)} chars (max {FRONTMATTER_COMPATIBILITY_MAX})")
+    return problems
+
+
+def lint_selected(skills: list[tuple[str, Path]]) -> list[str]:
+    """Lint the SKILL.md of each selected bundle."""
+    problems: list[str] = []
+    for _, source in skills:
+        problems.extend(lint_frontmatter(source / "SKILL.md"))
+    return problems
+
+
+def run_self_test() -> int:
+    """Self-test the frontmatter linter with in-spec and out-of-spec fixtures."""
+    failures = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+
+        good = root / "good-skill"
+        good.mkdir()
+        (good / "SKILL.md").write_text(
+            "---\nname: good-skill\ndescription: " + "x" * 1024
+            + "\ncompatibility: " + "y" * 500 + "\n---\n\nbody\n",
+            encoding="utf-8",
+        )
+        problems = lint_frontmatter(good / "SKILL.md")
+        ok = not problems
+        print(f"self-test [{'ok' if ok else 'FAIL'}] frontmatter at the spec limits passes: {problems or 'clean'}")
+        failures += 0 if ok else 1
+
+        over = root / "over-skill"
+        over.mkdir()
+        (over / "SKILL.md").write_text(
+            "---\nname: over-skill\ndescription: " + "x" * 1025 + "\n---\n\nbody\n",
+            encoding="utf-8",
+        )
+        problems = lint_frontmatter(over / "SKILL.md")
+        ok = len(problems) == 1 and "description" in problems[0]
+        print(f"self-test [{'ok' if ok else 'FAIL'}] over-limit description rejected: {problems}")
+        failures += 0 if ok else 1
+
+        badname = root / "mixed_case"
+        badname.mkdir()
+        (badname / "SKILL.md").write_text(
+            "---\nname: Mixed_Case\ndescription: fine\n---\n\nbody\n",
+            encoding="utf-8",
+        )
+        problems = lint_frontmatter(badname / "SKILL.md")
+        ok = any("name" in p for p in problems)
+        print(f"self-test [{'ok' if ok else 'FAIL'}] non-conforming name rejected: {problems}")
+        failures += 0 if ok else 1
+
+        mismatch = root / "right-dir"
+        mismatch.mkdir()
+        (mismatch / "SKILL.md").write_text(
+            "---\nname: other-name\ndescription: fine\ncompatibility: " + "z" * 501 + "\n---\n\nbody\n",
+            encoding="utf-8",
+        )
+        problems = lint_frontmatter(mismatch / "SKILL.md")
+        ok = any("does not match" in p for p in problems) and any("compatibility" in p for p in problems)
+        print(f"self-test [{'ok' if ok else 'FAIL'}] name/dir mismatch + over-limit compatibility rejected: {problems}")
+        failures += 0 if ok else 1
+    return 1 if failures else 0
+
+
 def install_agents(destination: Path, harness: str, dry_run: bool) -> None:
     """Install agent definitions in the format the target harness expects."""
     if harness == "claude":
@@ -246,9 +376,50 @@ def main() -> int:
         help="project directory for --scope project (default: this repository)",
     )
     parser.add_argument("--dry-run", action="store_true", help="show what would happen, change nothing")
+    parser.add_argument(
+        "--lint",
+        action="store_true",
+        help="lint every bundle's SKILL.md frontmatter against the Agent Skills spec limits, then exit",
+    )
+    parser.add_argument(
+        "--self-test",
+        action="store_true",
+        help="run the frontmatter linter self-tests",
+    )
     args = parser.parse_args()
 
+    if args.self_test:
+        return run_self_test()
+
     skills = resolve_skills(args.skill, args.all_skills)
+
+    if args.lint:
+        available = discover_skills()
+        names = sorted(available) if args.all_skills else [name for name, _ in skills]
+        problems: list[str] = []
+        for name in names:
+            problems.extend(lint_frontmatter(available[name] / "SKILL.md"))
+        for problem in problems:
+            print(f"error: {problem}", file=sys.stderr)
+        if problems:
+            return 1
+        print(f"[ok] frontmatter of {', '.join(names)} within Agent Skills spec limits")
+        return 0
+
+    # Fail fast: never copy a bundle whose SKILL.md violates the spec limits
+    # (an over-limit description gets truncated by Claude Code and rejected by
+    # claude.ai / the Skills API, silently dropping the end of the text).
+    lint_problems = lint_selected(skills)
+    if lint_problems:
+        for problem in lint_problems:
+            print(f"error: {problem}", file=sys.stderr)
+        print(
+            "error: refusing to install bundles whose SKILL.md violates the Agent Skills spec. "
+            "Fix the frontmatter and re-run.",
+            file=sys.stderr,
+        )
+        return 1
+
     layout = targets(args.scope, args.project, Path.home())
     harnesses = ["claude", "opencode"] if args.target == "both" else [args.target]
 
