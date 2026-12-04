@@ -21,7 +21,7 @@ It covers Android and iOS manifest/plist/entitlements, local storage and cryptog
 
 > **This is a dual-use security tool. Read [Authorization & Legal](#authorization--legal) before running it against anything.**
 
-**Jump to:** [Installation](#installation) · [Recommended tools](#recommended-tools-put-these-on-path) · [Why the adversarial panel](#why-the-adversarial-panel) · [Architecture](#architecture) · [Agent roster](#agent-roster) · [Usage](#usage) · [FAQ](#faq) · [Authorization & Legal](#authorization--legal) · [Credits](#credits)
+**Jump to:** [Installation](#installation) · [Requirements](#requirements-install-before-running) · [Why the adversarial panel](#why-the-adversarial-panel) · [Architecture](#architecture) · [Agent roster](#agent-roster) · [Usage](#usage) · [FAQ](#faq) · [Authorization & Legal](#authorization--legal) · [Credits](#credits)
 
 ## What this fork changes
 
@@ -31,6 +31,7 @@ This is a hardened, restructured fork of [`harshdhamaniya/mobile-security-skill`
 - **Structured panel verdicts** — the prosecutor writes `<id>.prosecutor.json`, each skeptic writes `<id>.skeptic-<label>.json`, and `orchestrate.py decide` aggregates them by *evidence primacy* (any single well-evidenced `refuted` wins, regardless of vote count).
 - **Atomic finding-ID allocation** — `orchestrate.py claim` reserves `<PLATFORM>-<DOMAIN>-<NNN>` blocks under a file lock, so parallel specialists never collide (several share the `ADV-*` domain).
 - **`scripts/taint_engine.py`** — a deterministic taint pre-pass: **Semgrep** rules (`rules/semgrep/`) over decompiled Java/Kotlin/Swift/JS, **FlowDroid** for Android when configured, and **Hermes/React Native** support via `hbc-decompiler` (hermes-dec) plus a deterministic JS pattern extractor.
+- **`scripts/preflight.py`** — a deterministic **Phase 1b stack & tooling gate** (issue #13): fingerprints the framework from the artifact itself (Hermes/Flutter/Unity/Cordova/native, APK/AAB/IPA or decompiled dir), verifies the toolchain that stack requires and fails fast with the exact install command, and emits the routing table that decides which of the 13 static specialists are REQUIRED / RECOMMENDED / N/A. The orchestrator keeps no discretion over *which phases run* — "static only" disables Phase 3 only, and coverage (`full-audit` vs `targeted-check`) is recorded in `scope.md` by `authorize --coverage`.
 - **Bilingual, parity-checked reports** — English + Portuguese (BR), HTML + Markdown, with CWE and CVSS 3.1 per finding, and a `check_report_parity.py` gate that the two renderings state the same facts.
 
 It has been run end-to-end against a deliberately vulnerable training APK — see [Credits](#credits).
@@ -123,26 +124,56 @@ Claude Code agents declare an allowlist of tools (`tools: Read, Grep, Glob, Bash
 | `Write` | `edit` allow | opencode's `edit` action also covers `write`/`patch`, so a Claude Code grant of "Write but not Edit" cannot be expressed exactly; the "never modify the target source" rule stays in the agent body |
 | not granted | `webfetch`, `websearch`, `subagent`, `question` deny | keeps the grant equivalent to Claude Code's |
 
-## Recommended tools (put these on `PATH`)
+## Requirements (install before running)
 
-None of these are strictly required — every agent degrades gracefully and tells you plainly what it could not check because a tool was missing, rather than silently skipping it. But the toolkit is dramatically more effective with them installed and on `PATH`:
+The pipeline **fails fast** on a missing tool instead of silently degrading: `scripts/preflight.py` fingerprints the target's stack and refuses to continue (exit code 1, with the exact install command) when a tool that stack requires is not on `PATH`. Run it as your first step after authorization:
 
-| Tool | Used for | Notes |
+```bash
+python3 scripts/preflight.py path/to/app.apk --engagement engagement-myapp/ --dynamic none
+python3 scripts/preflight.py path/to/app.ipa --engagement engagement-myapp/ --dynamic adb
+python3 scripts/preflight.py path/to/app.apk --allow-missing   # deliberately degraded run (recorded in the report)
+```
+
+`--dynamic` mirrors the Step 0 decision: with `none`, no device tooling is required; with `adb`/`adb+mcp`, the dynamic trio below becomes REQUIRED.
+
+### Always required (any Android target)
+
+| Tool | Used for | Install |
 |---|---|---|
-| `apktool` | Decode the APK: manifest, resources, smali | Android |
-| `jadx` | Decompile DEX → Java/Kotlin | Android; feed its output to the taint engine |
-| `aapt2` / `aapt` | Inspect the binary manifest, badging, package/version | Android |
-| `apksigner` | Verify signing scheme, cert SHA-256, debug vs release | Android |
-| `adb` | Dynamic phase (`run-as`, intents, provider queries, logcat) | Android; required only for Phase 3 |
-| **`hbc-decompiler`** / `hbc-disassembler` | Decompile **Hermes** bundles (`assets/index.android.bundle`) to pseudo-JS | **React Native**; part of `hermes-dec` |
-| `semgrep` | Deterministic taint pre-pass over decompiled source | `taint_engine.py scan`; rules in `rules/semgrep/` |
-| **FlowDroid** (`soot-infoflow-cmd` jar) | Sound interprocedural taint for Android | Set `FLOWDROID_JAR` and `ANDROID_PLATFORMS` (see `rules/flowdroid/README.md`) |
-| `plutil`, `codesign`, `otool`, `xcrun simctl`, Xcode CLT | Info.plist, entitlements, Mach-O, simulator | iOS |
-| `frida` / `frida-tools`, `objection` | Runtime hooks, pinning bypass, resilience-bypass attempts | Dynamic (Phase 3) |
-| `mitmproxy` or Burp Suite | TLS interception to confirm pinning/cleartext | Dynamic (Phase 3) |
-| `trufflehog` / `gitleaks` | Secret scanning across decompiled output and the JS bundle | Supply-chain / secrets |
-| `osv-scanner` / OWASP dependency-check | Dependency CVEs | Supply-chain |
-| CodeQL (optional) | Deeper dataflow for Java/Kotlin/Swift/ObjC/JS | Heavier setup; Semgrep is the default |
+| `apktool` | Decode the APK: manifest, resources, smali | <https://apktool.org/> — wrapper script on `PATH` |
+| `jadx` | Decompile DEX → Java/Kotlin (taint engine input) | <https://github.com/skylot/jadx/releases> — unpack, add `bin/` to `PATH` |
+| `aapt2` / `aapt` | Binary manifest, badging, package identity | Android SDK **build-tools**; add `build-tools/<ver>/` to `PATH` |
+| `apksigner` | Signing scheme + cert SHA-256 (Step 0b identity) | Android SDK **build-tools** |
+| `semgrep` | Mandatory taint pre-pass over decompiled source | `pip install semgrep` |
+
+### Required per stack (what the preflight enforces)
+
+| Stack | Extra REQUIRED tools | Why | Install |
+|---|---|---|---|
+| React Native (**Hermes**) | `hbc-decompiler` **or** `hbc-disassembler` | The business logic lives in `assets/index.android.bundle` as Hermes bytecode — nothing else in the toolkit can read it | `python3 -m venv .venv && .venv/bin/pip install hermes-dec` — note the CLIs are `hbc-decompiler`/`hbc-disassembler`, **not** a binary called `hermes-dec` |
+| React Native (JSC) | — (plain-JS bundle) | readable with any text tooling; semgrep covers it | — |
+| Flutter | `blutter` | Recovers Dart symbols/strings from `libapp.so` | <https://github.com/worawit/blutter> — build per its README (Flutter SDK + compiler toolchain) |
+| Cordova/Ionic | — | logic is plain JS under `assets/www/` | — |
+| Unity/IL2CPP | *(recommended)* Il2CppDumper | DEX is a thin shell; game logic is in native IL2CPP | <https://github.com/Perfare/Il2CppDumper> |
+| iOS (any) | `plutil`, `codesign`, `otool` | Info.plist, entitlements, Mach-O — macOS Xcode CLT: `xcode-select --install` | run Phase 1 on a mac, or accept `--allow-missing` |
+
+### Required for the dynamic phase (Phase 3, only when `--dynamic` includes adb)
+
+| Tool | Used for | Install |
+|---|---|---|
+| `adb` | `run-as`, intents, provider queries, logcat | Android SDK **platform-tools** on `PATH` |
+| `frida` / `frida-tools` | Runtime hooks, pinning-bypass attempts | `pip install frida-tools` |
+| `objection` | Packaged runtime exploration | `pip install objection` |
+
+### Optional (recommended, never blocks the run)
+
+| Tool | Used for | Install |
+|---|---|---|
+| `trufflehog` / `gitleaks` | Secret scanning across decompiled output and the JS bundle | `pip install trufflehog` or `go install github.com/zricethezav/gitleaks/v8@latest` |
+| `osv-scanner` | Dependency CVEs (supply-chain) | `go install github.com/google/osv-scanner/v2/cmd/osv-scanner@latest` |
+| **FlowDroid** (`soot-infoflow-cmd` jar) | Sound interprocedural taint for Android | set `FLOWDROID_JAR` + `ANDROID_PLATFORMS` (see `rules/flowdroid/README.md`) |
+| `mitmproxy` or Burp Suite | TLS interception to confirm pinning/cleartext | `pip install mitmproxy` |
+| CodeQL | Deeper dataflow for Java/Kotlin/Swift/ObjC/JS | heavier setup; Semgrep is the default |
 
 Environment variables the taint engine reads:
 
@@ -152,7 +183,8 @@ Environment variables the taint engine reads:
 Check what is available in your environment at any time:
 
 ```bash
-python3 scripts/taint_engine.py check
+python3 scripts/preflight.py path/to/app.apk   # stack fingerprint + REQUIRED-tool gate
+python3 scripts/taint_engine.py check          # taint-engine availability only
 ```
 
 ## Why the adversarial panel
@@ -166,8 +198,8 @@ This skill doesn't. Every finding that matters goes through `exploit-verifier-pr
 ```
 Step 0   Authorization & scope                         (you, orchestrator)
 Phase 1  Recon & triage                                  mobile-recon-triage
-Phase 1b Taint pre-pass (optional, deterministic)        scripts/taint_engine.py
-Phase 2  Static specialists (parallel, ID-scoped)        the 13 static specialists
+Phase 1b Stack & tooling preflight (deterministic)        scripts/preflight.py
+Phase 2  Static specialists (parallel, routed by 1b)      the applicable subset of the 13
 Phase 3  Dynamic confirmation (if a device is present)   dynamic-runtime-verifier
 Phase 4  Adversarial exploitation panel                  prosecutor + skeptics
          └─ driven by scripts/orchestrate.py (dedup → under-review → decide → consolidate)
@@ -338,7 +370,7 @@ I want to see how many of the known-intentional bugs get confirmed vs. flagged p
 
 **More examples**: [`examples/prompts.md`](examples/prompts.md) has the full library (framework-specific prompts, dynamic/device-connected requests, CTF targets, re-testing after a fix, phrasing tips).
 
-**Output**: everything lands in `engagement-<slug>/` next to wherever you're working: `scope.md` (authorization record), `target-profile.md` (attack-surface map), `findings/findings.jsonl` (candidate findings), `findings/taint.jsonl` (deterministic taint/Hermes traces), `exploitation/<id>.md` (consolidated panel transcript) plus the machine-readable `*.prosecutor.json` / `*.skeptic-*.json`, and `report/final-report.{en,pt-BR}.{html,md}` (self-contained HTML + Markdown, color-coded severity/status, CWE + CVSS 3.1 per finding). `engagement-*/` is gitignored — never commit one.
+**Output**: everything lands in `engagement-<slug>/` next to wherever you're working: `scope.md` (authorization + coverage record), `preflight.json` (stack fingerprint, tool availability, specialist routing), `target-profile.md` (attack-surface map), `findings/findings.jsonl` (candidate findings), `findings/taint.jsonl` (deterministic taint/Hermes traces), `exploitation/<id>.md` (consolidated panel transcript) plus the machine-readable `*.prosecutor.json` / `*.skeptic-*.json`, and `report/final-report.{en,pt-BR}.{html,md}` (self-contained HTML + Markdown, color-coded severity/status, CWE + CVSS 3.1 per finding). `engagement-*/` is gitignored — never commit one.
 
 ## Authorization & Legal
 

@@ -79,6 +79,8 @@ targetSdkVersion/minSdkVersion or iOS deployment target: ...
 <yes/no, what's connected>
 ## Recommended Phase 2 specialist subset
 List which of the 13 static specialists in SKILL.md's Phase 2 table are actually relevant to this target, and which to skip and why (e.g. "skip ios-platform-attack-auditor: Android-only APK").
+
+If the Phase 1b preflight (`scripts/preflight.py`, "Stack & tooling preflight (Phase 1b)" section) already appended its REQUIRED/RECOMMENDED/N-A routing table to this file, keep that section intact and reconcile with it: your recon refines *which RECOMMENDED agents apply* (e.g. "run webview-security-auditor: an embedded WebView exists", "run oauth-oidc-auditor: a social login flow exists"), but you never remove a REQUIRED agent on your own judgment — that is a scope reduction that needs the user's explicit decision in scope.md (issue #13). If your observation of the artifact contradicts the preflight's fingerprint (e.g. it says native-android but you find a JS bundle), say so in "Notable at-a-glance observations" and recommend re-running the preflight.
 ## Tooling gaps
 <any extraction/decompile step that failed because a tool was missing, and what that limits>
 ```

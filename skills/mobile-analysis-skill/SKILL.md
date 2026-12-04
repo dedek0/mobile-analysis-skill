@@ -26,6 +26,8 @@ The gate has hard rules:
 # Scope
 - Target: <app name / package id / bundle id>
 - Authorization: <own-app | engagement | ctf>
+- Coverage: <full-audit | targeted-check>          # targeted-check only when the user explicitly asked for one concern
+- Targeted concern: <the one concern, only when Coverage is targeted-check>
 - Basis (user's words): "<verbatim quote of what the user said this session>"
 - In scope: <what the user wants covered, e.g. full MASVS sweep, or a specific concern>
 - Out of scope: <anything explicitly excluded, e.g. "don't touch the production backend, static APK only">
@@ -33,9 +35,9 @@ The gate has hard rules:
 - MCP tools for dynamic phase: <selection, "deferred — available: <list>", or n/a>
 - Date: <today>
 ```
-`<slug>` = a short kebab-case identifier for this engagement (app name + date is fine). Everything below writes into `engagement-<slug>/` relative to the current working directory. Keep the `Authorization:` line a bare enum value (`own-app`, `engagement` or `ctf`) — downstream tooling parses it.
+`<slug>` = a short kebab-case identifier for this engagement (app name + date is fine). Everything below writes into `engagement-<slug>/` relative to the current working directory. Keep the `Authorization:` line a bare enum value (`own-app`, `engagement` or `ctf`) — downstream tooling parses it. `Coverage` and `Dynamic testing` are **independent decisions**: "static only" means `Dynamic testing: none` with `Coverage: full-audit`, and it never reduces the static phases (see "Scaling to the ask").
 
-Recording it is script-driven, not hand-rolled: `python3 "$TOOLKIT_DIR/scripts/orchestrate.py" authorize engagement-<slug>/ --basis <own-app|engagement|ctf> --target <app> --detail "<verbatim quote>" [--in-scope ...] [--out-of-scope ...] [--destructive "<what, on which device, and the user's confirmation>"]`. Writing the file by hand is the fallback, not the default. Every mutating orchestrator command — `claim`, `dedup`, `under-review`, `decide`, `consolidate` — refuses to run without a valid `scope.md`, and `validate` counts its absence as an error. Read-only `status`/`next` still work on a half-set-up engagement.
+Recording it is script-driven, not hand-rolled: `python3 "$TOOLKIT_DIR/scripts/orchestrate.py" authorize engagement-<slug>/ --basis <own-app|engagement|ctf> --target <app> --detail "<verbatim quote>" [--in-scope ...] [--out-of-scope ...] [--coverage full-audit|targeted-check --concern "<the concern>"] [--destructive "<what, on which device, and the user's confirmation>"]`. `targeted-check` without `--concern` is refused, so a narrow scope can only ever be the user's explicit choice. Writing the file by hand is the fallback, not the default. Every mutating orchestrator command — `claim`, `dedup`, `under-review`, `decide`, `consolidate` — refuses to run without a valid `scope.md`, and `validate` counts its absence as an error. Read-only `status`/`next` still work on a half-set-up engagement.
 
 This mirrors the reference material's own stance: `advanced-attacks.md` frames every check as "test your own app for exposure," and the parent system instructions require clear authorization context for dual-use security testing. This skill is read-and-report by design: specialist agents get `Read, Grep, Glob, Bash` for inspection/instrumentation, never blanket `Edit` on the target's source, and nothing here attempts to weaponize a finding beyond what's needed to prove it's real.
 
@@ -68,7 +70,7 @@ The helper scripts (`orchestrate.py`, `taint_engine.py`, `validate_findings.py`,
 4. Otherwise, Glob for `**/scripts/orchestrate.py` and use its parent's parent as `TOOLKIT_DIR` (this also covers the case where the harness gave you this file's content without a path).
 5. If none of that finds `scripts/orchestrate.py`, the install is broken. Tell the user the bundle is missing its helper scripts and that they should re-run `python3 scripts/install.py --target <harness> [--scope project --project <dir>]` from a full checkout. Do **not** silently continue with a hand-rolled pipeline and call the result complete.
 
-Verify it once: `python3 "$TOOLKIT_DIR/scripts/orchestrate.py" --self-test` must end with `[ok]`. Throughout this document, `scripts/...` means `$TOOLKIT_DIR/scripts/...`, and `rules/...` means `$TOOLKIT_DIR/rules/...`; the same convention applies to every `references/*.md` file that mentions a script or rule path. When you spawn an agent that needs to run a helper (e.g. `taint-flow-analyst`), include the resolved `TOOLKIT_DIR` in its prompt.
+Verify it once: `python3 "$TOOLKIT_DIR/scripts/orchestrate.py" --self-test` and `python3 "$TOOLKIT_DIR/scripts/preflight.py" --self-test` must both end with `[ok]`. Throughout this document, `scripts/...` means `$TOOLKIT_DIR/scripts/...`, and `rules/...` means `$TOOLKIT_DIR/rules/...`; the same convention applies to every `references/*.md` file that mentions a script or rule path. When you spawn an agent that needs to run a helper (e.g. `taint-flow-analyst`), include the resolved `TOOLKIT_DIR` in its prompt.
 
 ## Spawning subagents (harness notes)
 
@@ -100,7 +102,8 @@ When a bundle adds a reference document, it is passed to the specialist it was w
 ```
 Step 0   Authorization & scope                         (you, above)
 Phase 1  Recon & triage                                  mobile-recon-triage
-Phase 2  Static specialists (parallel, scoped by Phase 1 output)
+Phase 1b Stack & tooling preflight (deterministic)        scripts/preflight.py
+Phase 2  Static specialists (parallel, routed by Phase 1b) the applicable subset of the 13
 Phase 3  Dynamic confirmation (if device/emulator connected)  dynamic-runtime-verifier
 Phase 4  Adversarial exploitation panel (per candidate finding)
 Phase 5  Report synthesis                                 report-synthesizer
@@ -109,8 +112,25 @@ Phase 5  Report synthesis                                 report-synthesizer
 ### Phase 1: Recon & triage
 Spawn `mobile-recon-triage` (Claude Code: Agent tool with `subagent_type: mobile-recon-triage`; opencode: `subagent` tool with `agent: mobile-recon-triage`) with the target path/artifact. It identifies platform (Android/iOS/both), framework (native, Flutter, React Native, Xamarin/MAUI, Cordova/Ionic, Unity, Kotlin Multiplatform), extracts the manifest/plist/entitlements, and writes `engagement-<slug>/target-profile.md` with an attack-surface inventory (exported components, URL schemes/App Links/Universal Links, WebViews found, network endpoints seen in strings, permissions/entitlements, embedded SDKs, whether a device/emulator is available for Phase 3). Read this before deciding which Phase 2 specialists to run. Don't run `ios-platform-attack-auditor` on an Android-only APK, don't run the Flutter/RN-specific parts of `supply-chain-framework-auditor` on a pure-native app, etc. Scope to what's actually relevant; it's fine to skip an agent entirely and say so in the report's Appendix C.
 
+The recon agent must be **spawned, not replaced by the orchestrating session**: `target-profile.md` is an input to Phase 2 and the report, and an orchestrator-authored profile is a coverage gap that Appendix C must call out (see "Scaling to the ask").
+
+### Phase 1b: Stack & tooling preflight (mandatory, deterministic)
+Run the preflight script **before spawning any Phase 2 specialist** — for a cross-platform bundle (React Native, Flutter, Cordova, Unity, Expo), run it right after Step 0 so the recon agent also gets the fingerprint:
+
+```
+python3 "$TOOLKIT_DIR/scripts/preflight.py <artifact> --engagement engagement-<slug>/ --dynamic <none|adb|mcp|adb+mcp>
+```
+
+It is deterministic and stdlib-only (no LLM, no decompilation needed to fingerprint). It:
+
+1. **Fingerprints the stack** from the artifact's own entries — Hermes bytecode/RN `.so`s, `libflutter.so`/`libapp.so`, `assets/www`, Unity libs, iOS `Frameworks/` — and writes `engagement-<slug>/preflight.json` plus a "Stack & tooling preflight (Phase 1b)" section in `target-profile.md`.
+2. **Verifies the toolchain per stack** (hermes-dec for Hermes, blutter for Flutter, plutil/codesign/otool for iOS, adb/frida/objection when dynamic testing is enabled, plus the common apktool/jadx/aapt2/apksigner/semgrep). It **fails fast with the exact install command** when a REQUIRED tool is missing; `--allow-missing` downgrades that to a warning and the run is recorded as degraded. Never silently improvise a substitute tool: either install what it names, or pass `--allow-missing` and let the report say so.
+3. **Emits the Phase 2 routing table**: which of the 13 static specialists are REQUIRED for this stack, which are RECOMMENDED (run them when the recon notes make them applicable — e.g. an embedded WebView or a login flow), and which are N/A with the reason.
+
+The routing table is the orchestrator's whole discretion in Phase 2: spawn every REQUIRED agent, spawn RECOMMENDED ones whose recon trigger applies, and never run an N/A one. Skipping a REQUIRED agent is a scope reduction that must be an explicit user decision recorded in `scope.md`, never an orchestrator judgment call.
+
 ### Phase 2: Static specialists (parallel)
-Spawn the applicable subset of these as concurrent subagent calls (they're independent, no reason to serialize them). Each is grounded in its own reference-doc section and writes findings per `references/finding-schema.md` into `engagement-<slug>/findings/findings.jsonl`:
+Spawn the preflight's REQUIRED specialists (plus the applicable RECOMMENDED ones) as concurrent subagent calls (they're independent, no reason to serialize them). Each is grounded in its own reference-doc section and writes findings per `references/finding-schema.md` into `engagement-<slug>/findings/findings.jsonl`:
 
 | Agent | Primary reference | Covers |
 |---|---|---|
@@ -132,7 +152,7 @@ Each agent prompt should include: the target artifact/source path, the `target-p
 
 Several specialists share the `ADV-*` domain, so pre-allocate IDs to avoid collisions: run `python3 "$TOOLKIT_DIR/scripts/orchestrate.py" claim engagement-<slug>/ <PLATFORM>-<DOMAIN> --count N --agent <name>` for each specialist (or each domain) before spawning them, and include the assigned IDs in each agent's prompt. See `finding-schema.md` for the allocation rule.
 
-Optionally run the taint pre-pass before spawning `taint-flow-analyst`: `python3 "$TOOLKIT_DIR/scripts/taint_engine.py" scan <decompiled-src-dir> engagement-<slug>/ --engines semgrep` writes `findings/taint.jsonl` with reproducible Semgrep taint traces (see `references/taint-analysis.md` §10). Pass that file to `taint-flow-analyst` so it verifies candidates instead of hunting flows from scratch.
+Run the taint pre-pass before spawning `taint-flow-analyst` — mandatory whenever the artifact has decompilable Java/Kotlin (jadx output) or a JS/Hermes bundle, both of which the preflight already verified the engines for: `python3 "$TOOLKIT_DIR/scripts/taint_engine.py" scan <decompiled-src-dir> engagement-<slug>/ --engines semgrep` writes `findings/taint.jsonl` with reproducible Semgrep taint traces (see `references/taint-analysis.md` §10). Pass that file to `taint-flow-analyst` so it verifies candidates instead of hunting flows from scratch. Only an engagement whose `scope.md` says `Coverage: targeted-check` may skip it, and the report's Appendix C must say so.
 
 ### Phase 3: Dynamic confirmation
 Read the `Dynamic testing:` line in `scope.md` first; it is an explicit user decision, not a device-availability inference. `none` → skip this phase entirely, whatever is plugged in, and record it in Appendix C as **declined by the user at Step 0** — never as "no device available". `mcp` (or `adb+mcp`) → drive the recorded MCP tools from the orchestrating session, since subagents may not hold MCP grants: pass their outputs to `dynamic-runtime-verifier`, or run those checks in the orchestrating session directly. If the selection was deferred at Step 0, confirm the choice against the `available:` list recorded in `scope.md` before use, and write the final selection back into `scope.md`.
@@ -167,10 +187,17 @@ Every finding in the report carries a CWE and a CVSS 3.1 base vector from `findi
 
 Lead with the HTML reports when you hand this back to the user, English and Portuguese side by side. If they're working in an environment with the Artifact tool, offer to publish them there too, since a MASVS report is exactly the kind of deliverable meant to be shared, not left in a terminal.
 
-## Scaling to the ask
-- "Quick check for X" (e.g. "does this app pin certs?"): skip the full pipeline, run only the relevant specialist (likely `resilience-anti-tamper-auditor` or `network-backend-auditor`) plus a focused prosecutor/skeptic pass on anything it finds. No need for recon-triage's full attack-surface inventory or a full report.
-- "Full audit" / "MASVS assessment" / "pentest this app": run the whole pipeline as described.
+## Scaling to the ask — coverage is a recorded decision, never an inference
+There are exactly two coverage modes, and the user's words decide which one — not the orchestrator's judgment about cost, time or how "narrow" a request sounds. `orchestrate.py authorize` records it in `scope.md` as `Coverage: full-audit | targeted-check`:
+
+- **`full-audit` (the default)** — "audit this app", "analyze this APK", "MASVS assessment", "pentest this app", "security review before launch". Run the whole static pipeline: Phase 1 (recon agent), Phase 1b (preflight), Phase 2 (every REQUIRED specialist in the routing table, plus applicable RECOMMENDED ones), the taint pre-pass, Phase 4 on all candidates, Phase 5.
+- **`targeted-check` (explicit only)** — the user names one concern: "does this app pin certs?", "is this OAuth flow interceptable?". Then run only the relevant specialist (likely `resilience-anti-tamper-auditor` or `network-backend-auditor`) plus a focused prosecutor/skeptic pass on anything it finds. `authorize` refuses `targeted-check` without `--concern`, so the narrow mode can never be silently chosen for the user.
 - "Is this specific finding actually exploitable?" (user already has a candidate issue): skip straight to Phase 4 on that one finding; still write it into `findings.jsonl` first so it's in the schema the panel expects.
+
+**Two rules that have burned real engagements (issue #13) and are therefore non-negotiable:**
+
+1. **"Static only" is not "less pipeline".** `Dynamic testing: none` disables Phase 3 and nothing else. A user who declines live testing is choosing *how* you verify, not *how much* you analyze: Phases 1, 1b, 2 and 4 run exactly as in a full audit. A static-only request classified as narrower than a full audit is a coverage defect, and the report must record it as one.
+2. **Framework does not shrink coverage either.** "It's React Native, the Java specialists won't find anything" is false — manifest, storage, network, business-logic, resilience and supply-chain checks all still apply, and the preflight says exactly which agents are REQUIRED for that stack. The only agents you may skip are the ones the preflight marked N/A, and Appendix C lists each with its reason.
 
 ## What this skill will not do
 It will not attempt to weaponize a confirmed finding beyond what's needed to prove exploitability (no building a working malware sample, no mass-exploitation tooling, no bypassing anti-abuse controls on a system the user doesn't own/control). It will not run against a target without a satisfied Step 0. It will not report a finding as Confirmed on vibes. That's the entire point of Phase 4.
