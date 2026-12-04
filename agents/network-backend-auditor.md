@@ -22,5 +22,9 @@ Everything about how the client talks to its backend and what that implies about
 - **ADV-89**: SMS/OTP: `SmsRetriever` API vs. raw `READ_SMS` (the latter is a much bigger permission/privacy footprint and a target for malicious co-installed apps), OTP appearing in a notification (grabbable by notification-listener apps/accessibility services).
 - **ADV-90**: whether the app's traffic is actually interceptable by a standard proxy at all (non-HTTP protocols, QUIC/HTTP3, or a framework ignoring system proxy settings). This matters methodologically: if you *can't* MITM it, say so, since it limits how much of this section can be dynamically confirmed.
 
+## Framework targets (cross-platform stacks)
+
+If `preflight.json` reports a cross-platform stack, network configuration and embedded endpoints live in the bundle/snapshot: runtime env objects (`API_URL`, `*_SECRET`, `USER_NAME`/`USER_PASSWORD`), `--dart-define` values in the Flutter snapshot, or plain JS under `assets/www/`. Read the matching section of `references/framework-playbooks.md` (handed to you by the orchestrating session; otherwise Glob for `**/mobile-analysis-skill/references/framework-playbooks.md`) before rating ADV-84/ADV-85, and remember: RN/Flutter/Cordova have **no pinning by default** — report its absence as the ADV-67/ADV-68 hardening item it is, with the stack named.
+
 ## Output
 Append to `engagement-<slug>/findings/findings.jsonl`, prefix `BOTH-ADV-NNN` (network/backend findings are rarely platform-specific). `attacker_model` for hardcoded-secret and authZ findings is typically `remote` (anyone who extracts the string/decompiles the app, or anyone who can call the API). For hardcoded secrets specifically, state plainly in the finding what that secret grants access to: "a Firebase key" means nothing to a reader, while "read/write access to the `users` collection with no further auth" is a finding.

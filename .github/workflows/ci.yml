@@ -28,6 +28,12 @@ jobs:
       - name: Self-test the orchestrator decision rule
         run: python3 scripts/orchestrate.py --self-test
 
+      - name: Self-test the stack/tooling preflight (issue #13)
+        run: python3 scripts/preflight.py --self-test
+
+      - name: Self-test the report parity checker
+        run: python3 scripts/check_report_parity.py --self-test
+
       - name: Self-test the taint engine normalizers
         run: python3 scripts/taint_engine.py --self-test
 
@@ -36,7 +42,10 @@ jobs:
           python3 scripts/install.py --target opencode --scope project --project "$RUNNER_TEMP/proj" --no-agents
           SKILL_DIR="$RUNNER_TEMP/proj/.opencode/skills/mobile-analysis-skill"
           test -f "$SKILL_DIR/scripts/orchestrate.py"
+          test -f "$SKILL_DIR/scripts/preflight.py"
           test -f "$SKILL_DIR/rules/semgrep/mobile-taint.yaml"
+          test -f "$SKILL_DIR/references/framework-playbooks.md"
           python3 "$SKILL_DIR/scripts/orchestrate.py" --self-test
+          python3 "$SKILL_DIR/scripts/preflight.py" --self-test
           python3 "$SKILL_DIR/scripts/validate_findings.py" --self-test
           python3 "$SKILL_DIR/scripts/taint_engine.py" --self-test

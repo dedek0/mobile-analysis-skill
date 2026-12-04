@@ -38,6 +38,12 @@ HTML_FINDING_ROW = re.compile(
     r' data-cwe="([^"]*)" data-cvss="([^"]*)" data-score="([^"]*)"'
 )
 HTML_COVERAGE_ROW = re.compile(r'<tr data-fact="coverage" data-control="([^"]+)" data-coverage="([^"]*)"')
+HTML_PHASE_ROW = re.compile(
+    r'<tr data-fact="phase" data-phase="([^"]+)" data-state="([^"]*)" data-by="([^"]*)"'
+)
+# Markdown attestation rows have a fixed shape so both languages compare equal:
+# | `recon-triage` | done | `mobile-recon-triage` |
+MD_PHASE_ROW = re.compile(r"^\| `([a-zA-Z0-9._-]+)` \| ([a-z-]+) \| `([^`]+)` \|", re.MULTILINE)
 
 MD_FINDING_HEADING = re.compile(r"^### (AND|IOS|BOTH)-[A-Z0-9]{2,6}-\d{3}: ", re.MULTILINE)
 MD_FINDING_ID = re.compile(r"^### ((?:AND|IOS|BOTH)-[A-Z0-9]{2,6}-\d{3}):", re.MULTILINE)
@@ -54,7 +60,8 @@ def load_html(text: str) -> dict:
         for m in HTML_FINDING_ROW.findall(text)
     ]
     coverage = {m[0]: m[1] for m in HTML_COVERAGE_ROW.findall(text)}
-    return {"findings": findings, "coverage": coverage}
+    phases = [(m[0], m[1], m[2]) for m in HTML_PHASE_ROW.findall(text)]
+    return {"findings": findings, "coverage": coverage, "phases": phases}
 
 
 def load_md(text: str) -> dict:
@@ -78,7 +85,8 @@ def load_md(text: str) -> dict:
                 "score": cvss.group(2) if cvss else "",
             }
         )
-    return {"findings": findings, "coverage": {}}
+    phases = MD_PHASE_ROW.findall(text)
+    return {"findings": findings, "coverage": {}, "phases": phases}
 
 
 def normalize_status(value: str) -> str:
@@ -121,7 +129,7 @@ def normalize(data: dict, fmt: str) -> dict:
             item["status"] = normalize_status(item["status"])
             item["severity"] = normalize_severity(item["severity"])
         findings.append(item)
-    return {"findings": findings, "coverage": data["coverage"]}
+    return {"findings": findings, "coverage": data["coverage"], "phases": data["phases"]}
 
 
 def counts(findings: list[dict], key: str) -> Counter:
@@ -160,6 +168,10 @@ def compare(name: str, left: dict, right: dict, problems: list[str]) -> None:
         diff = sorted(set(left["coverage"].items()) ^ set(right["coverage"].items()))
         problems.append(f"MISMATCH {name}: MASVS coverage differs: {diff}")
 
+    if left["phases"] != right["phases"]:
+        diff = sorted(set(left["phases"]) ^ set(right["phases"]))
+        problems.append(f"MISMATCH {name}: coverage attestation differs: {diff}")
+
 
 def check(report_dir: Path) -> list[str]:
     problems: list[str] = []
@@ -179,15 +191,26 @@ def check(report_dir: Path) -> list[str]:
 
 
 def run_self_test() -> int:
+    phase_rows = (
+        '<tr data-fact="phase" data-phase="recon-triage" data-state="done" data-by="mobile-recon-triage">'
+        '<tr data-fact="phase" data-phase="preflight" data-state="done" data-by="scripts/preflight.py">'
+    )
     en_html = (
         '<tr data-fact="finding" data-id="AND-MAN-001" data-status="confirmed" data-severity="high"'
         ' data-cwe="CWE-489" data-cvss="CVSS:3.1/AV:P/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N" data-score="5.9">'
         '<tr data-fact="coverage" data-control="MASVS-STORAGE" data-coverage="tested">'
+        + phase_rows
     )
     pt_html_ok = en_html.replace('data-status="confirmed"', 'data-status="confirmed"')
     pt_html_bad = en_html.replace('data-severity="high"', 'data-severity="medium"')
+    pt_html_phase_bad = en_html.replace(
+        'data-phase="preflight" data-state="done"', 'data-phase="preflight" data-state="missing"')
     failures = 0
-    for name, pt_html, expect_ok in (("agree", pt_html_ok, True), ("disagree on severity", pt_html_bad, False)):
+    for name, pt_html, expect_ok in (
+        ("agree", pt_html_ok, True),
+        ("disagree on severity", pt_html_bad, False),
+        ("disagree on attestation", pt_html_phase_bad, False),
+    ):
         with tempfile.TemporaryDirectory() as tmp:
             report_dir = Path(tmp)
             (report_dir / "final-report.en.html").write_text(en_html, encoding="utf-8")
@@ -201,6 +224,29 @@ def run_self_test() -> int:
             print(f"self-test [{'ok' if ok else 'FAIL'}] html {name}: {len(html_problems)} mismatch(es)")
             if not ok:
                 failures += 1
+
+    # markdown attestation rows must carry the same facts as the html ones
+    md_row = "| `recon-triage` | done | `mobile-recon-triage` |\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        report_dir = Path(tmp)
+        (report_dir / "final-report.en.md").write_text(md_row, encoding="utf-8")
+        (report_dir / "final-report.pt-BR.md").write_text(md_row, encoding="utf-8")
+        (report_dir / "final-report.en.html").write_text("", encoding="utf-8")
+        (report_dir / "final-report.pt-BR.html").write_text("", encoding="utf-8")
+        problems = [p for p in check(report_dir) if "md" in p]
+        ok = not problems
+        print(f"self-test [{'ok' if ok else 'FAIL'}] md attestation rows compare equal across languages")
+        if not ok:
+            failures += 1
+
+        (report_dir / "final-report.pt-BR.md").write_text(
+            "| `recon-triage` | missing | `mobile-recon-triage` |\n", encoding="utf-8")
+        problems = [p for p in check(report_dir) if "md" in p]
+        ok = bool(problems)
+        print(f"self-test [{'ok' if ok else 'FAIL'}] md attestation state mismatch is caught")
+        if not ok:
+            failures += 1
+
     return 1 if failures else 0
 
 

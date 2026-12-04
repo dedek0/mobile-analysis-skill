@@ -35,6 +35,10 @@ Flutter `flutter_secure_storage` options (`encryptedSharedPreferences`, iOS acce
 ### 7. CRY-13 discipline
 Obfuscation (R8/ProGuard, string encryption) is never a mitigation for a key an attacker can recover by hooking `Cipher.doFinal` at runtime. Don't let "it's obfuscated" talk you out of flagging a hardcoded-key finding; note it as a confidence point for the exploitation panel instead (static recovery is easy without a device; dynamic recovery via hook is easy even with heavy obfuscation).
 
+## Framework targets (cross-platform stacks)
+
+If `preflight.json` reports a cross-platform stack, your storage/crypto surface includes the framework's persistence layer, which is usually plaintext by default: `AsyncStorage`/`redux-persist` (SQLite `RKStorage`) and MMKV for React Native, `shared_preferences`/`sqflite` for Flutter, `localStorage` under `assets/www/` for Cordova, `PlayerPrefs` for Unity. Read the matching section of `references/framework-playbooks.md` (handed to you by the orchestrating session; otherwise Glob for `**/mobile-analysis-skill/references/framework-playbooks.md`) and grep the bundle/snapshot for those storage APIs and for the *absence* of the secure ones (`expo-secure-store`, `react-native-keychain`, `flutter_secure_storage`). STO-01..03/STO-06 apply to those stores exactly as they do to `SharedPreferences`.
+
 ## Output
 Append to `engagement-<slug>/findings/findings.jsonl` per `finding-schema.md`'s `<PLATFORM>-<DOMAIN>-<NNN>` convention:
 - **At-rest findings**: always platform-qualify as `AND-STO-` or `IOS-STO-`, never a bare `STO-`. Android and iOS both number their storage checks from 01 and mean *different things at the same number* (Android STO-02 is unencrypted SQLite; iOS STO-02 is Keychain accessibility). The `finding_id` prefix is what actually disambiguates this downstream, since the schema's `ref_ids` field carries the bare reference-doc ID with no platform qualifier. When you cite a `ref_ids` value in the STO range, restate the platform explicitly in `notes` too, so a reader scanning `ref_ids: ["STO-02"]` alone isn't left guessing which table it came from.

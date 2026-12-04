@@ -20,6 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cvss31  # noqa: E402
+from orchestrate import parse_scope, read_phases  # noqa: E402  (single source of truth)
 
 FIELDS = [
     "finding_id",
@@ -61,6 +62,66 @@ def build(engagement: Path) -> list[dict]:
     return rows
 
 
+def phase_ledger(engagement: Path) -> dict[str, dict]:
+    """Last recorded state per phase (issue #13 coverage ledger)."""
+    states: dict[str, dict] = {}
+    for rec in read_phases(engagement):
+        states[rec.get("phase", "?")] = {"state": rec.get("state"), "by": rec.get("by", "")}
+    return states
+
+
+def build_coverage_summary(engagement: Path, rows: list[dict]) -> dict:
+    """One small file the report synthesizer renders as the coverage attestation.
+
+    Everything here is copied from the recorded state (scope.md, preflight.json,
+    findings/phases.jsonl, findings.jsonl `agent` fields) — never from prose.
+    """
+    fields = parse_scope(engagement) or {}
+    preflight_path = engagement / "preflight.json"
+    preflight = None
+    if preflight_path.exists():
+        try:
+            preflight = json.loads(preflight_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            preflight = None
+
+    ledger = phase_ledger(engagement)
+    routing = (preflight or {}).get("routing", {})
+    specialists_ran = {str(rec.get("by", "")) for rec in read_phases(engagement)
+                       if rec.get("phase") == "specialists" and rec.get("state") == "done"}
+
+    required = [
+        {
+            "agent": agent,
+            "state": "done" if agent in specialists_ran else "missing",
+            "by": agent if agent in specialists_ran else None,
+        }
+        for agent in routing.get("required", [])
+    ]
+
+    return {
+        "scope": {
+            "coverage": fields.get("coverage") or "full-audit",
+            "dynamic_testing": fields.get("dynamic testing") or "none",
+            "targeted_concern": fields.get("targeted concern"),
+        },
+        "preflight": None if preflight is None else {
+            "primary_stack": preflight.get("primary_stack"),
+            "platform": preflight.get("platform"),
+            "missing_required_tools": preflight.get("missing_required", []),
+            "allow_missing": bool(preflight.get("allow_missing")),
+        },
+        "phases": ledger,
+        "required_specialists": required,
+        "recommended_specialists": routing.get("recommended", []),
+        "not_applicable": routing.get("not_applicable", []),
+        "orchestrator_authored_findings": [
+            row["finding_id"] for row in rows
+            if str(row.get("agent", "")).lower().startswith("orchestrator")
+        ],
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("engagement", type=Path, help="engagement-<slug>/ directory")
@@ -75,6 +136,13 @@ def main() -> int:
     target = engagement / "findings" / "decision-summary.json"
     target.write_text(json.dumps(rows, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"wrote {target.relative_to(engagement.parent)} ({len(rows)} finding(s))")
+
+    coverage = build_coverage_summary(engagement, rows)
+    coverage_target = engagement / "findings" / "coverage-summary.json"
+    coverage_target.write_text(json.dumps(coverage, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"wrote {coverage_target.relative_to(engagement.parent)} "
+          f"(coverage={coverage['scope']['coverage']}, "
+          f"required={len(coverage['required_specialists'])})")
     return 0
 
 

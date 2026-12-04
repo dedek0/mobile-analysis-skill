@@ -27,11 +27,12 @@ It covers Android and iOS manifest/plist/entitlements, local storage and cryptog
 
 This is a hardened, restructured fork of [`harshdhamaniya/mobile-security-skill`](https://github.com/harshdhamaniya/mobile-security-skill). The original design (skill + 18 specialists + prosecutor/skeptic panel) is kept; the parts that used to live in the orchestrating model's memory are now **deterministic code**, and analysis got two new deterministic front-ends:
 
-- **`scripts/orchestrate.py`** — a state machine + CLI for the pipeline: `status`, `dedup`, `under-review`, `next`, `claim`, `decide`, `consolidate`, `validate`. It encodes the `severity-rating.md` decision rule in code, so the model no longer has to remember it.
+- **`scripts/orchestrate.py`** — a state machine + CLI for the pipeline: `status`, `phase` (the coverage ledger), `dedup`, `under-review`, `next`, `claim`, `decide`, `consolidate`, `validate --coverage`. It encodes the `severity-rating.md` decision rule in code, so the model no longer has to remember it.
 - **Structured panel verdicts** — the prosecutor writes `<id>.prosecutor.json`, each skeptic writes `<id>.skeptic-<label>.json`, and `orchestrate.py decide` aggregates them by *evidence primacy* (any single well-evidenced `refuted` wins, regardless of vote count).
 - **Atomic finding-ID allocation** — `orchestrate.py claim` reserves `<PLATFORM>-<DOMAIN>-<NNN>` blocks under a file lock, so parallel specialists never collide (several share the `ADV-*` domain).
 - **`scripts/taint_engine.py`** — a deterministic taint pre-pass: **Semgrep** rules (`rules/semgrep/`) over decompiled Java/Kotlin/Swift/JS, **FlowDroid** for Android when configured, and **Hermes/React Native** support via `hbc-decompiler` (hermes-dec) plus a deterministic JS pattern extractor.
 - **`scripts/preflight.py`** — a deterministic **Phase 1b stack & tooling gate** (issue #13): fingerprints the framework from the artifact itself (Hermes/Flutter/Unity/Cordova/native, APK/AAB/IPA or decompiled dir), verifies the toolchain that stack requires and fails fast with the exact install command, and emits the routing table that decides which of the 13 static specialists are REQUIRED / RECOMMENDED / N/A. The orchestrator keeps no discretion over *which phases run* — "static only" disables Phase 3 only, and coverage (`full-audit` vs `targeted-check`) is recorded in `scope.md` by `authorize --coverage`.
+- **`references/framework-playbooks.md`** — per-stack addenda so a React Native/Flutter/Cordova/Unity target never gets a Java-only audit: where the business logic actually lives (Hermes bundle via `hbc-disassembler`, Flutter `libapp.so` snapshot, `assets/www`, IL2CPP metadata), the read order, and stack-specific checks mapped to the same STO/TNT/WEB/OAU/ADV ref IDs. Routed specialists receive the matching section alongside their primary reference.
 - **Bilingual, parity-checked reports** — English + Portuguese (BR), HTML + Markdown, with CWE and CVSS 3.1 per finding, and a `check_report_parity.py` gate that the two renderings state the same facts.
 
 It has been run end-to-end against a deliberately vulnerable training APK — see [Credits](#credits).
@@ -213,17 +214,25 @@ The LLM still spawns the subagents (only a live harness can do that). Everything
 ```bash
 python3 scripts/orchestrate.py authorize engagement-<slug>/ --basis own-app --target <app> --detail "<the user's words>"   # record Step 0
 python3 scripts/orchestrate.py status      engagement-<slug>/                 # pipeline state + panel queue
+python3 scripts/orchestrate.py phase      engagement-<slug>/ preflight --done --by scripts/preflight.py   # coverage ledger
 python3 scripts/orchestrate.py claim       engagement-<slug>/ AND-ADV --count 10 --agent network-backend-auditor
 python3 scripts/orchestrate.py dedup       engagement-<slug>/                 # merge candidates by fingerprint
-python3 scripts/orchestrate.py under-review engagement-<slug>/ <finding_id>  # candidate -> under-review
+python3 scripts/orchestrate.py under-review engagement-<slug>/ <finding_id>  # candidate -> under-review (auto-runs dedup)
 python3 scripts/orchestrate.py next        engagement-<slug>/ --ids           # deterministic panel queue
 python3 scripts/orchestrate.py decide      engagement-<slug>/ <finding_id>    # apply the decision rule
 python3 scripts/orchestrate.py consolidate engagement-<slug>/ <finding_id>   # prosecutor + skeptics + decision
-python3 scripts/orchestrate.py validate    engagement-<slug>/                 # pipeline invariants
-python3 scripts/orchestrate.py --self-test                                    # decision-rule self-tests
+python3 scripts/orchestrate.py validate    engagement-<slug>/ --coverage      # pipeline invariants + coverage gate
+python3 scripts/orchestrate.py --self-test                                    # decision-rule + coverage self-tests
 ```
 
-`authorize` writes the Step 0 record (`scope.md`); the mutating commands (`claim`, `dedup`, `under-review`, `decide`, `consolidate`) refuse to run without a valid one — `status` and `next` are read-only and exempt — and `validate` counts a missing or invalid record as a problem.
+`authorize` writes the Step 0 record (`scope.md`, including `Coverage: full-audit | targeted-check`); the mutating commands (`claim`, `dedup`, `under-review`, `decide`, `consolidate`, `phase`) refuse to run without a valid one — `status` and `next` are read-only and exempt — and `validate` counts a missing or invalid record as a problem.
+
+Two gates keep an engagement honest about what actually ran (issue #13):
+
+- `phase` appends to `findings/phases.jsonl`, the coverage ledger. Record each phase as it finishes (`recon-triage --by mobile-recon-triage`, `preflight --by scripts/preflight.py`, `taint-prepass --by scripts/taint_engine.py`, one `specialists --by <agent-id>` entry per REQUIRED specialist, `dynamic --by dynamic-runtime-verifier`).
+- `validate --coverage` fails a `full-audit` engagement whose ledger is missing Phase 1/1b/taint-prepass or any REQUIRED specialist from `preflight.json`'s routing table, and warns on orchestrator-authored findings, `--allow-missing` preflights and unrecorded dynamic phases. `decision_summary.py` renders the same ledger into `findings/coverage-summary.json`, which the report shows as a per-phase **coverage attestation** table (`done` / `missing` / `skipped-declined` / `degraded`), identical in both languages and checked by `check_report_parity.py`.
+
+`under-review` also auto-runs `dedup` when the ledger has no dedup entry, so the panel can never start on non-deduplicated findings.
 
 `decide` reads the structured verdicts the agents wrote:
 
@@ -248,6 +257,7 @@ It writes reproducible traces to `findings/taint.jsonl` (each with rule id, refe
 | Agent | Phase | Reference doc(s) it's grounded in |
 |---|---|---|
 | [`mobile-recon-triage`](agents/mobile-recon-triage.md) | 1 | Builds the attack-surface map every other agent uses |
+| *(deterministic)* [`scripts/preflight.py`](scripts/preflight.py) | 1b | Stack fingerprint + REQUIRED-tool gate + specialist routing; cross-platform specialists additionally get the matching section of [`framework-playbooks.md`](skills/mobile-analysis-skill/references/framework-playbooks.md) (Hermes bundle, Flutter snapshot, `assets/www`, IL2CPP) |
 | [`android-manifest-auditor`](agents/android-manifest-auditor.md) | 2 | [`manifest-plist.md`](skills/mobile-analysis-skill/references/manifest-plist.md) Part A (MAN-01..21) |
 | [`ios-plist-entitlements-auditor`](agents/ios-plist-entitlements-auditor.md) | 2 | [`manifest-plist.md`](skills/mobile-analysis-skill/references/manifest-plist.md) Part B (PLS-01..18) |
 | [`storage-crypto-auditor`](agents/storage-crypto-auditor.md) | 2 | [`storage-crypto.md`](skills/mobile-analysis-skill/references/storage-crypto.md) (STO-*, CRY-*) |
@@ -291,12 +301,14 @@ mobile-analysis-skill/
 │       ├── clipboard-webview-oauth.md     # CLP/WEB/OAU/DLK checklists
 │       ├── manifest-plist.md              # MAN-*/PLS-* checklists
 │       ├── storage-crypto.md              # STO-*/CRY-* checklists
+│       ├── framework-playbooks.md         # per-stack addenda: Hermes bundle, Flutter snapshot, assets/www, IL2CPP
 │       ├── finding-schema.md              # the JSON shape every agent writes
 │       ├── severity-rating.md             # the adversarial confirmation decision rule
 │       ├── report-template.md / .html     # report skeletons (EN + PT-BR)
 │       └── report-i18n.md                 # EN / PT-BR labels, enum translations, glossary
 ├── scripts/
 │   ├── orchestrate.py                     # deterministic pipeline state machine + decision rule
+│   ├── preflight.py                       # Phase 1b stack fingerprint + tool gate + specialist routing
 │   ├── taint_engine.py                    # Semgrep / FlowDroid / Hermes taint pre-pass
 │   ├── validate_findings.py               # findings.jsonl contract check (warns only)
 │   ├── cvss31.py                          # CVSS 3.1 base score from a finding's vector
