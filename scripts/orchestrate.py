@@ -207,10 +207,23 @@ def cmd_authorize(args: argparse.Namespace) -> int:
             "  Correcting a mistake? re-run with --force."
         )
     engagement.mkdir(parents=True, exist_ok=True)
+    coverage = args.coverage
+    concern = getattr(args, "concern", None)
+    if coverage == "targeted-check" and not concern:
+        raise SystemExit(
+            "error: --coverage targeted-check requires --concern '<the single concern the user asked about>'.\n"
+            "  A targeted check is the user's explicit choice, never an inference from 'static only'\n"
+            "  or 'just the APK': declining dynamic testing disables Phase 3 only (issue #13)."
+        )
     lines = [
         "# Scope",
         f"- Target: {args.target}",
         f"- Authorization: {args.basis}",
+        f"- Coverage: {coverage}",
+    ]
+    if coverage == "targeted-check":
+        lines.append(f"- Targeted concern: {concern}")
+    lines += [
         f"- Basis (user's words): \"{args.detail}\"",
         f"- In scope: {args.in_scope or '(not stated)'}",
         f"- Out of scope: {args.out_of_scope or '(not stated)'}",
@@ -698,15 +711,17 @@ def run_self_test() -> int:
             engagement=eng, basis="own-app", target="com.example.app",
             detail="I own this app, it is my team's production build",
             in_scope=None, out_of_scope=None, destructive=None, force=False,
+            coverage="full-audit", concern=None,
             dynamic="none", mcp_tools=None, mcp_available=None,
         )
         cmd_authorize(args)
         fields = parse_scope(eng)
         ok = fields is not None and fields.get("target") == "com.example.app" \
             and scope_basis(fields) == "own-app" \
+            and fields.get("coverage") == "full-audit" \
             and fields.get("dynamic testing") == "none" \
             and fields.get("mcp tools for dynamic phase") == "n/a"
-        print(f"self-test [{'ok' if ok else 'FAIL'}] authorize writes a parseable, valid scope.md")
+        print(f"self-test [{'ok' if ok else 'FAIL'}] authorize writes a parseable, valid scope.md (incl. Coverage: full-audit)")
         if not ok:
             failures += 1
 
@@ -756,6 +771,7 @@ def run_self_test() -> int:
         cmd_authorize(argparse.Namespace(
             engagement=destr, basis="ctf", target="vulnapp", detail="public training target",
             in_scope="full sweep", out_of_scope=None,
+            coverage="full-audit", concern=None,
             destructive="reinstall on emulator-5554, user confirmed this session", force=False,
             dynamic="adb+mcp", mcp_tools="raspilot/session, raspilot/device", mcp_available=None,
         ))
@@ -770,6 +786,7 @@ def run_self_test() -> int:
             engagement=deferred, basis="engagement", target="com.corp.app",
             detail="authorized internal engagement, scope doc attached",
             in_scope=None, out_of_scope=None, destructive=None, force=False,
+            coverage="full-audit", concern=None,
             dynamic="mcp", mcp_tools=None,
             mcp_available="raspilot (device control, frida hooks), proxyfarm (mitm)",
         ))
@@ -778,6 +795,37 @@ def run_self_test() -> int:
         ok = (dfields or {}).get("dynamic testing") == "mcp" \
             and "deferred" in mcp_line and "raspilot" in mcp_line
         print(f"self-test [{'ok' if ok else 'FAIL'}] authorize --dynamic mcp --mcp-available records the deferred choice + catalog")
+        if not ok:
+            failures += 1
+
+        # coverage gate (issue #13): 'static only' is full-audit, never a narrower one;
+        # a targeted check is an explicit user choice with a named concern.
+        targeted = Path(tmp) / "engagement-targeted"
+        try:
+            cmd_authorize(argparse.Namespace(
+                engagement=targeted, basis="own-app", target="com.example.app",
+                detail="just tell me if the pinning holds", in_scope=None, out_of_scope=None,
+                destructive=None, force=False, coverage="targeted-check", concern=None,
+                dynamic="none", mcp_tools=None, mcp_available=None,
+            ))
+            ok = False
+        except SystemExit:
+            ok = True
+        print(f"self-test [{'ok' if ok else 'FAIL'}] authorize refuses targeted-check without --concern")
+        if not ok:
+            failures += 1
+
+        cmd_authorize(argparse.Namespace(
+            engagement=targeted, basis="own-app", target="com.example.app",
+            detail="just tell me if the pinning holds", in_scope=None, out_of_scope=None,
+            destructive=None, force=False, coverage="targeted-check",
+            concern="certificate pinning of the login flow",
+            dynamic="none", mcp_tools=None, mcp_available=None,
+        ))
+        tfields = parse_scope(targeted) or {}
+        ok = tfields.get("coverage") == "targeted-check" \
+            and tfields.get("targeted concern") == "certificate pinning of the login flow"
+        print(f"self-test [{'ok' if ok else 'FAIL'}] authorize records Coverage + Targeted concern for a targeted check")
         if not ok:
             failures += 1
 
@@ -807,6 +855,12 @@ def build_parser() -> argparse.ArgumentParser:
                     help="verbatim quote of what the user said this session")
     sp.add_argument("--in-scope", help="what the user wants covered")
     sp.add_argument("--out-of-scope", help="anything explicitly excluded")
+    sp.add_argument("--coverage", default="full-audit", choices=["full-audit", "targeted-check"],
+                    help="full-audit (default): Phases 1, 1b, routed 2, 4, 5 all run; dynamic may still be 'none'.\n"
+                         "targeted-check: the user explicitly asked for one concern; requires --concern.\n"
+                         "'Static only' is NOT a targeted check — it only sets --dynamic none (issue #13).")
+    sp.add_argument("--concern", metavar="TOPIC",
+                    help="the single concern a targeted check is about (required with --coverage targeted-check)")
     sp.add_argument("--destructive",
                     help="Step 0b record: what, on which device, and the user's confirmation")
     sp.add_argument("--dynamic", required=True, choices=["none", "adb", "mcp", "adb+mcp"],

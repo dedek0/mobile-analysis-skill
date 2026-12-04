@@ -451,6 +451,9 @@ def main() -> int:
             return 1
 
     print("\nNext: start a new session in your harness (or restart it) so it picks the changes up.")
+    print("Before your first audit, check the toolchain for the stacks you audit (fails fast with install commands):")
+    print("  python3 scripts/preflight.py path/to/app.apk --engagement <engagement-dir>/")
+    print("See the 'Requirements (install before running)' section of the README for install commands.")
     if "opencode" in harnesses:
         print("opencode: skills are advertised by name; ask for an audit in plain language.")
     if "claude" in harnesses:
