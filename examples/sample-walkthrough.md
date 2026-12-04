@@ -6,7 +6,7 @@ This is a condensed, illustrative walkthrough of a single finding moving through
 
 > **User:** Audit `com.example.walletapp` (APK attached) for security issues. I own this app, it's my team's production wallet app, full MASVS sweep please.
 
-The skill's **Step 0** records this in `engagement-walletapp-2026-10-08/scope.md`: authorization = own-app, in scope = full sweep, out of scope = nothing stated beyond "static APK only, no production backend testing" (no device mentioned, so Phase 3 will likely be skipped unless the user connects one).
+The skill's **Step 0** records this in `engagement-walletapp-2026-10-08/scope.md` via `orchestrate.py authorize`: authorization = own-app, basis (user's words) = "I own this app, it's my team's production wallet app, full MASVS sweep please", in scope = full sweep, dynamic testing = adb (the user will plug in a test device later). Had they answered `none`, Phase 3 would be *declined by the user at Step 0* — reported as such in Appendix C, never as "no device available".
 
 ## Phase 1: Recon
 

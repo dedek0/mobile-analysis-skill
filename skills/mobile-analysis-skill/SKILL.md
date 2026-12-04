@@ -98,7 +98,7 @@ When a bundle adds a reference document, it is passed to the specialist it was w
 ## Pipeline
 
 ```
-Phase 0  Authorization & scope                         (you, above)
+Step 0   Authorization & scope                         (you, above)
 Phase 1  Recon & triage                                  mobile-recon-triage
 Phase 2  Static specialists (parallel, scoped by Phase 1 output)
 Phase 3  Dynamic confirmation (if device/emulator connected)  dynamic-runtime-verifier
