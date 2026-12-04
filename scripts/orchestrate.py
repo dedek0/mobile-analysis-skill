@@ -214,8 +214,19 @@ def cmd_authorize(args: argparse.Namespace) -> int:
         f"- Basis (user's words): \"{args.detail}\"",
         f"- In scope: {args.in_scope or '(not stated)'}",
         f"- Out of scope: {args.out_of_scope or '(not stated)'}",
-        f"- Date: {date.today().isoformat()}",
+        f"- Dynamic testing: {args.dynamic}",
     ]
+    if args.dynamic in ("mcp", "adb+mcp"):
+        if args.mcp_tools:
+            mcp = f"- MCP tools for dynamic phase: {args.mcp_tools}"
+        elif args.mcp_available:
+            mcp = f"- MCP tools for dynamic phase: deferred — available: {args.mcp_available}"
+        else:
+            mcp = "- MCP tools for dynamic phase: (choice deferred; enumerate at Phase 3)"
+        lines.append(mcp)
+    else:
+        lines.append("- MCP tools for dynamic phase: n/a")
+    lines.append(f"- Date: {date.today().isoformat()}")
     if args.destructive:
         lines.append(f"- Destructive actions authorized: {args.destructive}")
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -687,11 +698,14 @@ def run_self_test() -> int:
             engagement=eng, basis="own-app", target="com.example.app",
             detail="I own this app, it is my team's production build",
             in_scope=None, out_of_scope=None, destructive=None, force=False,
+            dynamic="none", mcp_tools=None, mcp_available=None,
         )
         cmd_authorize(args)
         fields = parse_scope(eng)
         ok = fields is not None and fields.get("target") == "com.example.app" \
-            and scope_basis(fields) == "own-app"
+            and scope_basis(fields) == "own-app" \
+            and fields.get("dynamic testing") == "none" \
+            and fields.get("mcp tools for dynamic phase") == "n/a"
         print(f"self-test [{'ok' if ok else 'FAIL'}] authorize writes a parseable, valid scope.md")
         if not ok:
             failures += 1
@@ -743,10 +757,27 @@ def run_self_test() -> int:
             engagement=destr, basis="ctf", target="vulnapp", detail="public training target",
             in_scope="full sweep", out_of_scope=None,
             destructive="reinstall on emulator-5554, user confirmed this session", force=False,
+            dynamic="adb+mcp", mcp_tools="raspilot/session, raspilot/device", mcp_available=None,
         ))
         text = scope_path(destr).read_text(encoding="utf-8")
         ok = "Destructive actions authorized: reinstall on emulator-5554" in text
         print(f"self-test [{'ok' if ok else 'FAIL'}] authorize --destructive records the Step 0b line")
+        if not ok:
+            failures += 1
+
+        deferred = Path(tmp) / "engagement-mcp-deferred"
+        cmd_authorize(argparse.Namespace(
+            engagement=deferred, basis="engagement", target="com.corp.app",
+            detail="authorized internal engagement, scope doc attached",
+            in_scope=None, out_of_scope=None, destructive=None, force=False,
+            dynamic="mcp", mcp_tools=None,
+            mcp_available="raspilot (device control, frida hooks), proxyfarm (mitm)",
+        ))
+        dfields = parse_scope(deferred)
+        mcp_line = (dfields or {}).get("mcp tools for dynamic phase", "")
+        ok = (dfields or {}).get("dynamic testing") == "mcp" \
+            and "deferred" in mcp_line and "raspilot" in mcp_line
+        print(f"self-test [{'ok' if ok else 'FAIL'}] authorize --dynamic mcp --mcp-available records the deferred choice + catalog")
         if not ok:
             failures += 1
 
@@ -778,6 +809,12 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--out-of-scope", help="anything explicitly excluded")
     sp.add_argument("--destructive",
                     help="Step 0b record: what, on which device, and the user's confirmation")
+    sp.add_argument("--dynamic", required=True, choices=["none", "adb", "mcp", "adb+mcp"],
+                    help="explicit user decision on live testing: none | adb | mcp | adb+mcp")
+    sp.add_argument("--mcp-tools", metavar="LIST",
+                    help="MCP servers/tools selected for the dynamic phase (when --dynamic includes mcp and the user chose now)")
+    sp.add_argument("--mcp-available", metavar="LIST",
+                    help="the MCP catalog shown to the user when the choice was deferred")
     sp.add_argument("--force", action="store_true",
                     help="overwrite an existing authorization record (for corrections only)")
     sp.set_defaults(func=cmd_authorize)
