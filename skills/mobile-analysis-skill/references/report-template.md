@@ -37,6 +37,14 @@ Counts: {{COUNT_BY_SEVERITY_AND_STATUS}}
 - **Severity:** impact rating (`critical` to `low`), set from attacker model, asset sensitivity and blast radius.
 - **CVSS 3.1:** every finding carries a base vector. The score is computed from it by `scripts/cvss31.py`. Where the CVSS band and the panel's severity differ by one band or more, the finding shows a **{{L_SEVERITY_NOTE}}**.
 
+## {{S_ATTESTATION}}
+{{ATTESTATION_NOTE}} Sourced mechanically from `findings/phases.jsonl`, `preflight.json` and `findings/coverage-summary.json` — never from prose. Phase keys and states are never translated.
+
+| {{H_PHASE}} | {{H_STATE}} | {{H_RUN_BY}} |
+|---|---|---|
+{{ATTESTATION_ROWS}}
+<!-- Each row: | `recon-triage` | done | `mobile-recon-triage` | — one row per pipeline phase (recon-triage, preflight, taint-prepass, specialists, dynamic, panel, report), then one row per REQUIRED specialist from preflight.json routing, keyed by the agent id (e.g. `android-manifest-auditor`). States: done | missing | skipped-declined | degraded. A `missing` row on a full audit is a disclosed coverage gap, not a note. -->
+
 ## {{S_COVERAGE}}
 | {{H_COVERAGE_AREA}} | {{H_COVERAGE_STATUS}} | {{H_COVERAGE_FINDINGS}} |
 |---|---|---|

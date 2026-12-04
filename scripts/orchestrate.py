@@ -7,6 +7,8 @@ deterministic and is currently left to the orchestrating model's memory:
 
 * ``authorize``     — record the Step 0 authorization gate (writes ``scope.md``);
 * ``status``        — print the pipeline state of an engagement;
+* ``phase``         — record a pipeline phase in ``findings/phases.jsonl``,
+                      the coverage ledger ``validate --coverage`` checks;
 * ``dedup``         — merge candidate findings that share a fingerprint;
 * ``under-review``  — flip ``candidate`` -> ``under-review`` atomically;
 * ``next``          — print the deterministic queue of findings awaiting a verdict;
@@ -162,6 +164,80 @@ def skeptic_mds(engagement: Path, fid: str) -> list[Path]:
     return sorted(engagement.glob(f"exploitation/{fid}.skeptic-*.md"))
 
 
+# --------------------------------------------------------------------------- #
+# pipeline phase ledger (issue #13: coverage is recorded, never inferred)
+# --------------------------------------------------------------------------- #
+
+PHASES = ("recon-triage", "preflight", "taint-prepass", "specialists", "dynamic", "panel", "report", "dedup")
+
+
+def phases_path(engagement: Path) -> Path:
+    return engagement / "findings" / "phases.jsonl"
+
+
+def read_phases(engagement: Path) -> list[dict]:
+    source = phases_path(engagement)
+    if not source.exists():
+        return []
+    out: list[dict] = []
+    for raw in source.read_text(encoding="utf-8").splitlines():
+        if not raw.strip():
+            continue
+        try:
+            out.append(json.loads(raw))
+        except json.JSONDecodeError:
+            continue
+    return out
+
+
+def phase_states(engagement: Path) -> dict[str, dict]:
+    """Last record per phase wins."""
+    states: dict[str, dict] = {}
+    for rec in read_phases(engagement):
+        states[rec.get("phase", "?")] = {"state": rec.get("state"), "by": rec.get("by", "")}
+    return states
+
+
+def record_phase(engagement: Path, phase: str, by: str, state: str = "done") -> None:
+    if phase not in PHASES:
+        raise SystemExit(f"error: unknown phase '{phase}' (one of: {', '.join(PHASES)})")
+    source = phases_path(engagement)
+    source.parent.mkdir(parents=True, exist_ok=True)
+    with open(source, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"phase": phase, "state": state, "by": by}) + "\n")
+
+
+def _dedup_records(records: list[dict]) -> int:
+    """Merge candidate findings sharing a fingerprint; returns merge count."""
+    groups: dict[tuple, list[dict]] = {}
+    for r in records:
+        if r.get("status") != "candidate":
+            continue
+        key = fingerprint(r)
+        if not key[0] or not key[1] or not key[2]:
+            continue
+        groups.setdefault(key, []).append(r)
+
+    merged = 0
+    for group in groups.values():
+        if len(group) < 2:
+            continue
+        group.sort(key=lambda r: r.get("finding_id", ""))
+        keep = group[0]
+        for other in group[1:]:
+            keep["ref_ids"] = sorted(set(keep.get("ref_ids", []) + other.get("ref_ids", [])))
+            keep["evidence"] = keep.get("evidence", []) + other.get("evidence", [])
+            if SEVERITY_RANK.get(other.get("severity_initial"), 99) < SEVERITY_RANK.get(keep.get("severity_initial"), 99):
+                keep["severity_initial"] = other.get("severity_initial")
+            note = f"merged {other.get('finding_id')} into {keep.get('finding_id')} (same fingerprint)"
+            keep["notes"] = (keep.get("notes", "") + " " + note).strip()
+            other["status"] = "informational"
+            other["final_rating_reason"] = f"merged into {keep.get('finding_id')}"
+            other["final_severity"] = keep.get("severity_initial")
+            merged += 1
+    return merged
+
+
 def read_json(path: Path) -> dict | None:
     if not path.exists():
         return None
@@ -296,38 +372,14 @@ def cmd_dedup(args: argparse.Namespace) -> int:
     for w in warnings:
         print(f"warning: {w}", file=sys.stderr)
 
-    groups: dict[tuple, list[dict]] = {}
-    for r in records:
-        if r.get("status") != "candidate":
-            continue
-        key = fingerprint(r)
-        if not key[0] or not key[1] or not key[2]:
-            continue
-        groups.setdefault(key, []).append(r)
-
-    merged = 0
-    for key, group in groups.items():
-        if len(group) < 2:
-            continue
-        group.sort(key=lambda r: r.get("finding_id", ""))
-        keep = group[0]
-        for other in group[1:]:
-            keep["ref_ids"] = sorted(set(keep.get("ref_ids", []) + other.get("ref_ids", [])))
-            keep["evidence"] = keep.get("evidence", []) + other.get("evidence", [])
-            if SEVERITY_RANK.get(other.get("severity_initial"), 99) < SEVERITY_RANK.get(keep.get("severity_initial"), 99):
-                keep["severity_initial"] = other.get("severity_initial")
-            note = f"merged {other.get('finding_id')} into {keep.get('finding_id')} (same fingerprint)"
-            keep["notes"] = (keep.get("notes", "") + " " + note).strip()
-            other["status"] = "informational"
-            other["final_rating_reason"] = f"merged into {keep.get('finding_id')}"
-            other["final_severity"] = keep.get("severity_initial")
-            merged += 1
+    merged = _dedup_records(records)
 
     if args.dry_run:
         print(f"[dry-run] would merge {merged} finding(s)")
         return 0
 
     save_findings(engagement, records)
+    record_phase(engagement, "dedup", "orchestrate.py")
     print(f"merged {merged} finding(s)")
     return 0
 
@@ -338,6 +390,17 @@ def cmd_under_review(args: argparse.Namespace) -> int:
     records, warnings = load_findings(engagement)
     for w in warnings:
         print(f"warning: {w}", file=sys.stderr)
+
+    # issue #13 enforcement: the panel cannot start on non-deduplicated findings.
+    # If the orchestrator forgot `dedup`, run it here and record it, so the
+    # ledger always shows under-review happened after dedup.
+    states = phase_states(engagement)
+    if states.get("dedup", {}).get("state") != "done":
+        merged = _dedup_records(records)
+        if merged:
+            save_findings(engagement, records)
+        record_phase(engagement, "dedup", "auto (under-review gate)")
+        print(f"dedup auto-run before under-review (issue #13): merged {merged} finding(s)")
 
     ids = args.ids
     if args.all:
@@ -576,6 +639,24 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_phase(args: argparse.Namespace) -> int:
+    """Record a pipeline phase in findings/phases.jsonl (issue #13 ledger)."""
+    engagement = args.engagement.resolve()
+    ensure_authorized(engagement, f"record phase '{args.phase}'")
+    if args.phase not in PHASES:
+        print(f"error: unknown phase '{args.phase}' (one of: {', '.join(PHASES)})", file=sys.stderr)
+        return 2
+    state = "start" if args.start else "done"
+    by = args.by or "orchestrating-session"
+    if args.phase == "recon-triage" and state == "done" and "mobile-recon-triage" not in by:
+        print("warning: recon-triage recorded as done by someone other than the mobile-recon-triage "
+              "agent; an orchestrator-authored target-profile is a coverage gap (issue #13)",
+              file=sys.stderr)
+    record_phase(engagement, args.phase, by, state)
+    print(f"recorded phase '{args.phase}' {state} (by: {by})")
+    return 0
+
+
 def cmd_validate(args: argparse.Namespace) -> int:
     engagement = args.engagement.resolve()
     records, warnings = load_findings(engagement)
@@ -620,8 +701,78 @@ def cmd_validate(args: argparse.Namespace) -> int:
                     problems += 1
         if status == "candidate":
             print(f"note: {fid} still candidate (not yet handed to the panel)")
+
+    if getattr(args, "coverage", False):
+        problems += _validate_coverage(engagement, records)
+
     print(f"checked {len(records)} record(s); {problems} problem(s)")
     return 0 if problems == 0 else 1
+
+
+def _validate_coverage(engagement: Path, records: list[dict]) -> int:
+    """issue #13: a full-audit engagement must have actually run the static phases."""
+    fields = parse_scope(engagement) or {}
+    coverage = (fields.get("coverage") or "full-audit").strip()
+    dynamic = (fields.get("dynamic testing") or "none").strip()
+    problems = 0
+
+    if coverage != "full-audit":
+        print(f"note: scope.md says Coverage: {coverage}; phase-coverage checks skipped")
+        return problems
+
+    states = phase_states(engagement)
+    preflight = read_json(engagement / "preflight.json")
+
+    recon = states.get("recon-triage", {})
+    if recon.get("state") != "done" or "mobile-recon-triage" not in str(recon.get("by", "")):
+        print("error: Phase 1 recon-triage not recorded as run by the mobile-recon-triage agent "
+              "(record with: orchestrate.py phase <engagement>/ recon-triage --done --by mobile-recon-triage)")
+        problems += 1
+
+    if states.get("preflight", {}).get("state") != "done":
+        print("error: Phase 1b preflight not recorded as run "
+              "(scripts/preflight.py <artifact> --engagement <engagement>/; then "
+              "orchestrate.py phase <engagement>/ preflight --done --by scripts/preflight.py)")
+        problems += 1
+
+    if states.get("taint-prepass", {}).get("state") != "done":
+        print("error: taint pre-pass not recorded as run (mandatory for a full audit; "
+              "taint_engine.py scan <src-dir> <engagement>/; then orchestrate.py phase <engagement>/ "
+              "taint-prepass --done --by scripts/taint_engine.py)")
+        problems += 1
+
+    if preflight is None:
+        print("error: preflight.json missing — Phase 2 routing cannot be verified (run scripts/preflight.py)")
+        return problems + 1
+
+    if preflight.get("allow_missing"):
+        print("warning: preflight ran with --allow-missing; this is a degraded run and the report "
+              "must say so (missing: " + ", ".join(preflight.get("missing_required", [])) + ")")
+
+    routing = preflight.get("routing", {})
+    ran_specialists = {str(rec.get("by", "")) for rec in read_phases(engagement)
+                       if rec.get("phase") == "specialists" and rec.get("state") == "done"}
+    missing = [a for a in routing.get("required", []) if a not in ran_specialists]
+    if missing:
+        print("error: REQUIRED specialists never recorded as run (issue #13):")
+        for a in missing:
+            print(f"  - {a}  (record with: orchestrate.py phase <engagement>/ specialists --done --by {a})")
+        problems += 1
+
+    if dynamic in ("adb", "adb+mcp") and states.get("dynamic", {}).get("state") != "done":
+        print("warning: dynamic testing is enabled but the dynamic phase is not recorded; "
+              "if the device was unavailable, the report's Appendix C must say so explicitly")
+
+    orchestrator_authored = [r.get("finding_id") for r in records
+                             if str(r.get("agent", "")).lower().startswith("orchestrator")]
+    if orchestrator_authored:
+        print("warning: findings authored by the orchestrator instead of a specialist agent "
+              f"({', '.join(orchestrator_authored)}); Phase 2 coverage is not what a full audit promises")
+
+    print(f"coverage: {'ok' if problems == 0 else 'GAPS'} "
+          f"(stack={preflight.get('primary_stack', '?')}, required={len(routing.get('required', []))}, "
+          f"recorded={len(ran_specialists)})")
+    return problems
 
 
 # --------------------------------------------------------------------------- #
@@ -829,6 +980,67 @@ def run_self_test() -> int:
         if not ok:
             failures += 1
 
+    # coverage-ledger self-tests (issue #13): the panel cannot start on
+    # non-deduplicated findings, and a full audit must have run its phases.
+    with tempfile.TemporaryDirectory() as tmp:
+        eng = Path(tmp) / "engagement-coverage"
+        (eng / "findings").mkdir(parents=True)
+        scope_path(eng).write_text(
+            "# Scope\n- Authorization: own-app\n- Coverage: full-audit\n"
+            "- Target: com.example.app\n- Dynamic testing: none\n", encoding="utf-8")
+        save_findings(eng, [
+            {"finding_id": "AND-TNT-001", "status": "candidate", "agent": "taint-flow-analyst",
+             "component": "WebActivity", "sink": "loadUrl", "ref_ids": ["TNT-01"]},
+            {"finding_id": "AND-TNT-002", "status": "candidate", "agent": "taint-flow-analyst",
+             "component": "WebActivity", "sink": "loadUrl", "ref_ids": ["TNT-01"]},
+        ])
+
+        cmd_under_review(argparse.Namespace(engagement=eng, ids=["AND-TNT-001"], all=False, dry_run=False))
+        records, _ = load_findings(eng)
+        merged = [r for r in records if r.get("status") == "informational"
+                  and str(r.get("final_rating_reason", "")).startswith("merged into")]
+        states = phase_states(eng)
+        ok = len(merged) == 1 \
+            and states.get("dedup", {}).get("state") == "done" \
+            and "auto" in str(states.get("dedup", {}).get("by", ""))
+        print(f"self-test [{'ok' if ok else 'FAIL'}] under-review auto-runs dedup when the ledger has no dedup record")
+        if not ok:
+            failures += 1
+
+        rc = cmd_validate(argparse.Namespace(engagement=eng, coverage=True))
+        ok = rc != 0
+        print(f"self-test [{'ok' if ok else 'FAIL'}] validate --coverage fails a full audit with no phases recorded")
+        if not ok:
+            failures += 1
+
+        record_phase(eng, "recon-triage", "mobile-recon-triage")
+        record_phase(eng, "preflight", "scripts/preflight.py")
+        record_phase(eng, "taint-prepass", "scripts/taint_engine.py")
+        (eng / "preflight.json").write_text(json.dumps({
+            "primary_stack": "native-android", "allow_missing": False, "missing_required": [],
+            "routing": {"required": ["android-manifest-auditor", "storage-crypto-auditor"]},
+        }), encoding="utf-8")
+        rc = cmd_validate(argparse.Namespace(engagement=eng, coverage=True))
+        ok = rc != 0  # REQUIRED specialists still missing
+        print(f"self-test [{'ok' if ok else 'FAIL'}] validate --coverage fails while REQUIRED specialists are unrecorded")
+        if not ok:
+            failures += 1
+
+        record_phase(eng, "specialists", "android-manifest-auditor")
+        record_phase(eng, "specialists", "storage-crypto-auditor")
+        rc = cmd_validate(argparse.Namespace(engagement=eng, coverage=True))
+        ok = rc == 0
+        print(f"self-test [{'ok' if ok else 'FAIL'}] validate --coverage passes once every REQUIRED specialist is recorded")
+        if not ok:
+            failures += 1
+
+        record_phase(eng, "specialists", "resilience-anti-tamper-auditor")  # beyond REQUIRED: fine
+        rc = cmd_validate(argparse.Namespace(engagement=eng, coverage=True))
+        ok = rc == 0
+        print(f"self-test [{'ok' if ok else 'FAIL'}] extra recorded specialists do not break coverage validation")
+        if not ok:
+            failures += 1
+
     return 1 if failures else 0
 
 
@@ -877,6 +1089,13 @@ def build_parser() -> argparse.ArgumentParser:
     engagement_arg(sp)
     sp.set_defaults(func=cmd_status)
 
+    sp = sub.add_parser("phase", help="record a pipeline phase in findings/phases.jsonl (the coverage ledger)")
+    engagement_arg(sp)
+    sp.add_argument("phase", choices=list(PHASES), help="phase name")
+    sp.add_argument("--start", action="store_true", help="record the phase as started instead of done")
+    sp.add_argument("--by", help="who ran it: an agent name (e.g. mobile-recon-triage) or a script path")
+    sp.set_defaults(func=cmd_phase)
+
     sp = sub.add_parser("dedup", help="merge candidate findings that share a fingerprint")
     engagement_arg(sp)
     sp.add_argument("--dry-run", action="store_true")
@@ -916,6 +1135,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("validate", help="check pipeline invariants")
     engagement_arg(sp)
+    sp.add_argument("--coverage", action="store_true",
+                   help="also verify the issue #13 coverage ledger: for a full-audit scope, "
+                        "recon-triage/preflight/taint-prepass must be recorded and every REQUIRED "
+                        "specialist in preflight.json routing must have run")
     sp.set_defaults(func=cmd_validate)
 
     p.add_argument("--self-test", action="store_true", help="run the decision-rule self-tests")

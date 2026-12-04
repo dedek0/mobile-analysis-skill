@@ -208,6 +208,7 @@
   <a href="#exec-summary">{{S_EXEC}}</a>
   <a href="#scope">{{S_SCOPE}}</a>
   <a href="#method">{{S_METHOD}}</a>
+  <a href="#attestation">{{S_ATTESTATION}}</a>
   <a href="#coverage">{{S_COVERAGE}}</a>
   <a href="#findings-summary">{{S_SUMMARY}}</a>
   <a href="#confirmed">{{S_CONFIRMED}}</a>
@@ -252,6 +253,19 @@
       <li><strong>CVSS 3.1:</strong> every finding has a base vector; the score is computed from it by <code>scripts/cvss31.py</code>.</li>
     </ul>
   </div>
+</section>
+
+<section id="attestation">
+  <h2>{{S_ATTESTATION}}</h2>
+  <p class="muted">{{ATTESTATION_NOTE}}</p>
+  <table>
+    <thead><tr><th>{{H_PHASE}}</th><th>{{H_STATE}}</th><th>{{H_RUN_BY}}</th></tr></thead>
+    <tbody>
+      <!-- ATTESTATION_ROW_TEMPLATE_START -->
+      <tr data-fact="phase" data-phase="{{PHASE_KEY}}" data-state="{{PHASE_STATE}}" data-by="{{PHASE_BY}}"><td><code>{{PHASE_KEY}}</code></td><td>{{PHASE_STATE}}</td><td><code>{{PHASE_BY}}</code></td></tr>
+      <!-- ATTESTATION_ROW_TEMPLATE_END: one row per pipeline phase (recon-triage, preflight, taint-prepass, specialists, dynamic, panel, report), then one row per REQUIRED specialist from preflight.json routing, keyed by the agent id. States: done | missing | skipped-declined | degraded. Phase keys and states are NOT translated. -->
+    </tbody>
+  </table>
 </section>
 
 <section id="coverage">

@@ -27,7 +27,7 @@ It covers Android and iOS manifest/plist/entitlements, local storage and cryptog
 
 This is a hardened, restructured fork of [`harshdhamaniya/mobile-security-skill`](https://github.com/harshdhamaniya/mobile-security-skill). The original design (skill + 18 specialists + prosecutor/skeptic panel) is kept; the parts that used to live in the orchestrating model's memory are now **deterministic code**, and analysis got two new deterministic front-ends:
 
-- **`scripts/orchestrate.py`** — a state machine + CLI for the pipeline: `status`, `dedup`, `under-review`, `next`, `claim`, `decide`, `consolidate`, `validate`. It encodes the `severity-rating.md` decision rule in code, so the model no longer has to remember it.
+- **`scripts/orchestrate.py`** — a state machine + CLI for the pipeline: `status`, `phase` (the coverage ledger), `dedup`, `under-review`, `next`, `claim`, `decide`, `consolidate`, `validate --coverage`. It encodes the `severity-rating.md` decision rule in code, so the model no longer has to remember it.
 - **Structured panel verdicts** — the prosecutor writes `<id>.prosecutor.json`, each skeptic writes `<id>.skeptic-<label>.json`, and `orchestrate.py decide` aggregates them by *evidence primacy* (any single well-evidenced `refuted` wins, regardless of vote count).
 - **Atomic finding-ID allocation** — `orchestrate.py claim` reserves `<PLATFORM>-<DOMAIN>-<NNN>` blocks under a file lock, so parallel specialists never collide (several share the `ADV-*` domain).
 - **`scripts/taint_engine.py`** — a deterministic taint pre-pass: **Semgrep** rules (`rules/semgrep/`) over decompiled Java/Kotlin/Swift/JS, **FlowDroid** for Android when configured, and **Hermes/React Native** support via `hbc-decompiler` (hermes-dec) plus a deterministic JS pattern extractor.
@@ -213,17 +213,25 @@ The LLM still spawns the subagents (only a live harness can do that). Everything
 ```bash
 python3 scripts/orchestrate.py authorize engagement-<slug>/ --basis own-app --target <app> --detail "<the user's words>"   # record Step 0
 python3 scripts/orchestrate.py status      engagement-<slug>/                 # pipeline state + panel queue
+python3 scripts/orchestrate.py phase      engagement-<slug>/ preflight --done --by scripts/preflight.py   # coverage ledger
 python3 scripts/orchestrate.py claim       engagement-<slug>/ AND-ADV --count 10 --agent network-backend-auditor
 python3 scripts/orchestrate.py dedup       engagement-<slug>/                 # merge candidates by fingerprint
-python3 scripts/orchestrate.py under-review engagement-<slug>/ <finding_id>  # candidate -> under-review
+python3 scripts/orchestrate.py under-review engagement-<slug>/ <finding_id>  # candidate -> under-review (auto-runs dedup)
 python3 scripts/orchestrate.py next        engagement-<slug>/ --ids           # deterministic panel queue
 python3 scripts/orchestrate.py decide      engagement-<slug>/ <finding_id>    # apply the decision rule
 python3 scripts/orchestrate.py consolidate engagement-<slug>/ <finding_id>   # prosecutor + skeptics + decision
-python3 scripts/orchestrate.py validate    engagement-<slug>/                 # pipeline invariants
-python3 scripts/orchestrate.py --self-test                                    # decision-rule self-tests
+python3 scripts/orchestrate.py validate    engagement-<slug>/ --coverage      # pipeline invariants + coverage gate
+python3 scripts/orchestrate.py --self-test                                    # decision-rule + coverage self-tests
 ```
 
-`authorize` writes the Step 0 record (`scope.md`); the mutating commands (`claim`, `dedup`, `under-review`, `decide`, `consolidate`) refuse to run without a valid one — `status` and `next` are read-only and exempt — and `validate` counts a missing or invalid record as a problem.
+`authorize` writes the Step 0 record (`scope.md`, including `Coverage: full-audit | targeted-check`); the mutating commands (`claim`, `dedup`, `under-review`, `decide`, `consolidate`, `phase`) refuse to run without a valid one — `status` and `next` are read-only and exempt — and `validate` counts a missing or invalid record as a problem.
+
+Two gates keep an engagement honest about what actually ran (issue #13):
+
+- `phase` appends to `findings/phases.jsonl`, the coverage ledger. Record each phase as it finishes (`recon-triage --by mobile-recon-triage`, `preflight --by scripts/preflight.py`, `taint-prepass --by scripts/taint_engine.py`, one `specialists --by <agent-id>` entry per REQUIRED specialist, `dynamic --by dynamic-runtime-verifier`).
+- `validate --coverage` fails a `full-audit` engagement whose ledger is missing Phase 1/1b/taint-prepass or any REQUIRED specialist from `preflight.json`'s routing table, and warns on orchestrator-authored findings, `--allow-missing` preflights and unrecorded dynamic phases. `decision_summary.py` renders the same ledger into `findings/coverage-summary.json`, which the report shows as a per-phase **coverage attestation** table (`done` / `missing` / `skipped-declined` / `degraded`), identical in both languages and checked by `check_report_parity.py`.
+
+`under-review` also auto-runs `dedup` when the ledger has no dedup entry, so the panel can never start on non-deduplicated findings.
 
 `decide` reads the structured verdicts the agents wrote:
 
