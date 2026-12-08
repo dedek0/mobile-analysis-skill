@@ -230,7 +230,7 @@ The LLM still spawns the subagents (only a live harness can do that). Everything
 ### Deterministic orchestrator (`scripts/orchestrate.py`)
 
 ```bash
-python3 scripts/orchestrate.py authorize engagement-<slug>/ --basis own-app --target <app> --detail "<the user's words>"
+python3 scripts/orchestrate.py authorize engagement-<slug>/ --basis own-app --target <app> --detail "<the user's words>" --dynamic none
 python3 scripts/orchestrate.py status|phase|claim|dedup|under-review|next|decide|consolidate|validate ...
 python3 scripts/orchestrate.py --self-test
 ```
@@ -239,7 +239,7 @@ python3 scripts/orchestrate.py --self-test
 <summary><strong>Full orchestrator CLI</strong></summary>
 
 ```bash
-python3 scripts/orchestrate.py authorize engagement-<slug>/ --basis own-app --target <app> --detail "<the user's words>"   # record Step 0
+python3 scripts/orchestrate.py authorize engagement-<slug>/ --basis own-app --target <app> --detail "<the user's words>" --dynamic none   # record Step 0
 python3 scripts/orchestrate.py status      engagement-<slug>/                 # pipeline state + panel queue
 python3 scripts/orchestrate.py phase      engagement-<slug>/ preflight --done --by scripts/preflight.py   # coverage ledger
 python3 scripts/orchestrate.py claim       engagement-<slug>/ AND-ADV --count 10 --agent network-backend-auditor
