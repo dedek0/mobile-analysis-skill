@@ -10,6 +10,7 @@ blocking report generation.
 
 Usage:
     python3 scripts/validate_findings.py engagement-<slug>/
+    python3 scripts/validate_findings.py engagement-<slug>/ --fix-paths
     python3 scripts/validate_findings.py --self-test
 """
 
@@ -107,18 +108,96 @@ class Report:
         self.warnings.append(f"WARN {code} [{where}] {message}")
 
 
+def _artifact_parts(artifact: str) -> tuple[str, str]:
+    """Split an artifact into its path and any ``:L<line>`` suffix."""
+    path_part, sep, rest = artifact.partition(":L")
+    return path_part, (f":L{rest}" if sep else "")
+
+
 def check_artifact_path(engagement_root: Path, artifact: str) -> Path | None:
-    """Return the path the artifact points to, or None if it is not a local file reference."""
+    """Return the path the artifact points to, or None if it is not a local file reference.
+
+    Resolution also retries under ``findings/`` so the legacy ``evidence/<id>/x``
+    shape still finds a file stored at ``findings/evidence/<id>/x``.
+    """
     if not artifact or "://" in artifact:
         return None
-    path_part = artifact.split(":L", 1)[0]
+    path_part, _ = _artifact_parts(artifact)
     candidate = Path(path_part)
     if candidate.is_absolute():
         return candidate
     for base in (engagement_root, engagement_root.parent):
         if (base / candidate).exists():
             return base / candidate
+    under_findings = engagement_root / "findings" / candidate
+    if under_findings.exists():
+        return under_findings
     return engagement_root / candidate
+
+
+def canonical_artifact(engagement_root: Path, finding_id: str, artifact: str) -> str | None:
+    """Return the canonical rewrite of ``artifact`` when the file exists under findings/."""
+    if not artifact or "://" in artifact:
+        return None
+    path_part, suffix = _artifact_parts(artifact)
+    rel = Path(path_part)
+    if rel.is_absolute():
+        return None
+    rel_posix = rel.as_posix()
+    if not rel_posix.startswith(f"evidence/{finding_id}/"):
+        return None
+    canonical = f"findings/{rel_posix}"
+    if (engagement_root / canonical).exists():
+        return canonical + suffix
+    return None
+
+
+def fix_artifact_paths(engagement_root: Path) -> int:
+    """Rewrite legacy ``evidence/<id>/...`` artifact paths under ``findings/`` in place."""
+    findings_file = engagement_root / "findings" / "findings.jsonl"
+    if not findings_file.exists():
+        print(f"error: {findings_file} not found", file=sys.stderr)
+        return 0
+    lines = findings_file.read_text(encoding="utf-8").splitlines()
+    out: list[str] = []
+    changed = 0
+    for line_no, raw in enumerate(lines, start=1):
+        if not raw.strip():
+            out.append(raw)
+            continue
+        try:
+            record = json.loads(raw)
+        except json.JSONDecodeError:
+            out.append(raw)
+            continue
+        if not isinstance(record, dict):
+            out.append(raw)
+            continue
+        fid = str(record.get("finding_id", ""))
+        record_changed = False
+        evidence = record.get("evidence")
+        if isinstance(evidence, list):
+            for index, entry in enumerate(evidence):
+                if not isinstance(entry, dict):
+                    continue
+                artifact = entry.get("artifact")
+                if not isinstance(artifact, str) or not artifact:
+                    continue
+                rewrite = canonical_artifact(engagement_root, fid, artifact)
+                if rewrite and rewrite != artifact:
+                    entry["artifact"] = rewrite
+                    print(f"fixed {findings_file.name}:{line_no} evidence[{index}].artifact "
+                          f"`{artifact}` -> `{rewrite}`")
+                    changed += 1
+                    record_changed = True
+        out.append(json.dumps(record, ensure_ascii=False) if record_changed else raw)
+    if changed:
+        fd, tmp = tempfile.mkstemp(dir=str(findings_file.parent), prefix=".findings.", suffix=".tmp")
+        with open(fd, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(out) + "\n")
+        Path(tmp).replace(findings_file)
+    print(f"fixed {changed} evidence artifact path(s)")
+    return changed
 
 
 def validate_record(
@@ -193,8 +272,31 @@ def validate_record(
         artifact = entry.get("artifact")
         if artifact:
             path = check_artifact_path(engagement_root, artifact)
+            path_part, _ = _artifact_parts(artifact)
+            normalized = Path(path_part).as_posix()
+            if normalized.startswith("./"):
+                normalized = normalized[2:]
+            canonical_prefix = f"findings/evidence/{finding_id}/"
+            is_canonical = normalized.startswith(canonical_prefix)
             if path is not None and not path.exists():
                 report.warn(where, "E-ARTIFACT", f"evidence[{index}].artifact `{artifact}` does not exist")
+            elif path is not None and not is_canonical:
+                rewrite = canonical_artifact(engagement_root, str(finding_id), artifact)
+                if rewrite:
+                    report.warn(
+                        where,
+                        "E-ARTIFACT",
+                        f"evidence[{index}].artifact `{artifact}` is not canonical; the file exists "
+                        f"under findings/ — run `validate_findings.py --fix-paths` to rewrite it to "
+                        f"`{rewrite}`",
+                    )
+                else:
+                    report.warn(
+                        where,
+                        "E-ARTIFACT",
+                        f"evidence[{index}].artifact `{artifact}` must be engagement-relative and "
+                        f"start with `{canonical_prefix}`",
+                    )
 
     if status == "confirmed":
         transcript = engagement_root / "exploitation" / f"{finding_id}.md"
@@ -389,6 +491,66 @@ def run_self_test() -> int:
         failures += 1
     else:
         print(f"self-test [ok] reference index parsed {ref_count} IDs")
+
+    # P1-6 (issue #29): evidence artifacts normalize to findings/evidence/<id>/.
+    with tempfile.TemporaryDirectory() as tmp:
+        engagement = Path(tmp) / "engagement-paths"
+        evidence_dir = engagement / "findings" / "evidence" / "AND-MAN-001"
+        evidence_dir.mkdir(parents=True)
+        (evidence_dir / "a.txt").write_text("x\n", encoding="utf-8")
+        record = {
+            "finding_id": "AND-MAN-001",
+            "title": "t",
+            "agent": "a",
+            "platform": "android",
+            "ref_ids": ["CUSTOM"],
+            "masvs": [],
+            "cwe": "CWE-200",
+            "cvss_vector": "CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+            "category": "x",
+            "attacker_model": "physical",
+            "evidence": [
+                {"type": "static", "detail": "d", "artifact": "evidence/AND-MAN-001/a.txt"},
+                {"type": "static", "detail": "d2", "artifact": "evidence/AND-MAN-001/a.txt:L12"},
+            ],
+            "severity_initial": "high",
+            "confidence_initial": "static-only",
+            "status": "candidate",
+            "final_severity": None,
+            "notes": "self-test CUSTOM ref",
+        }
+        findings_file = engagement / "findings" / "findings.jsonl"
+        findings_file.write_text(json.dumps(record) + "\n", encoding="utf-8")
+
+        resolved = check_artifact_path(engagement, "evidence/AND-MAN-001/a.txt")
+        ok = resolved == evidence_dir / "a.txt"
+        print(f"self-test [{'ok' if ok else 'FAIL'}] check_artifact_path retries under findings/")
+        if not ok:
+            failures += 1
+
+        report = Report()
+        validate_engagement(engagement, report)
+        ok = any("E-ARTIFACT" in w and "--fix-paths" in w for w in report.warnings)
+        print(f"self-test [{'ok' if ok else 'FAIL'}] validator explains the --fix-paths rewrite for a legacy path")
+        if not ok:
+            failures += 1
+
+        fixed = fix_artifact_paths(engagement)
+        rewritten = json.loads(findings_file.read_text(encoding="utf-8").splitlines()[0])
+        ok = (fixed == 2
+              and rewritten["evidence"][0]["artifact"] == "findings/evidence/AND-MAN-001/a.txt"
+              and rewritten["evidence"][1]["artifact"] == "findings/evidence/AND-MAN-001/a.txt:L12")
+        print(f"self-test [{'ok' if ok else 'FAIL'}] --fix-paths rewrites both artifact shapes and keeps :L suffixes")
+        if not ok:
+            failures += 1
+
+        report = Report()
+        validate_engagement(engagement, report)
+        ok = not any("E-ARTIFACT" in w for w in report.warnings)
+        print(f"self-test [{'ok' if ok else 'FAIL'}] validator is clean after --fix-paths")
+        if not ok:
+            failures += 1
+
     return 1 if failures else 0
 
 
@@ -396,6 +558,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("engagement", nargs="?", type=Path, help="engagement-<slug>/ directory")
     parser.add_argument("--self-test", action="store_true", help="run the validator against built-in cases")
+    parser.add_argument("--fix-paths", action="store_true",
+                        help="rewrite evidence artifact paths to findings/evidence/<finding_id>/ when the file exists there")
     args = parser.parse_args(argv)
 
     if args.self_test:
@@ -404,6 +568,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("pass an engagement directory or --self-test")
 
     engagement_root = args.engagement.resolve()
+    if args.fix_paths:
+        fix_artifact_paths(engagement_root)
     report = Report()
     count = validate_engagement(engagement_root, report)
 

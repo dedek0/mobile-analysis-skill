@@ -20,7 +20,7 @@ Every specialist agent emits findings in this exact shape so the exploitation pa
   "sanitizer_present": false,
   "sanitizer_notes": "No origin allow-list on addJavascriptInterface; shouldOverrideUrlLoading does substring match only",
   "evidence": [
-    {"type": "static", "detail": "jadx decompile shows WebActivity.java:142 addJavascriptInterface(bridge, \"Android\")", "artifact": "evidence/AND-WEB-002/jadx_snippet.txt"}
+    {"type": "static", "detail": "jadx decompile shows WebActivity.java:142 addJavascriptInterface(bridge, \"Android\")", "artifact": "findings/evidence/AND-WEB-002/jadx_snippet.txt"}
   ],
   "reproduction_static": "1. Decompile APK with jadx. 2. Inspect WebActivity.onCreate for addJavascriptInterface. 3. Inspect shouldOverrideUrlLoading for host validation.",
   "reproduction_dynamic": null,
@@ -38,6 +38,7 @@ Every specialist agent emits findings in this exact shape so the exploitation pa
 - Allocation: the orchestrating session assigns IDs deterministically by running `python3 scripts/orchestrate.py claim engagement-<slug>/ <PLATFORM>-<DOMAIN> --count N --agent <name>` before spawning the specialists, and passes each agent its assigned IDs in its prompt. `claim` reserves IDs atomically (a lock file plus `findings/reservations.jsonl`) so parallel agents never collide, and it never reuses a number, even for a finding that was later merged or rejected. If an agent is not given explicit IDs, it falls back to reading `findings.jsonl` for the next free number — in which case the orchestrating session resolves any collision by keeping the earlier record and re-numbering the later one, with a note in its `notes`.
 - `category`: a short lowercase string. Values used by the existing agents include `webview`, `storage`, `crypto`, `manifest`, `oauth`, `deeplink`, `clipboard`, `resilience`, `network`, `supply-chain`, and `logic`. A new value is valid if it describes the finding in one or two words.
 - `evidence[].type`: exactly `static`, `dynamic`, or `poc`. Never add a new type.
+- `evidence[].artifact`: a **local** artifact is engagement-relative and must start with `findings/evidence/<finding_id>/` (e.g. `findings/evidence/AND-WEB-002/jadx_snippet.txt`; an optional `:L<line>` suffix is allowed). `validate_findings.py` warns on the legacy `evidence/<finding_id>/...` shape even when the file is found under `findings/`; run `python3 scripts/validate_findings.py engagement-<slug>/ --fix-paths` to rewrite those records in place. External URLs are not local artifacts and are left alone.
 - `ref_ids`: cite every matching ID from `taint-analysis.md`, `advanced-attacks.md`, `clipboard-webview-oauth.md`, `manifest-plist.md`, `storage-crypto.md`. Never invent a finding with no ref ID. If nothing in the reference set matches, say so explicitly and tag `ref_ids: ["CUSTOM"]` with justification in `notes`.
 - `masvs`: best-effort mapping to OWASP MASVS v2 control IDs (MASVS-STORAGE, MASVS-CRYPTO, MASVS-AUTH, MASVS-NETWORK, MASVS-PLATFORM, MASVS-CODE, MASVS-RESILIENCE, MASVS-PRIVACY). Leave `[]` if genuinely unmapped, don't force it.
 - `cwe`: the single most specific CWE for the root cause, in the form `CWE-<number>` (e.g. `CWE-312`, `CWE-927`). Required. If no CWE fits, use `CWE-1000` (the CWE view root for unclassified weaknesses) and say why in `notes`.

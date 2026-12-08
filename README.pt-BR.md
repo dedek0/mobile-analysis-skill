@@ -380,6 +380,7 @@ A árvore acima é o checkout do código-fonte. Um bundle **instalado** é autoc
 
 ```bash
 python3 scripts/validate_findings.py engagement-<slug>/   # contract check (warns only)
+python3 scripts/validate_findings.py engagement-<slug>/ --fix-paths  # normalize evidence paths under findings/
 python3 scripts/validate_findings.py --self-test          # check the validator itself
 python3 scripts/orchestrate.py status engagement-<slug>/  # pipeline state
 python3 scripts/orchestrate.py validate engagement-<slug>/ # panel invariants

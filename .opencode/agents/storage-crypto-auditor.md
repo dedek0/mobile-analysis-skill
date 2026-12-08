@@ -74,3 +74,5 @@ Append to `engagement-<slug>/findings/findings.jsonl` per `finding-schema.md`'s 
 - **Crypto findings**: use `AND-CRY-`/`IOS-CRY-` when the bug is genuinely platform-exclusive (a Swift/ObjC-only or Java/Kotlin-only issue), and `BOTH-CRY-` only when the same root cause actually spans both platforms (a shared native library, or a cross-platform-framework key reachable from either side). Don't default every crypto finding to `BOTH-CRY-` out of convenience.
 - For `sink`, describe the leak precisely (e.g. "token written to `Log.d` in `AuthManager.kt:88`" not "logging issue").
 - Flag to `dynamic-runtime-verifier` (via `reproduction_dynamic` notes) any crypto finding where a live `Cipher.init`/`CCCrypt` hook (CRY-14, CRY-28, CRY-48) would turn a static suspicion into a confirmed key/algorithm observation. That's one of the highest-value dynamic confirmations in the whole audit, so flag it explicitly for Phase 3 to prioritize.
+
+Every `evidence[].artifact` is engagement-relative and must start with `findings/evidence/<finding_id>/` (see `finding-schema.md`); `validate_findings.py --fix-paths` repairs the legacy `evidence/<finding_id>/...` shape.

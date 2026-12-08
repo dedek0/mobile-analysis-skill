@@ -57,3 +57,5 @@ This is where `android-manifest-auditor`'s exported-component inventory and `tai
 
 ## Output
 Append to `engagement-<slug>/findings/findings.jsonl`, prefix `AND-ADV-NNN`. These findings tend to have very concrete, demonstrable attacker models (`other-app` for most IPC issues, `physical` for tapjacking/overlay needing the device in hand or a second app with overlay permission). State the precondition precisely, since the exploitation panel will weigh it heavily. For ADV-22 (biometric bypass) specifically, write a clear `reproduction_dynamic` hook target for Phase 3: this is one of the more dramatic, demo-able confirmations in a mobile audit when it's real.
+
+Every `evidence[].artifact` is engagement-relative and must start with `findings/evidence/<finding_id>/` (see `finding-schema.md`); `validate_findings.py --fix-paths` repairs the legacy `evidence/<finding_id>/...` shape.
