@@ -1,0 +1,119 @@
+<svg width="1200" height="300" viewBox="0 0 1200 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="pipelineTitle pipelineDesc">
+  <title id="pipelineTitle">Mobile Analysis Skill pipeline at a glance</title>
+  <desc id="pipelineDesc">Step 0 authorization, Phase 1 recon, Phase 1b deterministic preflight, Phase 2 static specialists with a deterministic taint pre-pass, optional Phase 3 dynamic confirmation, Phase 4 adversarial panel, and Phase 5 report synthesis. Blue marks the human gate, teal marks deterministic scripts, and orange marks LLM agents.</desc>
+  <defs>
+    <linearGradient id="pg-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B1220"/>
+      <stop offset="60%" stop-color="#101A2E"/>
+      <stop offset="100%" stop-color="#17233B"/>
+    </linearGradient>
+    <pattern id="pg-grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#FFFFFF" stroke-opacity="0.04" stroke-width="1"/>
+    </pattern>
+    <marker id="pg-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M0,0 L8,4 L0,8 Z" fill="#64748B"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="300" fill="url(#pg-bg)"/>
+  <rect width="1200" height="300" fill="url(#pg-grid)"/>
+
+  <text x="38" y="36" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="20" font-weight="750" fill="#F1F5F9">Pipeline at a glance</text>
+  <text x="38" y="55" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="12.5" fill="#94A3B8">One authorization gate, one deterministic spine, and an adversarial panel before anything is called Confirmed.</text>
+
+  <!-- Step 0 -->
+  <g>
+    <rect x="38" y="72" width="146" height="118" rx="12" fill="#111C30" stroke="#60A5FA" stroke-width="1.8"/>
+    <circle cx="164" cy="88" r="5" fill="#60A5FA"/>
+    <text x="52" y="96" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="1.2" fill="#93C5FD">STEP 0</text>
+    <text x="52" y="121" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="16.5" font-weight="700" fill="#E2E8F0">Authorize</text>
+    <text x="52" y="143" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#CBD5E1">you + orchestrate.py</text>
+    <text x="52" y="160" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#94A3B8">scope.md is required</text>
+    <text x="52" y="177" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.5" fill="#60A5FA">human gate</text>
+  </g>
+  <line x1="186" y1="131" x2="197" y2="131" stroke="#64748B" stroke-width="1.5" marker-end="url(#pg-arrow)"/>
+
+  <!-- Phase 1 -->
+  <g>
+    <rect x="201" y="72" width="146" height="118" rx="12" fill="#111C30" stroke="#F59E0B" stroke-width="1.5"/>
+    <circle cx="327" cy="88" r="5" fill="#F59E0B"/>
+    <text x="215" y="96" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="1.2" fill="#FCD34D">PHASE 1</text>
+    <text x="215" y="121" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="16.5" font-weight="700" fill="#E2E8F0">Recon</text>
+    <text x="215" y="143" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#CBD5E1">mobile-recon-triage</text>
+    <text x="215" y="160" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#94A3B8">attack-surface map</text>
+    <text x="215" y="177" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.5" fill="#F59E0B">LLM agent</text>
+  </g>
+  <line x1="349" y1="131" x2="360" y2="131" stroke="#64748B" stroke-width="1.5" marker-end="url(#pg-arrow)"/>
+
+  <!-- Phase 1b -->
+  <g>
+    <rect x="364" y="72" width="146" height="118" rx="12" fill="#111C30" stroke="#2DD4BF" stroke-width="1.8"/>
+    <circle cx="490" cy="88" r="5" fill="#2DD4BF"/>
+    <text x="378" y="96" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="1.2" fill="#5EEAD4">PHASE 1b</text>
+    <text x="378" y="121" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="16.5" font-weight="700" fill="#E2E8F0">Preflight</text>
+    <text x="378" y="143" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#CBD5E1">preflight.py</text>
+    <text x="378" y="160" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#94A3B8">stack + tool gate</text>
+    <text x="378" y="177" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.5" fill="#2DD4BF">deterministic</text>
+  </g>
+  <line x1="512" y1="131" x2="523" y2="131" stroke="#64748B" stroke-width="1.5" marker-end="url(#pg-arrow)"/>
+
+  <!-- Phase 2 -->
+  <g>
+    <rect x="527" y="72" width="146" height="118" rx="12" fill="#111C30" stroke="#F59E0B" stroke-width="1.5"/>
+    <circle cx="653" cy="88" r="5" fill="#F59E0B"/>
+    <text x="541" y="96" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="1.2" fill="#FCD34D">PHASE 2</text>
+    <text x="541" y="121" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="16.5" font-weight="700" fill="#E2E8F0">Static sweep</text>
+    <text x="541" y="143" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#CBD5E1">13 specialists</text>
+    <text x="541" y="160" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#94A3B8">routed by preflight</text>
+    <text x="541" y="177" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.5" fill="#2DD4BF">taint_engine.py pre-pass</text>
+  </g>
+  <line x1="675" y1="131" x2="686" y2="131" stroke="#64748B" stroke-width="1.5" marker-end="url(#pg-arrow)"/>
+
+  <!-- Phase 3 -->
+  <g>
+    <rect x="690" y="72" width="146" height="118" rx="12" fill="#111C30" stroke="#F59E0B" stroke-width="1.5" stroke-dasharray="6 4"/>
+    <circle cx="816" cy="88" r="5" fill="#F59E0B"/>
+    <text x="704" y="96" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="1.2" fill="#FCD34D">PHASE 3</text>
+    <text x="704" y="121" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="16.5" font-weight="700" fill="#E2E8F0">Dynamic</text>
+    <text x="704" y="143" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#CBD5E1">dynamic-runtime-verifier</text>
+    <text x="704" y="160" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#94A3B8">device or MCP</text>
+    <text x="704" y="177" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.5" fill="#F59E0B">optional</text>
+  </g>
+  <line x1="838" y1="131" x2="849" y2="131" stroke="#64748B" stroke-width="1.5" marker-end="url(#pg-arrow)"/>
+
+  <!-- Phase 4 -->
+  <g>
+    <rect x="853" y="72" width="146" height="118" rx="12" fill="#111C30" stroke="#F59E0B" stroke-width="1.5"/>
+    <circle cx="979" cy="88" r="5" fill="#F59E0B"/>
+    <text x="867" y="96" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="1.2" fill="#FCD34D">PHASE 4</text>
+    <text x="867" y="121" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="16.5" font-weight="700" fill="#E2E8F0">Panel</text>
+    <text x="867" y="143" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#CBD5E1">prosecutor + skeptics</text>
+    <text x="867" y="160" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#94A3B8">Confirmed or not</text>
+    <text x="867" y="177" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.5" fill="#2DD4BF">orchestrate.py decide</text>
+  </g>
+  <line x1="1001" y1="131" x2="1012" y2="131" stroke="#64748B" stroke-width="1.5" marker-end="url(#pg-arrow)"/>
+
+  <!-- Phase 5 -->
+  <g>
+    <rect x="1016" y="72" width="146" height="118" rx="12" fill="#111C30" stroke="#F59E0B" stroke-width="1.5"/>
+    <circle cx="1142" cy="88" r="5" fill="#F59E0B"/>
+    <text x="1030" y="96" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" letter-spacing="1.2" fill="#FCD34D">PHASE 5</text>
+    <text x="1030" y="121" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="16.5" font-weight="700" fill="#E2E8F0">Report</text>
+    <text x="1030" y="143" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#CBD5E1">report-synthesizer</text>
+    <text x="1030" y="160" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#94A3B8">EN + PT-BR, HTML + MD</text>
+    <text x="1030" y="177" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="10.5" fill="#2DD4BF">parity-checked</text>
+  </g>
+
+  <!-- Legend -->
+  <g font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#CBD5E1">
+    <circle cx="40" cy="226" r="5" fill="#60A5FA"/>
+    <text x="52" y="230">human gate</text>
+    <circle cx="146" cy="226" r="5" fill="#2DD4BF"/>
+    <text x="158" y="230">deterministic script</text>
+    <circle cx="305" cy="226" r="5" fill="#F59E0B"/>
+    <text x="317" y="230">LLM agent</text>
+    <rect x="417" y="218" width="20" height="16" rx="4" fill="none" stroke="#F59E0B" stroke-width="1.4" stroke-dasharray="4 3"/>
+    <text x="445" y="230">optional, decided at Step 0</text>
+  </g>
+  <text x="38" y="266" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#7C8BA4">The LLM still spawns the agents; everything that can be deterministic is pushed into scripts so it cannot be skipped.</text>
+</svg>
