@@ -11,7 +11,8 @@ It reads the four files that report-synthesizer writes into an engagement's
 
 For the HTML rendering it also checks navigation integrity (issue #18): every finding row
 has exactly one ``id="f-<id>"`` card, every ``href="#f-..."`` resolves inside the same file,
-no anchor is duplicated, and the anchor set is identical across languages.
+no anchor is duplicated, and the anchor set is identical across languages. All four files
+are also scanned for leftover ``{{TOKEN}}`` placeholders.
 
 It never judges the facts and never edits a file. Problems are printed as lines
 starting with ``MISMATCH``; the exit code is 0 when the renderings agree and 1
@@ -49,6 +50,7 @@ HTML_PHASE_ROW = re.compile(
 # PT-BR must produce the same anchor set.
 HTML_ANCHOR_ID = re.compile(r'id="f-([^"]+)"')
 HTML_FINDING_HREF = re.compile(r'href="#f-([^"]+)"')
+LEFTOVER_TOKEN = re.compile(r"\{\{[^}\n]+\}\}")
 # Markdown attestation rows have a fixed shape so both languages compare equal:
 # | `recon-triage` | done | `mobile-recon-triage` |
 MD_PHASE_ROW = re.compile(r"^\| `([a-zA-Z0-9._-]+)` \| ([a-z-]+) \| `([^`]+)` \|", re.MULTILINE)
@@ -214,6 +216,9 @@ def check(report_dir: Path) -> list[str]:
                 break
             text = path.read_text(encoding="utf-8")
             texts[lang] = text
+            leftover = sorted(set(LEFTOVER_TOKEN.findall(text)))
+            if leftover:
+                problems.append(f"MISMATCH {fmt} ({lang}): leftover template token(s): {leftover}")
             raw = load_html(text) if fmt == "html" else load_md(text)
             loaded[lang] = normalize(raw, fmt)
         if len(loaded) == len(LANGS):
@@ -279,6 +284,7 @@ def run_self_test() -> int:
         ("href to a missing anchor", en_html.replace('href="#f-AND-MAN-001"', 'href="#f-AND-MAN-999"'), False),
         ("duplicate finding anchor", en_html.replace(card, card + card), False),
         ("anchor set drift across languages", en_html + '<details id="f-AND-MAN-999"></details>', False),
+        ("leftover template token", en_html + "{{FINDING_TITLE}}", False),
     ):
         with tempfile.TemporaryDirectory() as tmp:
             report_dir = Path(tmp)

@@ -26,8 +26,12 @@
      translated, so both languages produce byte-identical anchors. Never invent a slug,
      never translate one, and never emit two cards for the same ID.
   7. The severity headline in <title>, the TOC counts and the distribution bar are rendered
-     by report-synthesizer from the same fact sheet as the counts. The template's {{TOC_*}}
+     by report-synthesizer from the same fact sheet as the counts. The template's {{N_*}}
      and {{SEVERITY_HEADLINE}} tokens are placeholders for those computed values.
+  8. Confirmed and Potential cards are `open` by design: detail is visible without a click, and
+     printing/PDF-export includes every card body. No JavaScript is involved. Dynamic commands
+     render as <pre class="cmd"><samp>…</samp></pre>; the prosecutor's numbered attack steps
+     render as <ol class="steps">, one <li> per step, verbatim with their evidence citations.
 -->
 <!DOCTYPE html>
 <html lang="{{LANG}}">
@@ -205,12 +209,26 @@
   details.finding .body { padding: 0 22px 20px; border-top: 1px solid var(--line); }
   details.finding .back { display: inline-block; margin-top: 14px; font-size: 0.85rem; color: var(--accent); text-decoration: none; }
   details.finding .back:hover { text-decoration: underline; }
-  details.finding dl { display: grid; grid-template-columns: 170px 1fr; gap: 6px 14px; margin: 14px 0; font-size: 0.92rem; }
-  details.finding dt { color: var(--ink-soft); }
-  details.finding dd { margin: 0; }
+  details.finding .chip-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 4px; }
+  details.finding .chip { font-size: 0.78rem; color: var(--ink-soft); background: var(--paper-soft); border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px; }
+  details.finding .chip code { background: transparent; padding: 0; border-radius: 0; }
+  details.finding h4 { margin: 18px 0 4px; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-soft); }
+  details.finding h4:first-of-type { margin-top: 12px; }
   details.finding code { background: var(--paper-soft); padding: 1px 5px; border-radius: 4px; font-size: 0.88em; word-break: break-all; }
   details.finding ul { margin: 6px 0; padding-left: 20px; }
   details.finding p { margin: 10px 0; }
+  details.finding .chain { font-size: 0.86rem; line-height: 2; word-break: break-word; }
+  details.finding .chain .arrow { color: var(--ink-soft); margin: 0 4px; }
+  details.finding ol.steps { margin: 6px 0 10px; padding-left: 22px; }
+  details.finding ol.steps li { margin-bottom: 6px; }
+  details.finding pre.cmd { margin: 8px 0 4px; padding: 12px 14px; background: #0f172a; color: #e2e8f0; border-radius: 8px; overflow-x: auto; font-size: 0.82rem; line-height: 1.55; }
+  details.finding pre.cmd samp { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; color: inherit; }
+  details.finding pre.cmd .out { color: #94a3b8; }
+  details.finding blockquote { margin: 10px 0; padding: 8px 14px; border-left: 4px solid var(--accent); background: var(--accent-soft); }
+  details.finding blockquote p { margin: 4px 0; }
+  details.finding .fix-block { margin-top: 18px; padding: 12px 14px 14px; border: 1px solid var(--status-confirmed-bd); border-radius: 8px; background: var(--status-confirmed-bg); }
+  details.finding .fix-block h4 { margin-top: 0; color: var(--status-confirmed-fg); }
+  details.finding .fix-block a { color: var(--accent); font-size: 0.85rem; }
 
   .exec-summary { font-size: 1.05rem; }
   .counts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
@@ -246,6 +264,12 @@
     details.finding .body { break-inside: auto; }
     details.finding > summary::before { display: none; }
     details.finding .back { display: none; }
+    details.finding pre.cmd { background: #f1f5f9; color: #0f172a; border: 1px solid #cbd5e1; }
+    details.finding pre.cmd .out { color: #475569; }
+    details.finding .fix-block, details.finding blockquote {
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
     #findings-summary table thead th { position: static; }
   }
 </style>
@@ -385,10 +409,10 @@
 
 <section id="confirmed">
   <h2>{{S_CONFIRMED}}</h2>
-  <!-- FINDING_CARD_TEMPLATE_START: one <details class="finding"> per Confirmed finding.
-       Re-use this exact same card markup for the Potential and Candidate/Informational
-       sections below, with that finding's own data and the matching status-* badge class. -->
-  <details class="finding sev-{{sevclass}} status-{{statusclass}}" id="f-{{finding_id}}">
+  <!-- FINDING_CARD_TEMPLATE_START: one open <details class="finding"> per Confirmed finding.
+       Re-use this exact same card markup for Potential findings with that finding's own data
+       and the matching status-* class. Informational and candidate items use INFO_ITEM below. -->
+  <details class="finding sev-{{sevclass}} status-{{statusclass}}" id="f-{{finding_id}}" open>
     <summary>
       <span class="badge sev-{{sevclass}}">{{Severity}}</span>
       <span class="badge status-{{statusclass}}">{{Status}}</span>
@@ -397,35 +421,63 @@
       <span class="finding-id">{{finding_id}}</span>
     </summary>
     <div class="body">
-      <dl>
-        <dt>{{L_ATTACKER}}</dt><dd>{{attacker_model}}</dd>
-        <dt>{{L_CWE}}</dt><dd>{{CWE}}</dd>
-        <dt>{{L_CVSS}}</dt><dd><code>{{CVSS_VECTOR}}</code> = <strong>{{CVSS_SCORE}}</strong> ({{CVSS_BAND}})</dd>
-        <dt>{{L_MASVS}}</dt><dd>{{masvs_comma_separated}}</dd>
-        <dt>{{L_REFS}}</dt><dd>{{ref_ids_comma_separated}}</dd>
-      </dl>
+      <div class="chip-row">
+        <span class="chip">{{L_ATTACKER}}: {{attacker_model}}</span>
+        <span class="chip">{{L_CWE}}: {{CWE}}</span>
+        <span class="chip">{{L_MASVS}}: {{masvs_comma_separated}}</span>
+        <span class="chip">{{L_REFS}}: {{ref_ids_comma_separated}}</span>
+        <span class="chip">{{L_CVSS}}: <code>{{CVSS_VECTOR}}</code> = {{CVSS_SCORE}} ({{CVSS_BAND}})</span>
+      </div>
       <!-- SEVERITY_NOTE_START: keep only when the CVSS band and the panel severity differ by one band or more. -->
       <div class="severity-note"><strong>{{L_SEVERITY_NOTE}}:</strong> {{SEVERITY_NOTE_TEXT}}</div>
       <!-- SEVERITY_NOTE_END -->
-      <p><strong>{{L_DESCRIPTION}}:</strong> {{description_in_target_apps_own_terms}}</p>
-      <p><strong>{{L_ATTACK_PATH}}:</strong> {{source_to_sink_summary_with_file_line}}</p>
-      <p><strong>{{L_REPRO_STATIC}}:</strong> {{numbered_static_steps}}</p>
-      <p><strong>{{L_REPRO_DYNAMIC}}:</strong> {{dynamic_command_and_observed_output_or_not_applicable}}</p>
-      <p><strong>{{L_EVIDENCE}}:</strong> {{evidence_artifacts_with_paths_and_sha256}}</p>
-      <p><strong>{{L_PANEL}}:</strong> {{two_or_three_sentence_summary_of_the_refutation_that_failed_pointing_at_exploitation_finding_id_md}}</p>
-      <p><strong>{{L_REMEDIATION}}:</strong> {{specific_actionable_fix}}</p>
-      <p><strong>{{L_ACCEPTANCE}}:</strong> {{observable_retest_check}}</p>
+      <h4>{{L_DESCRIPTION}}</h4>
+      <p>{{description_in_target_apps_own_terms}}</p>
+      <h4>{{L_PRECONDITIONS}}</h4>
+      <p>{{precise_attacker_model_statement_from_the_prosecutor_attacker_model_section}}</p>
+      <h4>{{L_ATTACK_PATH}}</h4>
+      <p class="chain">{{source_to_sink_chain_with_one_code_file_line_chip_per_hop_and_arrow_between}}</p>
+      <h4>{{L_EXPLOIT_STEPS}}</h4>
+      <ol class="steps">
+        <!-- STEP_TEMPLATE_START: one <li> per numbered step in the prosecutor's "## Attack path", verbatim, keeping its evidence citation. -->
+        <li>{{step_with_cited_evidence}}</li>
+        <!-- STEP_TEMPLATE_END -->
+      </ol>
+      <p class="muted"><strong>{{L_REPRO_STATIC}}:</strong> {{numbered_static_steps_or_omitted_when_redundant}}</p>
+      <h4>{{L_REPRO_DYNAMIC}}</h4>
+      <pre class="cmd"><samp>{{exact_command_or_hook}}<span class="out">{{observed_output_or_not_applicable}}</span></samp></pre>
+      <h4>{{L_EVIDENCE}}</h4>
+      <ul>
+        <!-- EVIDENCE_TEMPLATE_START: one <li> per artifact, path plus SHA-256 when available. -->
+        <li><code>{{artifact_path}}</code> {{sha256_or_dash}}</li>
+        <!-- EVIDENCE_TEMPLATE_END -->
+      </ul>
+      <h4>{{L_PANEL}}</h4>
+      <blockquote>
+        <p>{{two_or_three_sentence_summary_of_the_refutation_that_failed}}</p>
+        <p><a href="../exploitation/{{finding_id}}.md">{{L_TRANSCRIPT}}: exploitation/{{finding_id}}.md</a></p>
+      </blockquote>
+      <div class="fix-block">
+        <h4>{{L_FIX}}</h4>
+        <p><strong>{{L_REMEDIATION}}:</strong> {{specific_actionable_fix}}</p>
+        <p><strong>{{L_ACCEPTANCE}}:</strong> {{observable_retest_check}}</p>
+        <a href="#plan">→ {{L_PLAN_ROW}}</a>
+      </div>
       <a class="back" href="#findings-summary">↑ {{L_BACK_TO_TOP}}</a>
     </div>
   </details>
   <!-- FINDING_CARD_TEMPLATE_END: id="f-<finding_id>" on every card, same classes on the
-       <details> and its badges. The finding ID is never translated. -->
+       <details> and its badges, and `open` on every Confirmed/Potential card so print/PDF
+       keeps the body. The finding ID is never translated. Informational items use the
+       compact INFO_ITEM block below instead of this card. -->
 </section>
 
 <section id="potential">
   <h2>{{S_POTENTIAL}}</h2>
-  <!-- Same card markup as the Confirmed section, with status-potential. Inside the body add:
-       <p><strong>{{L_WHY_NOT_CONFIRMED}}:</strong> {{what_evidence_would_upgrade_it}}</p>
+  <!-- Same open card markup as the Confirmed section, with status-potential. After the
+       exploit steps add:
+       <h4>{{L_WHY_NOT_CONFIRMED}}</h4>
+       <p>{{what_evidence_would_upgrade_it}}</p>
        taken from the prosecutor's "Gaps in current evidence" section. -->
 </section>
 
