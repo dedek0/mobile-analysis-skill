@@ -67,13 +67,16 @@ Rules:
 | `L_MASVS` | MASVS | MASVS |
 | `L_REFS` | Ref IDs | IDs de referência |
 | `L_DESCRIPTION` | Description | Descrição |
+| `L_PRECONDITIONS` | Preconditions | Pré-condições |
 | `L_ATTACK_PATH` | Attack path | Caminho de ataque |
+| `L_EXPLOIT_STEPS` | Exploit steps | Passos de exploração |
 | `L_REPRO_STATIC` | Reproduction (static) | Reprodução (estática) |
 | `L_REPRO_DYNAMIC` | Reproduction (dynamic) | Reprodução (dinâmica) |
 | `L_EVIDENCE` | Evidence | Evidências |
 | `L_PANEL` | Exploitation panel verdict | Veredito do painel adversarial |
 | `L_REMEDIATION` | Remediation | Remediação |
 | `L_ACCEPTANCE` | Acceptance criterion | Critério de aceite |
+| `L_FIX` | Fix and retest | Correção e reteste |
 | `L_BACK_TO_TOP` | Back to findings summary | Voltar ao resumo dos achados |
 | `L_PLAN_ROW` | See the remediation plan | Ver o plano de remediação |
 | `L_SEVERITY_DISTRIBUTION` | Severity distribution | Distribuição por severidade |
@@ -133,6 +136,8 @@ Rules:
 | MASVS | OWASP Mobile Application Security Verification Standard, the control set this report is organized by. | Padrão de verificação de segurança do OWASP Mobile, o conjunto de controles usado para organizar este relatório. |
 | MASTG | OWASP Mobile Application Security Testing Guide, the test procedures behind MASVS. | Guia de testes do OWASP Mobile, os procedimentos de teste por trás do MASVS. |
 | Severity distribution | Stacked bar in the executive summary whose segments are the share of findings at each severity, rendered from the same counts as the tiles. | Barra empilhada no sumário executivo cujos segmentos são a proporção de achados em cada severidade, renderizada a partir das mesmas contagens dos cartões. |
+| Preconditions | Who can perform the attack, with what access, under which precondition — taken verbatim from the prosecutor's attacker-model section, not just the enum label. | Quem pode executar o ataque, com que acesso, sob qual pré-condição — retirado do trecho de modelo de atacante do promotor, não apenas do rótulo do enum. |
+| Exploit steps | The prosecutor's numbered attack-path steps, each kept with the evidence citation it already carries; the report does not re-author or compress them. | Os passos numerados do caminho de ataque do promotor, cada um mantendo a citação de evidência que já traz; o relatório não os reescreve nem comprime. |
 | CWE | Common Weakness Enumeration, the weakness class of the root cause. | Common Weakness Enumeration, a classe de fraqueza da causa raiz. |
 | Well-evidenced refutation | A skeptic's refutation that cites a specific, checkable fact breaking a step of the prosecutor's path. | Refutação do cético que cita um fato específico e verificável que quebra um passo do caminho do promotor. |
 | Acceptance criterion | The observable check that proves a fix works on retest. | A verificação observável que prova que a correção funciona no reteste. |

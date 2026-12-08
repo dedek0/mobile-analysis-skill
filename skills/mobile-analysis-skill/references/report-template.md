@@ -72,9 +72,19 @@ Each finding block has this shape:
 - **{{L_CWE}}:** {{CWE}} · **{{L_CVSS}}:** `{{CVSS_VECTOR}}` = {{CVSS_SCORE}} · **{{L_MASVS}}:** {{MASVS}}
 - **{{L_SEVERITY_NOTE}}:** {{SEVERITY_NOTE_OR_OMIT}}
 - **{{L_DESCRIPTION}}:** what the issue is, in the target's own component and class names.
+- **{{L_PRECONDITIONS}}:** who can exploit it, with what access, under which precondition. Take the precise statement from the prosecutor's `## Attacker model` section; do not reduce it to the enum label.
 - **{{L_ATTACK_PATH}}:** source -> propagation -> sink, with file:line at each hop.
+- **{{L_EXPLOIT_STEPS}}:** the prosecutor's numbered attack-path steps, verbatim, each with the evidence citation it already carries. Do not re-author or compress them.
 - **{{L_REPRO_STATIC}}:** numbered steps a reviewer can repeat.
-- **{{L_REPRO_DYNAMIC}}:** the exact command or hook, and the observed output. Or `{{NOT_APPLICABLE}}` with the reason.
+- **{{L_REPRO_DYNAMIC}}:** the exact command or hook, and the observed output, in fenced blocks. Or `{{NOT_APPLICABLE}}` with the reason.
+
+  ```
+  <the exact command or hook>
+  ```
+  ```
+  <the observed output>
+  ```
+
 - **{{L_EVIDENCE}}:** each artifact by path, with its SHA-256 where available.
 - **{{L_PANEL}}:** 2 to 3 sentences on the specific refutation that failed, pointing at `exploitation/{{finding_id}}.md`.
 - **{{L_REMEDIATION}}:** the specific fix, from the reference doc's fix column. For a resilience finding, add the server-side pairing.
