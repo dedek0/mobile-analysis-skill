@@ -132,7 +132,7 @@ python3 scripts/install.py --target both   # skill (with scripts/ + rules/) + bo
 
 ### Bundle complementar: scan de bypass de RASP
 
-`skills/rasp-bypass-scan/` é um bundle complementar sobre o pipeline base. Ele transforma um prompt focado como *"faça um scan estático de bypass de RASP neste APK"* em uma verificação direcionada: um pré-passo determinístico de candidatos mais um achado de viabilidade de bypass por família de controle, com o alvo exato de hook/patch e o que refutaria aquilo. Reutiliza o Step 0, o schema de achados, o painel da Fase 4 e os templates de relatório; não adiciona nenhum agente ao elenco de 18.
+`skills/rasp-bypass-scan/` é um bundle complementar sobre o pipeline base. Ele transforma um prompt focado como *"faça um scan estático de bypass de RASP neste APK"* (EN: *"run a static RASP bypass scan on this APK"*) em uma verificação direcionada: um pré-passo determinístico de candidatos mais um achado de viabilidade de bypass por família de controle, com o alvo exato de hook/patch e o que refutaria aquilo. Reutiliza o Step 0, o schema de achados, o painel da Fase 4 e os templates de relatório; não adiciona nenhum agente ao elenco de 18.
 
 O bundle base é dependência obrigatória. Instale os dois, lado a lado:
 
