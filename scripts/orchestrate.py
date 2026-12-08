@@ -770,11 +770,16 @@ def cmd_claim(args: argparse.Namespace) -> int:
                     reservations.append(json.loads(raw))
                 except json.JSONDecodeError:
                     continue
-        ids, reservation = _claim(records, reservations, prefix, args.count, args.agent)
+        owner = args.for_agent or args.agent
+        ids, reservation = _claim(records, reservations, prefix, args.count, owner)
+        if args.for_agent and args.agent and args.agent != args.for_agent:
+            reservation["claimed_by"] = args.agent
         with open(res_path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(reservation) + "\n")
 
     for w in warnings:
+        if "findings/findings.jsonl not found" in w:
+            continue  # a fresh engagement legitimately has no findings yet
         print(f"warning: {w}", file=sys.stderr)
     for i in ids:
         print(i)
@@ -1258,6 +1263,41 @@ def run_self_test() -> int:
     if not ok:
         failures += 1
 
+    # P1-9 (issue #29): a fresh engagement claims quietly and per specialist range.
+    with tempfile.TemporaryDirectory() as tmp:
+        eng = Path(tmp) / "engagement-claim"
+        (eng / "findings").mkdir(parents=True)
+        scope_path(eng).write_text(
+            "# Scope\n- Authorization: own-app\n- Coverage: full-audit\n"
+            "- Target: com.example.app\n- Dynamic testing: none\n", encoding="utf-8")
+        stderr = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(stderr):
+            cmd_claim(argparse.Namespace(
+                engagement=eng, prefix="AND-ADV", count=2, agent=None,
+                for_agent="android-ipc-ui-auditor"))
+            cmd_claim(argparse.Namespace(
+                engagement=eng, prefix="AND-ADV", count=2, agent=None,
+                for_agent="resilience-anti-tamper-auditor"))
+            cmd_claim(argparse.Namespace(
+                engagement=eng, prefix="AND-ADV", count=1, agent="orchestrator",
+                for_agent="webview-security-auditor"))
+        reservations = [
+            json.loads(line)
+            for line in (eng / "findings" / "reservations.jsonl").read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        ok = (stderr.getvalue() == ""
+              and reservations[0].get("agent") == "android-ipc-ui-auditor"
+              and reservations[0].get("ids") == ["AND-ADV-001", "AND-ADV-002"]
+              and reservations[1].get("agent") == "resilience-anti-tamper-auditor"
+              and reservations[1].get("ids") == ["AND-ADV-003", "AND-ADV-004"]
+              and reservations[2].get("agent") == "webview-security-auditor"
+              and reservations[2].get("claimed_by") == "orchestrator"
+              and reservations[2].get("ids") == ["AND-ADV-005"])
+        print(f"self-test [{'ok' if ok else 'FAIL'}] claim is quiet on a fresh engagement and records per-range ownership (--for)")
+        if not ok:
+            failures += 1
+
     # authorization-gate self-tests
     with tempfile.TemporaryDirectory() as tmp:
         eng = Path(tmp) / "engagement-auth"
@@ -1719,7 +1759,9 @@ def build_parser() -> argparse.ArgumentParser:
     engagement_arg(sp)
     sp.add_argument("prefix", help="prefix like AND-ADV or BOTH-OAU")
     sp.add_argument("--count", type=int, default=1, help="number of ids to reserve (default 1)")
-    sp.add_argument("--agent", help="agent name to record against the reservation")
+    sp.add_argument("--agent", help="agent running the claim (recorded as owner when --for is absent)")
+    sp.add_argument("--for", dest="for_agent", metavar="SPECIALIST",
+                    help="specialist that owns the reserved range; overrides --agent as the owner")
     sp.set_defaults(func=cmd_claim)
 
     sp = sub.add_parser("decide", help="apply the decision rule and write status/severity")
