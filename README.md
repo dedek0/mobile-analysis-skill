@@ -4,6 +4,8 @@
 
 # Mobile Analysis Skill
 
+**English** · [Português (BR)](README.pt-BR.md)
+
 **An agent-driven harness for Android & iOS mobile application security audits, OWASP MASVS/MASTG-aligned, with a deterministic orchestrator and adversarial exploitation confirmation. Runs on Claude Code and opencode.**
 
 <p align="center">
@@ -308,6 +310,7 @@ Every specialist agent gets `Read, Grep, Glob, Bash, Write`: enough to decompile
 ```
 mobile-analysis-skill/
 ├── README.md                              # this file (EN)
+├── README.pt-BR.md                        # Portuguese (BR) mirror
 ├── CONTRIBUTING.md                        # contributor workflow, agent format, tool-grant mapping
 ├── LICENSE                                # MIT
 ├── .claude-plugin/
