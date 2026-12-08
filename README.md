@@ -132,7 +132,7 @@ python3 scripts/install.py --target both   # skill (with scripts/ + rules/) + bo
 
 ### Complementary bundle: RASP bypass scan
 
-`skills/rasp-bypass-scan/` is a complementary bundle layered on the base pipeline. It turns a focused prompt such as *"faça um scan estático de bypass de RASP neste APK"* into a targeted check: a deterministic candidate pre-pass plus one bypass-feasibility finding per control family, with the exact hook/patch target and what would refute it. It reuses Step 0, the finding schema, the Phase 4 panel and the report templates; it adds no agent to the 18-agent roster.
+`skills/rasp-bypass-scan/` is a complementary bundle layered on the base pipeline. It turns a focused prompt such as *"run a static RASP bypass scan on this APK"* (PT-BR: *"faça um scan estático de bypass de RASP neste APK"*) into a targeted check: a deterministic candidate pre-pass plus one bypass-feasibility finding per control family, with the exact hook/patch target and what would refute it. It reuses Step 0, the finding schema, the Phase 4 panel and the report templates; it adds no agent to the 18-agent roster.
 
 The base bundle is a hard dependency. Install both, side by side:
 
