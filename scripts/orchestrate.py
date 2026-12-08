@@ -147,7 +147,8 @@ def ensure_authorized(engagement: Path, action: str) -> str:
             f"error: refusing to {action}: no valid authorization record in {engagement}/scope.md\n"
             "  SKILL.md Step 0 requires the user's own words recorded before any pipeline write.\n"
             "  Fix: python3 scripts/orchestrate.py authorize <engagement-dir>/ "
-            "--basis <own-app|engagement|ctf> --target <app> --detail '<verbatim quote of what the user said>'"
+            "--basis <own-app|engagement|ctf> --target <app> --detail '<verbatim quote of what the user said>' "
+            "--dynamic <none|adb|mcp|adb+mcp>"
         )
     return basis
 
