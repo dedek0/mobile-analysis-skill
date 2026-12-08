@@ -231,7 +231,7 @@ The LLM still spawns the subagents (only a live harness can do that). Everything
 
 ```bash
 python3 scripts/orchestrate.py authorize engagement-<slug>/ --basis own-app --target <app> --detail "<the user's words>" --dynamic none
-python3 scripts/orchestrate.py status|phase|claim|dedup|merge|under-review|next|check-panel|decide|consolidate|validate ...
+python3 scripts/orchestrate.py status|phase|claim|dedup|merge|shortcut|under-review|next|check-panel|decide|consolidate|validate ...
 python3 scripts/orchestrate.py --self-test
 ```
 
@@ -245,6 +245,7 @@ python3 scripts/orchestrate.py phase      engagement-<slug>/ preflight --done --
 python3 scripts/orchestrate.py claim       engagement-<slug>/ AND-ADV --count 10 --agent network-backend-auditor
 python3 scripts/orchestrate.py dedup       engagement-<slug>/                 # merge candidates by fingerprint
 python3 scripts/orchestrate.py merge       engagement-<slug>/ <canonical-id> <dup-id>... --reason "<why>"  # near-duplicates the fingerprint missed
+python3 scripts/orchestrate.py shortcut    engagement-<slug>/ <low-id>... --reason "<why>"  # low/info straight to informational
 python3 scripts/orchestrate.py under-review engagement-<slug>/ <finding_id>  # candidate -> under-review (auto-runs dedup)
 python3 scripts/orchestrate.py next        engagement-<slug>/ --ids           # deterministic panel queue
 python3 scripts/orchestrate.py check-panel engagement-<slug>/ <finding_id> [--min N]  # validate verdict files before decide
@@ -256,7 +257,7 @@ python3 scripts/orchestrate.py --self-test                                    # 
 
 </details>
 
-`authorize` writes the Step 0 record (`scope.md`, including `Coverage: full-audit | targeted-check`); the mutating commands (`claim`, `dedup`, `merge`, `under-review`, `decide`, `consolidate`, `phase`) refuse to run without a valid one — `status`, `next` and `check-panel` are read-only and exempt — and `validate` counts a missing or invalid record as a problem.
+`authorize` writes the Step 0 record (`scope.md`, including `Coverage: full-audit | targeted-check`); the mutating commands (`claim`, `dedup`, `merge`, `shortcut`, `under-review`, `decide`, `consolidate`, `phase`) refuse to run without a valid one — `status`, `next` and `check-panel` are read-only and exempt — and `validate` counts a missing or invalid record as a problem.
 
 Two gates keep an engagement honest about what actually ran (issue #13):
 
