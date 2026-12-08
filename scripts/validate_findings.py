@@ -69,6 +69,11 @@ REF_TABLE_ID_PATTERN = re.compile(r"^\|\s*([A-Z]{2,4}-\d{2,3})\s*\|", re.MULTILI
 REF_TABLE_ID_LOOSE = re.compile(r"^\|\s*`?([A-Z]{2,4}-\d{2,3})`?\s*\|", re.MULTILINE)
 CWE_PATTERN = re.compile(r"CWE-\d{1,4}")
 
+DETAIL_LOCATION = re.compile(
+    r"([A-Za-z0-9_./\\-]+\.(?:java|kt|kts|swift|m|mm|js|jsx|ts|tsx|xml|json|ya?ml|smali|txt|gradle|plist)):(\d+)",
+    re.IGNORECASE,
+)
+
 CODE_CUSTOM = "CUSTOM"
 
 
@@ -200,6 +205,40 @@ def fix_artifact_paths(engagement_root: Path) -> int:
     return changed
 
 
+def _detail_locations(detail: str) -> list[tuple[str, int]]:
+    """Return local ``file:line`` references in an evidence detail string."""
+    found: list[tuple[str, int]] = []
+    for match in DETAIL_LOCATION.finditer(detail):
+        context = detail[max(0, match.start() - 8):match.start() + len(match.group(0))]
+        if "://" in context or match.group(1).startswith("//"):
+            continue
+        found.append((match.group(1), int(match.group(2))))
+    return found
+
+
+def _read_text_artifact(path: Path) -> str | None:
+    """Read a small text artifact; None for binary, huge or unreadable files."""
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    if not data or b"\x00" in data or len(data) > 2_000_000:
+        return None
+    return data.decode("utf-8", errors="replace")
+
+
+def _artifact_mentions_location(text: str, file_name: str, line: int) -> bool:
+    names = {file_name, Path(file_name).name}
+    if any(f"{name}:{line}" in text for name in names):
+        return True
+    patterns = (
+        rf"(?m)^\s*{line}\s*[:|>.-]?\s",
+        rf"(?m)^\s*\[?{line}\]?\s*[:|]\s",
+        rf"(?mi)\bline\s+{line}\b",
+    )
+    return any(re.search(pattern, text) for pattern in patterns)
+
+
 def validate_record(
     record: dict,
     where: str,
@@ -297,6 +336,21 @@ def validate_record(
                         f"evidence[{index}].artifact `{artifact}` must be engagement-relative and "
                         f"start with `{canonical_prefix}`",
                     )
+            detail = entry.get("detail")
+            if isinstance(detail, str) and path is not None and path.exists():
+                locations = _detail_locations(detail)
+                if locations:
+                    text = _read_text_artifact(path)
+                    if text is not None:
+                        missing = [loc for loc in locations if not _artifact_mentions_location(text, *loc)]
+                        if missing:
+                            file_name, line = missing[0]
+                            report.warn(
+                                where,
+                                "E-ARTIFACT-LINE",
+                                f"evidence[{index}].detail cites `{file_name}:{line}` but artifact "
+                                f"`{artifact}` does not contain that location",
+                            )
 
     if status == "confirmed":
         transcript = engagement_root / "exploitation" / f"{finding_id}.md"
@@ -548,6 +602,55 @@ def run_self_test() -> int:
         validate_engagement(engagement, report)
         ok = not any("E-ARTIFACT" in w for w in report.warnings)
         print(f"self-test [{'ok' if ok else 'FAIL'}] validator is clean after --fix-paths")
+        if not ok:
+            failures += 1
+
+    # Smaller item (issue #29): a detail that cites file:line must be in the artifact.
+    with tempfile.TemporaryDirectory() as tmp:
+        engagement = Path(tmp) / "engagement-lines"
+        evidence_dir = engagement / "findings" / "evidence" / "AND-MAN-001"
+        evidence_dir.mkdir(parents=True)
+        (evidence_dir / "a.txt").write_text(
+            "jadx snippet\nWebActivity.java:142 addJavascriptInterface(bridge)\n", encoding="utf-8")
+        (evidence_dir / "b.txt").write_text("unrelated snippet\n", encoding="utf-8")
+        record = {
+            "finding_id": "AND-MAN-001",
+            "title": "t",
+            "agent": "a",
+            "platform": "android",
+            "ref_ids": ["CUSTOM"],
+            "masvs": [],
+            "cwe": "CWE-200",
+            "cvss_vector": "CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+            "category": "x",
+            "attacker_model": "physical",
+            "evidence": [
+                {"type": "static", "detail": "jadx shows WebActivity.java:142 addJavascriptInterface",
+                 "artifact": "findings/evidence/AND-MAN-001/a.txt"},
+                {"type": "static", "detail": "see Other.java:99 for the sink",
+                 "artifact": "findings/evidence/AND-MAN-001/b.txt"},
+            ],
+            "severity_initial": "high",
+            "confidence_initial": "static-only",
+            "status": "candidate",
+            "final_severity": None,
+            "notes": "self-test CUSTOM ref",
+        }
+        (engagement / "findings" / "findings.jsonl").write_text(
+            json.dumps(record) + "\n", encoding="utf-8")
+
+        ok = _detail_locations("see https://x.test/a.js:10 and WebActivity.java:142") == [
+            ("WebActivity.java", 142)
+        ]
+        print(f"self-test [{'ok' if ok else 'FAIL'}] detail-location parser ignores URLs")
+        if not ok:
+            failures += 1
+
+        report = Report()
+        validate_engagement(engagement, report)
+        line_warnings = [w for w in report.warnings if "E-ARTIFACT-LINE" in w]
+        ok = len(line_warnings) == 1 and "Other.java:99" in line_warnings[0]
+        print(f"self-test [{'ok' if ok else 'FAIL'}] validator flags a cited file:line missing from the artifact")
         if not ok:
             failures += 1
 
