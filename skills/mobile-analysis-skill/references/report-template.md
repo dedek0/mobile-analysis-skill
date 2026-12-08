@@ -24,6 +24,7 @@ Fill every section; write `{{NONE_IDENTIFIED}}` rather than deleting a heading.
 2-4 sentences, plain language, for a non-technical reader. Lead with the worst Confirmed finding if one exists, otherwise state the overall posture honestly ("no Confirmed findings; N Potential findings need follow-up"). Then give the count by severity and status, the top three risks by ID — ranked by `final_severity` **and** the panel outcome, never by `severity_initial` alone, never a false-positive/informational, never a finding the panel downgraded or refuted on a sub-claim — and the headline recommendation.
 
 Counts: {{COUNT_BY_SEVERITY_AND_STATUS}}
+<!-- Two separate series: severity (critical/high/medium/low/info; info is never folded into low) and status (confirmed/potential/informational/false-positive). Use the localized enum labels from report-i18n.md. -->
 
 **Top risks:** {{TOP_3_RISKS}}
 <!-- Rank by final_severity and the panel outcome, never severity_initial alone; exclude false-positive/informational and any finding whose final_rating_reason records a refuted sub-claim/downgrade. Same three IDs in both languages. -->
