@@ -98,6 +98,8 @@ Rules:
 
 ## Enum labels
 
+Severity and status are **separate series**: a severity count never includes an `informational` status count, and `info` is its own severity — never folded into `low`. In prose, including the HTML `<title>`, use the localized label from this table; keep the enum value (`critical`, `info`, ...) untranslated only in machine-readable facts where parity compares it.
+
 | Value | EN | PT-BR |
 |---|---|---|
 | severity `critical` | Critical | Crítica |
