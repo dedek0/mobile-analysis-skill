@@ -40,6 +40,8 @@ cd mobile-analysis-skill
 python3 scripts/install.py --target both
 ```
 
+Antes da primeira auditoria, instale a toolchain base (`apktool`, `jadx`, `aapt2`/`apksigner`, `semgrep`). As ferramentas específicas de stack, dinâmicas e opcionais (recomendadas) estão em [Requisitos](#requisitos-instale-antes-de-rodar); `scripts/preflight.py` falha rápido com o comando de instalação exato para o que o alvo precisar.
+
 Abra uma nova sessão no Claude Code ou no opencode e peça naturalmente:
 
 > Audite este APK em busca de problemas de segurança: `/path/to/app-release.apk`. O app é meu. Faça uma varredura MASVS completa.
