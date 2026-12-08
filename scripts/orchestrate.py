@@ -49,6 +49,8 @@ path, or only raise doubt?); it is ``null`` for ``stands``.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import re
 import sys
@@ -207,6 +209,14 @@ def record_phase(engagement: Path, phase: str, by: str, state: str = "done") -> 
     source.parent.mkdir(parents=True, exist_ok=True)
     with open(source, "a", encoding="utf-8") as fh:
         fh.write(json.dumps({"phase": phase, "state": state, "by": by}) + "\n")
+
+
+def _ensure_phase_recorded(engagement: Path, phase: str, by: str) -> bool:
+    """Record ``phase`` as done only when the ledger has no done row yet."""
+    if phase_states(engagement).get(phase, {}).get("state") == "done":
+        return False
+    record_phase(engagement, phase, by)
+    return True
 
 
 def _dedup_records(records: list[dict]) -> int:
@@ -716,6 +726,8 @@ def cmd_decide(args: argparse.Namespace) -> int:
 
     save_findings(engagement, records)
     print("  wrote status / final_severity / final_rating_reason")
+    if _ensure_phase_recorded(engagement, "panel", "orchestrator"):
+        print("  recorded phase 'panel' done (by: orchestrator)")
     return 0
 
 
@@ -751,6 +763,8 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
 
     pmd.write_text(out, encoding="utf-8")
     print(f"wrote consolidated transcript to {pmd}")
+    if rec and rec.get("status") in TERMINAL and _ensure_phase_recorded(engagement, "panel", "orchestrator"):
+        print("recorded phase 'panel' done (by: orchestrator)")
     return 0
 
 
@@ -760,6 +774,9 @@ def cmd_phase(args: argparse.Namespace) -> int:
     ensure_authorized(engagement, f"record phase '{args.phase}'")
     if args.phase not in PHASES:
         print(f"error: unknown phase '{args.phase}' (one of: {', '.join(PHASES)})", file=sys.stderr)
+        return 2
+    if getattr(args, "start", False) and getattr(args, "done", False):
+        print("error: choose --start or --done, not both", file=sys.stderr)
         return 2
     state = "start" if args.start else "done"
     by = args.by or "orchestrating-session"
@@ -873,6 +890,22 @@ def _validate_coverage(engagement: Path, records: list[dict]) -> int:
         for a in missing:
             print(f"  - {a}  (record with: orchestrate.py phase <engagement>/ specialists --done --by {a})")
         problems += 1
+
+    if states.get("panel", {}).get("state") != "done":
+        print("error: Phase 4 panel not recorded for a full audit (decide records it automatically; "
+              "or record with: orchestrate.py phase <engagement>/ panel --done --by orchestrator)")
+        problems += 1
+
+    if states.get("report", {}).get("state") != "done":
+        report_dir = engagement / "report"
+        report_files = sorted(report_dir.glob("final-report.*")) if report_dir.exists() else []
+        if report_files:
+            print("error: Phase 5 report file(s) exist but no 'report' ledger row "
+                  "(record with: orchestrate.py phase <engagement>/ report --done --by orchestrator)")
+            problems += 1
+        else:
+            print("warning: Phase 5 report not recorded yet (after report-synthesizer returns, record with: "
+                  "orchestrate.py phase <engagement>/ report --done --by orchestrator)")
 
     if dynamic in ("adb", "adb+mcp") and states.get("dynamic", {}).get("state") != "done":
         print("warning: dynamic testing is enabled but the dynamic phase is not recorded; "
@@ -1251,9 +1284,36 @@ def run_self_test() -> int:
 
         record_phase(eng, "specialists", "android-manifest-auditor")
         record_phase(eng, "specialists", "storage-crypto-auditor")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = cmd_validate(argparse.Namespace(engagement=eng, coverage=True))
+        out = buf.getvalue()
+        ok = rc != 0 and "panel --done --by orchestrator" in out
+        print(f"self-test [{'ok' if ok else 'FAIL'}] validate --coverage fails while the panel is unrecorded (with the remediation command)")
+        if not ok:
+            failures += 1
+
+        cmd_phase(argparse.Namespace(engagement=eng, phase="panel", start=False, done=True,
+                                     by="orchestrator"))
+        rc = cmd_validate(argparse.Namespace(engagement=eng, coverage=True))
+        ok = rc == 0  # report is only a warning until its files exist
+        print(f"self-test [{'ok' if ok else 'FAIL'}] validate --coverage passes once the panel is recorded (report still a warning)")
+        if not ok:
+            failures += 1
+
+        (eng / "report").mkdir()
+        (eng / "report" / "final-report.en.md").write_text("# report\n", encoding="utf-8")
+        rc = cmd_validate(argparse.Namespace(engagement=eng, coverage=True))
+        ok = rc != 0
+        print(f"self-test [{'ok' if ok else 'FAIL'}] validate --coverage fails when report files exist but no report row")
+        if not ok:
+            failures += 1
+
+        cmd_phase(argparse.Namespace(engagement=eng, phase="report", start=False, done=True,
+                                     by="orchestrator"))
         rc = cmd_validate(argparse.Namespace(engagement=eng, coverage=True))
         ok = rc == 0
-        print(f"self-test [{'ok' if ok else 'FAIL'}] validate --coverage passes once every REQUIRED specialist is recorded")
+        print(f"self-test [{'ok' if ok else 'FAIL'}] validate --coverage passes once the report row is recorded")
         if not ok:
             failures += 1
 
@@ -1261,6 +1321,36 @@ def run_self_test() -> int:
         rc = cmd_validate(argparse.Namespace(engagement=eng, coverage=True))
         ok = rc == 0
         print(f"self-test [{'ok' if ok else 'FAIL'}] extra recorded specialists do not break coverage validation")
+        if not ok:
+            failures += 1
+
+    # P0-4 (issue #29): decide records the panel phase on its first terminal write.
+    with tempfile.TemporaryDirectory() as tmp:
+        eng = Path(tmp) / "engagement-panel-ledger"
+        (eng / "findings").mkdir(parents=True)
+        (eng / "exploitation").mkdir(parents=True)
+        scope_path(eng).write_text(
+            "# Scope\n- Authorization: own-app\n- Coverage: full-audit\n"
+            "- Target: com.example.app\n- Dynamic testing: none\n", encoding="utf-8")
+        fid = "AND-TST-003"
+        save_findings(eng, [{
+            "finding_id": fid, "status": "under-review", "severity_initial": "medium",
+            "evidence": [{"type": "dynamic"}],
+        }])
+        (eng / "exploitation" / f"{fid}.prosecutor.json").write_text(
+            json.dumps({"proposed_severity": "medium", "static_unambiguous": False}), encoding="utf-8")
+        for i in (1, 2):
+            (eng / "exploitation" / f"{fid}.skeptic-{i}.json").write_text(json.dumps({
+                "finding_id": fid, "label": str(i), "verdict": "stands",
+                "well_evidenced": True, "closes_path": None, "checked": ["x"],
+            }), encoding="utf-8")
+        cmd_decide(argparse.Namespace(engagement=eng, finding_id=fid, severity=None, dry_run=False))
+        _ensure_phase_recorded(eng, "panel", "orchestrator")
+        panel_rows = [p for p in read_phases(eng) if p.get("phase") == "panel"]
+        ok = (len(panel_rows) == 1
+              and panel_rows[0].get("state") == "done"
+              and panel_rows[0].get("by") == "orchestrator")
+        print(f"self-test [{'ok' if ok else 'FAIL'}] decide records the panel phase once (by orchestrator)")
         if not ok:
             failures += 1
 
@@ -1316,6 +1406,7 @@ def build_parser() -> argparse.ArgumentParser:
     engagement_arg(sp)
     sp.add_argument("phase", choices=list(PHASES), help="phase name")
     sp.add_argument("--start", action="store_true", help="record the phase as started instead of done")
+    sp.add_argument("--done", action="store_true", help="record the phase as done (the default; explicit form used in remediation messages)")
     sp.add_argument("--by", help="who ran it: an agent name (e.g. mobile-recon-triage) or a script path")
     sp.set_defaults(func=cmd_phase)
 
