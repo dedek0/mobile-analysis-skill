@@ -1,0 +1,99 @@
+# Contributing
+
+Issues and PRs are welcome: new checklist IDs as platforms evolve, additional
+framework-specific coverage, sharper adversarial-panel prompts, or corrections
+to anything that over- or under-claims. The README is the user-facing guide;
+this file holds the contributor-facing details.
+
+## Ground rules
+
+- Keep changes consistent with the existing structure, naming and reference-ID
+  scheme. New specialist checks belong in the matching `references/*.md`
+  checklist, not only in an agent prompt.
+- `agents/*.md` is the single source of truth for the 18 specialists.
+  `.opencode/agents/*.md` is generated from it. Never edit the generated copies
+  by hand.
+- Keep the report templates and `report-i18n.md` in lockstep: EN and PT-BR must
+  state the same facts, and `scripts/check_report_parity.py` must print `OK`.
+- Do not add `<script>`, external stylesheets, CDNs or webfonts to the report
+  templates. The HTML deliverable must open offline and in an air-gapped
+  environment.
+- Real engagements are gitignored (`engagement-*/`). Never commit one, and never
+  commit target artifacts, secrets or evidence from a real audit.
+
+## Agent file format
+
+Every specialist lives in `agents/<name>.md` with YAML frontmatter:
+
+```yaml
+---
+name: <agent-name>
+description: <one paragraph describing the phase and when to spawn it>
+tools: Read, Grep, Glob, Bash, Write
+---
+```
+
+The body states the phase, the reference documents the agent is grounded in,
+the output contract (`findings.jsonl` / `exploitation/<id>.md`) and the
+discipline rules (when it must stop, what it may not claim without evidence).
+
+After changing any agent definition, regenerate the opencode copies and verify
+that they did not drift:
+
+```bash
+python3 scripts/sync_opencode_agents.py          # regenerate .opencode/agents/
+python3 scripts/sync_opencode_agents.py --check  # drift check
+```
+
+## Tool grants: how the two harnesses map
+
+Claude Code agents declare an allowlist of tools (`tools: Read, Grep, Glob,
+Bash, Write`); opencode declares ordered `permissions` rules.
+`scripts/sync_opencode_agents.py` converts one into the other, so a specialist
+behaves the same in both:
+
+| Claude Code `tools:` | opencode permission | Note |
+|---|---|---|
+| `Read` | `read` allow | same |
+| `Grep` | `grep` allow | same |
+| `Glob` | `glob` allow | same |
+| `Bash` | `shell` allow | denied for the prosecutor, the skeptics and the report synthesizer, exactly as in Claude Code |
+| `Write` | `edit` allow | opencode's `edit` action also covers `write`/`patch`, so a Claude Code grant of "Write but not Edit" cannot be expressed exactly; the "never modify the target source" rule stays in the agent body |
+| not granted | `webfetch`, `websearch`, `subagent`, `question` deny | keeps the grant equivalent to Claude Code's |
+
+## Reference checklists
+
+`skills/mobile-analysis-skill/references/` is the knowledge base the agents are
+grounded in. When adding a check:
+
+1. Add the ID (e.g. `MAN-22`, `ADV-111`) to the matching checklist with the
+   detection signal, the fix and the dynamic-confirmation path.
+2. Reference the ID from the relevant agent prompt if the agent should actively
+   look for it.
+3. If it is stack-specific, add it to `framework-playbooks.md` under the stack.
+4. Keep the report mapping (`masvs`, `ref_ids`, CWE/CVSS guidance) consistent
+   with `finding-schema.md` and `severity-rating.md`.
+
+## Running the checks
+
+Before opening a PR, run the same checks CI runs:
+
+```bash
+python3 scripts/validate_findings.py --self-test
+python3 scripts/install.py --lint --all-skills
+python3 scripts/install.py --self-test
+python3 scripts/orchestrate.py --self-test
+python3 scripts/preflight.py --self-test
+python3 scripts/check_report_parity.py --self-test
+python3 scripts/taint_engine.py --self-test
+python3 skills/rasp-bypass-scan/scripts/rasp_scan.py --self-test
+python3 scripts/sync_opencode_agents.py --check
+```
+
+CI also installs the base bundle and the base + RASP bundles into scratch
+projects and asserts that each installed bundle is self-contained.
+
+## License
+
+By contributing, you agree that your contribution is licensed under the MIT
+License in [`LICENSE`](LICENSE).

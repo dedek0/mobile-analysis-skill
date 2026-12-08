@@ -7,6 +7,7 @@
 **An agent-driven harness for Android & iOS mobile application security audits, OWASP MASVS/MASTG-aligned, with a deterministic orchestrator and adversarial exploitation confirmation. Runs on Claude Code and opencode.**
 
 <p align="center">
+  <a href="https://github.com/dedek0/mobile-analysis-skill/actions/workflows/ci.yml"><img src="https://github.com/dedek0/mobile-analysis-skill/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
   <img src="https://img.shields.io/badge/Claude_Code-Compatible-D97757?logo=anthropic&logoColor=white" alt="Claude Code Compatible">
   <img src="https://img.shields.io/badge/OpenCode-Compatible-F59E0B" alt="OpenCode Compatible">
   <img src="https://img.shields.io/badge/Codex-SKILL.md-111827" alt="Codex Compatible (SKILL.md)">
@@ -21,19 +22,40 @@ It covers Android and iOS manifest/plist/entitlements, local storage and cryptog
 
 > **This is a dual-use security tool. Read [Authorization & Legal](#authorization--legal) before running it against anything.**
 
-**Jump to:** [Installation](#installation) · [Requirements](#requirements-install-before-running) · [Why the adversarial panel](#why-the-adversarial-panel) · [Architecture](#architecture) · [Agent roster](#agent-roster) · [Usage](#usage) · [FAQ](#faq) · [Authorization & Legal](#authorization--legal) · [Credits](#credits)
+## Pipeline at a glance
+
+<p align="center">
+  <img src="assets/pipeline.svg" alt="Pipeline at a glance: Step 0 authorization, Phase 1 recon, Phase 1b deterministic preflight, Phase 2 static specialists, optional Phase 3 dynamic confirmation, Phase 4 adversarial panel, Phase 5 report synthesis" width="1000" />
+</p>
+
+The blue marker is the human authorization gate; teal marks deterministic scripts and orange marks LLM agents. The full phase/owner table is under [Architecture](#architecture).
+
+## Quickstart
+
+```bash
+git clone https://github.com/dedek0/mobile-analysis-skill.git
+cd mobile-analysis-skill
+python3 scripts/install.py --target both
+```
+
+Start a new Claude Code or opencode session and ask naturally:
+
+> Audit this APK for security issues: `/path/to/app-release.apk`. I own this app. Full MASVS sweep.
+
+Step 0 asks you to confirm authorization (own app, documented engagement, or CTF/training target) before the pipeline touches anything.
+
+**Jump to:** [Installation](#installation) · [Requirements](#requirements-install-before-running) · [Why the adversarial panel](#why-the-adversarial-panel) · [Architecture](#architecture) · [Agent roster](#agent-roster) · [Usage](#usage) · [Example deliverable](#example-deliverable) · [FAQ](#faq) · [Authorization & Legal](#authorization--legal) · [Credits](#credits)
 
 ## What this fork changes
 
-This is a hardened, restructured fork of [`harshdhamaniya/mobile-security-skill`](https://github.com/harshdhamaniya/mobile-security-skill). The original design (skill + 18 specialists + prosecutor/skeptic panel) is kept; the parts that used to live in the orchestrating model's memory are now **deterministic code**, and analysis got two new deterministic front-ends:
+This is a hardened, restructured fork of [`harshdhamaniya/mobile-security-skill`](https://github.com/harshdhamaniya/mobile-security-skill). The original design (skill + 18 specialists + prosecutor/skeptic panel) is kept; the parts that used to live in the orchestrating model's memory are now **deterministic code**:
 
-- **`scripts/orchestrate.py`** — a state machine + CLI for the pipeline: `status`, `phase` (the coverage ledger), `dedup`, `under-review`, `next`, `claim`, `decide`, `consolidate`, `validate --coverage`. It encodes the `severity-rating.md` decision rule in code, so the model no longer has to remember it.
-- **Structured panel verdicts** — the prosecutor writes `<id>.prosecutor.json`, each skeptic writes `<id>.skeptic-<label>.json`, and `orchestrate.py decide` aggregates them by *evidence primacy* (any single well-evidenced `refuted` wins, regardless of vote count).
-- **Atomic finding-ID allocation** — `orchestrate.py claim` reserves `<PLATFORM>-<DOMAIN>-<NNN>` blocks under a file lock, so parallel specialists never collide (several share the `ADV-*` domain).
-- **`scripts/taint_engine.py`** — a deterministic taint pre-pass: **Semgrep** rules (`rules/semgrep/`) over decompiled Java/Kotlin/Swift/JS, **FlowDroid** for Android when configured, and **Hermes/React Native** support via `hbc-decompiler` (hermes-dec) plus a deterministic JS pattern extractor.
-- **`scripts/preflight.py`** — a deterministic **Phase 1b stack & tooling gate** (issue #13): fingerprints the framework from the artifact itself (Hermes/Flutter/Unity/Cordova/native, APK/AAB/IPA or decompiled dir), verifies the toolchain that stack requires and fails fast with the exact install command, and emits the routing table that decides which of the 13 static specialists are REQUIRED / RECOMMENDED / N/A. The orchestrator keeps no discretion over *which phases run* — "static only" disables Phase 3 only, and coverage (`full-audit` vs `targeted-check`) is recorded in `scope.md` by `authorize --coverage`.
-- **`references/framework-playbooks.md`** — per-stack addenda so a React Native/Flutter/Cordova/Unity target never gets a Java-only audit: where the business logic actually lives (Hermes bundle via `hbc-disassembler`, Flutter `libapp.so` snapshot, `assets/www`, IL2CPP metadata), the read order, and stack-specific checks mapped to the same STO/TNT/WEB/OAU/ADV ref IDs. Routed specialists receive the matching section alongside their primary reference.
-- **Bilingual, parity-checked, navigable reports** — English + Portuguese (BR), HTML + Markdown, with CWE and CVSS 3.1 per finding. Every finding carries a stable `id="f-<finding_id>"` anchor cross-linked from the summary, top-3 risks, plan and coverage table; severity drives a card stripe, row tint and distribution bar; Confirmed/Potential cards are open by default (so print/PDF keeps the body) and show the prosecutor's precise preconditions, numbered evidence-cited attack steps and exact dynamic commands in monospace blocks. `check_report_parity.py` gates that both languages state the same facts and that every anchor/link resolves. Zero JS, zero external dependencies, and a `prefers-color-scheme` dark mode.
+- **Deterministic orchestrator** — `orchestrate.py` runs the pipeline state machine, coverage ledger, atomic finding-ID allocation and the panel decision rule. [Details](#architecture).
+- **Deterministic taint pre-pass** — `taint_engine.py` combines Semgrep, FlowDroid and a Hermes/React Native path. [Details](#architecture).
+- **Phase 1b preflight + framework playbooks** — stack fingerprint, REQUIRED/RECOMMENDED/N/A routing and per-stack read order. [Details](#requirements-install-before-running).
+- **Structured panel verdicts** — prosecutor/skeptic JSON aggregated by evidence primacy, not vote count. [Details](#why-the-adversarial-panel).
+- **Bilingual, parity-checked, navigable reports** — EN/PT-BR HTML + Markdown with per-finding anchors, severity hierarchy, open cards, explicit exploit steps and a parity gate. [Sample](#example-deliverable).
+- **Complementary RASP bypass scan** — a focused bundle for root/Frida/tamper/pinning bypass feasibility. [Details](#complementary-bundle-rasp-bypass-scan).
 
 It has been run end-to-end against a deliberately vulnerable training APK — see [Credits](#credits).
 
@@ -44,41 +66,33 @@ The toolkit runs in **Claude Code** and in **opencode**. The skill is one file p
 ### Option A: Claude Code plugin marketplace (recommended for Claude Code)
 
 Add the marketplace straight from GitHub and install the plugin:
+
 ```
 /plugin marketplace add dedek0/mobile-analysis-skill
 /plugin install mobile-analysis-skill@mobile-analysis-skill
 ```
-Or install from a local clone:
-```bash
-git clone https://github.com/dedek0/mobile-analysis-skill.git
-```
-Then in Claude Code:
-```
-/plugin install <path-to-cloned-repo>
-```
-This picks up `.claude-plugin/plugin.json` (and `.claude-plugin/marketplace.json`) and makes the `mobile-analysis-skill` skill and all 18 agents available automatically. Check your Claude Code version's plugin documentation if `/plugin marketplace add` / `/plugin install` isn't available. The manual method below always works as a fallback.
+
+Or install from a local clone, then run `/plugin install <path-to-cloned-repo>` in Claude Code. This picks up `.claude-plugin/plugin.json` (and `.claude-plugin/marketplace.json`) and makes the skill and all 18 agents available automatically. Check your Claude Code version's plugin documentation if `/plugin marketplace add` / `/plugin install` is not available; the manual method below always works as a fallback.
 
 ### Option B: Manual copy (works on any Claude Code version)
+
 ```bash
-# Clone wherever's convenient
 git clone https://github.com/dedek0/mobile-analysis-skill.git
 cd mobile-analysis-skill
 
-# Copy the skill, including the helper scripts and taint rules it drives
 mkdir -p ~/.claude/skills/mobile-analysis-skill/scripts ~/.claude/skills/mobile-analysis-skill/rules
 cp -r skills/mobile-analysis-skill/. ~/.claude/skills/mobile-analysis-skill/
 cp scripts/*.py ~/.claude/skills/mobile-analysis-skill/scripts/
 cp -r rules/. ~/.claude/skills/mobile-analysis-skill/rules/
-
-# Copy the agents
 mkdir -p ~/.claude/agents
 cp agents/*.md ~/.claude/agents/
 ```
+
 Restart Claude Code (or start a new session) so it picks up the new skill and agents. To scope this to one project instead of globally, copy into `.claude/skills/` and `.claude/agents/` inside that project's root instead of `~/.claude/`.
 
 Copying only `skills/mobile-analysis-skill` is the classic broken install: the skill advertises `orchestrate.py`, `taint_engine.py` and the taint rules, but never ships them. If you see "the `scripts/` directory does not exist", that is what happened — reinstall with the commands above or with the installer.
 
-Better: the installer performs the same copy (skill + scripts + rules + agents) and then verifies the bundle is complete, so you can use it instead of the manual commands:
+Better: the installer performs the same copy (skill + scripts + rules + agents) and then verifies the bundle is complete:
 
 ```bash
 python3 scripts/install.py --target claude
@@ -91,9 +105,11 @@ git clone https://github.com/dedek0/mobile-analysis-skill.git
 cd mobile-analysis-skill
 python3 scripts/install.py --target opencode
 ```
-That installs the skill into `~/.config/opencode/skills/mobile-analysis-skill/` and the 18 agents into `~/.config/opencode/agents/`, in opencode's own agent format (generated from the canonical Claude Code definitions). Each installed bundle is self-contained: `scripts/` (the six runtime helpers) and `rules/` are copied inside it, so `python3 "$SKILL_DIR/scripts/orchestrate.py" ...` works from the skill directory with no checkout in sight. Start a new opencode session afterwards and the skill shows up as `mobile-analysis-skill`.
+
+That installs the skill into `~/.config/opencode/skills/mobile-analysis-skill/` and the 18 agents into `~/.config/opencode/agents/`, in opencode's own agent format (generated from the canonical Claude Code definitions). Each installed bundle is self-contained: the runtime helpers under `scripts/` and `rules/` are copied inside it, so `python3 "$SKILL_DIR/scripts/orchestrate.py" ...` works from the skill directory with no checkout in sight. Start a new opencode session afterwards and the skill shows up as `mobile-analysis-skill`.
 
 Useful variations:
+
 ```bash
 python3 scripts/install.py --target opencode --scope project --project /path/to/your/app  # one project
 python3 scripts/install.py --target both                                                  # both harnesses
@@ -114,12 +130,7 @@ python3 scripts/install.py --target both   # skill (with scripts/ + rules/) + bo
 
 ### Complementary bundle: RASP bypass scan
 
-`skills/rasp-bypass-scan/` is a complementary bundle layered on the base
-pipeline. It turns a focused prompt such as *"faça um scan estático de bypass de
-RASP neste APK"* into a targeted check: a deterministic candidate pre-pass plus
-one bypass-feasibility finding per control family, with the exact hook/patch
-target and what would refute it. It reuses Step 0, the finding schema, the
-Phase 4 panel and the report templates; it adds no agent to the 18-agent roster.
+`skills/rasp-bypass-scan/` is a complementary bundle layered on the base pipeline. It turns a focused prompt such as *"faça um scan estático de bypass de RASP neste APK"* into a targeted check: a deterministic candidate pre-pass plus one bypass-feasibility finding per control family, with the exact hook/patch target and what would refute it. It reuses Step 0, the finding schema, the Phase 4 panel and the report templates; it adds no agent to the 18-agent roster.
 
 The base bundle is a hard dependency. Install both, side by side:
 
@@ -127,9 +138,7 @@ The base bundle is a hard dependency. Install both, side by side:
 python3 scripts/install.py --target opencode --skill mobile-analysis-skill --skill rasp-bypass-scan
 ```
 
-The bundle checks for `../mobile-analysis-skill/SKILL.md` at runtime and stops
-with a clear install message if the base bundle is absent. Its pre-pass is
-stdlib-only and has its own self-test:
+The bundle checks for `../mobile-analysis-skill/SKILL.md` at runtime and stops with a clear install message if the base bundle is absent. Its pre-pass is stdlib-only and has its own self-test:
 
 ```bash
 python3 skills/rasp-bypass-scan/scripts/rasp_scan.py --self-test
@@ -137,21 +146,9 @@ python3 skills/rasp-bypass-scan/scripts/rasp_scan.py <decompiled-dir|apk|ipa> \
     --engagement engagement-<slug>/ --platform auto
 ```
 
-See [`examples/rasp-bypass-scan-walkthrough.md`](examples/rasp-bypass-scan-walkthrough.md)
-for a reproducible validation run against `tests/apk/vulnbank3.apk`.
+See [`examples/rasp-bypass-scan-walkthrough.md`](examples/rasp-bypass-scan-walkthrough.md) for a reproducible validation run. The training APK `tests/apk/vulnbank3.apk` is deliberately **not committed** (`*.apk` is gitignored); obtain the [vuln-bank-mobile](https://github.com/Commando-X/vuln-bank-mobile) target or use your own authorized training app, place it at that path, and follow the walkthrough.
 
-### Tool grants: how the two harnesses map
-
-Claude Code agents declare an allowlist of tools (`tools: Read, Grep, Glob, Bash, Write`); opencode declares ordered `permissions` rules. `scripts/sync_opencode_agents.py` converts one into the other, so a specialist behaves the same in both:
-
-| Claude Code `tools:` | opencode permission | Note |
-|---|---|---|
-| `Read` | `read` allow | same |
-| `Grep` | `grep` allow | same |
-| `Glob` | `glob` allow | same |
-| `Bash` | `shell` allow | denied for the prosecutor, the skeptics and the report synthesizer, exactly as in Claude Code |
-| `Write` | `edit` allow | opencode's `edit` action also covers `write`/`patch`, so a Claude Code grant of "Write but not Edit" cannot be expressed exactly; the "never modify the target source" rule stays in the agent body |
-| not granted | `webfetch`, `websearch`, `subagent`, `question` deny | keeps the grant equivalent to Claude Code's |
+**Contributor-facing:** the Claude Code ↔ opencode tool-grant mapping now lives in [CONTRIBUTING.md](CONTRIBUTING.md#tool-grants-how-the-two-harnesses-map).
 
 ## Requirements (install before running)
 
@@ -165,34 +162,24 @@ python3 scripts/preflight.py path/to/app.apk --allow-missing   # deliberately de
 
 `--dynamic` mirrors the Step 0 decision: with `none`, no device tooling is required; with `adb`/`adb+mcp`, the dynamic trio below becomes REQUIRED.
 
-### Always required (any Android target)
-
-| Tool | Used for | Install |
-|---|---|---|
-| `apktool` | Decode the APK: manifest, resources, smali | <https://apktool.org/> — wrapper script on `PATH` |
-| `jadx` | Decompile DEX → Java/Kotlin (taint engine input) | <https://github.com/skylot/jadx/releases> — unpack, add `bin/` to `PATH` |
-| `aapt2` / `aapt` | Binary manifest, badging, package identity | Android SDK **build-tools**; add `build-tools/<ver>/` to `PATH` |
-| `apksigner` | Signing scheme + cert SHA-256 (Step 0b identity) | Android SDK **build-tools** |
-| `semgrep` | Mandatory taint pre-pass over decompiled source | `pip install semgrep` |
-
-### Required per stack (what the preflight enforces)
-
-| Stack | Extra REQUIRED tools | Why | Install |
+| Tool | Required when | Used for | Install |
 |---|---|---|---|
-| React Native (**Hermes**) | `hbc-decompiler` **or** `hbc-disassembler` | The business logic lives in `assets/index.android.bundle` as Hermes bytecode — nothing else in the toolkit can read it | `python3 -m venv .venv && .venv/bin/pip install hermes-dec` — note the CLIs are `hbc-decompiler`/`hbc-disassembler`, **not** a binary called `hermes-dec` |
-| React Native (JSC) | — (plain-JS bundle) | readable with any text tooling; semgrep covers it | — |
-| Flutter | `blutter` | Recovers Dart symbols/strings from `libapp.so` | <https://github.com/worawit/blutter> — build per its README (Flutter SDK + compiler toolchain) |
-| Cordova/Ionic | — | logic is plain JS under `assets/www/` | — |
-| Unity/IL2CPP | *(recommended)* Il2CppDumper | DEX is a thin shell; game logic is in native IL2CPP | <https://github.com/Perfare/Il2CppDumper> |
-| iOS (any) | `plutil`, `codesign`, `otool` | Info.plist, entitlements, Mach-O — macOS Xcode CLT: `xcode-select --install` | run Phase 1 on a mac, or accept `--allow-missing` |
+| `apktool` | Any Android target | Decode the APK: manifest, resources, smali | <https://apktool.org/> — wrapper script on `PATH` |
+| `jadx` | Any Android target | Decompile DEX → Java/Kotlin (taint engine input) | <https://github.com/skylot/jadx/releases> — unpack, add `bin/` to `PATH` |
+| `aapt2` / `aapt` | Any Android target | Binary manifest, badging, package identity | Android SDK **build-tools**; add `build-tools/<ver>/` to `PATH` |
+| `apksigner` | Any Android target | Signing scheme + cert SHA-256 (Step 0b identity) | Android SDK **build-tools** |
+| `semgrep` | Any Android target | Mandatory taint pre-pass over decompiled source | `pip install semgrep` |
+| `hbc-decompiler` **or** `hbc-disassembler` | React Native (**Hermes**) | Read `assets/index.android.bundle` Hermes bytecode — nothing else in the toolkit can | `python3 -m venv .venv && .venv/bin/pip install hermes-dec` — the CLIs are `hbc-decompiler`/`hbc-disassembler`, **not** a binary called `hermes-dec` |
+| — | React Native (JSC) | Plain-JS bundle; readable with any text tooling and semgrep | — |
+| `blutter` | Flutter | Recover Dart symbols/strings from `libapp.so` | <https://github.com/worawit/blutter> — build per its README (Flutter SDK + compiler toolchain) |
+| — | Cordova/Ionic | Logic is plain JS under `assets/www/` | — |
+| Il2CppDumper | Unity/IL2CPP *(recommended)* | DEX is a thin shell; game logic is in native IL2CPP | <https://github.com/Perfare/Il2CppDumper> |
+| `plutil`, `codesign`, `otool` | iOS (any) | Info.plist, entitlements, Mach-O | macOS Xcode CLT: `xcode-select --install`; run Phase 1 on a mac, or accept `--allow-missing` |
+| `adb` | Dynamic phase (`--dynamic` includes adb) | `run-as`, intents, provider queries, logcat | Android SDK **platform-tools** on `PATH` |
+| `frida` / `frida-tools` | Dynamic phase (`--dynamic` includes adb) | Runtime hooks, pinning-bypass attempts | `pip install frida-tools` |
+| `objection` | Dynamic phase (`--dynamic` includes adb) | Packaged runtime exploration | `pip install objection` |
 
-### Required for the dynamic phase (Phase 3, only when `--dynamic` includes adb)
-
-| Tool | Used for | Install |
-|---|---|---|
-| `adb` | `run-as`, intents, provider queries, logcat | Android SDK **platform-tools** on `PATH` |
-| `frida` / `frida-tools` | Runtime hooks, pinning-bypass attempts | `pip install frida-tools` |
-| `objection` | Packaged runtime exploration | `pip install objection` |
+`--allow-missing` turns the gate into a deliberately degraded run: the report discloses what could not be checked. React Native (JSC) and Cordova/Ionic need no extra stack tool beyond the Android baseline, because their logic is plain JavaScript that Semgrep reads directly.
 
 ### Optional (recommended, never blocks the run)
 
@@ -224,20 +211,28 @@ This skill doesn't. Every finding that matters goes through `exploit-verifier-pr
 
 ## Architecture
 
-```
-Step 0   Authorization & scope                         (you, orchestrator)
-Phase 1  Recon & triage                                  mobile-recon-triage
-Phase 1b Stack & tooling preflight (deterministic)        scripts/preflight.py
-Phase 2  Static specialists (parallel, routed by 1b)      the applicable subset of the 13
-Phase 3  Dynamic confirmation (if a device is present)   dynamic-runtime-verifier
-Phase 4  Adversarial exploitation panel                  prosecutor + skeptics
-         └─ driven by scripts/orchestrate.py (dedup → under-review → decide → consolidate)
-Phase 5  Report synthesis                                report-synthesizer
-```
+| Stage | What happens | Who / what |
+|---|---|---|
+| **Step 0** | Authorization & scope (hard gate) | you, recorded by `orchestrate.py authorize` |
+| **Phase 1** | Recon & attack-surface triage | `mobile-recon-triage` |
+| **Phase 1b** | Stack fingerprint, tool gate and specialist routing | `scripts/preflight.py` |
+| **Phase 2** | Static specialists, parallel, routed by Phase 1b | the applicable subset of the 13 |
+| **Phase 3** | Dynamic confirmation (only if a device/MCP is available) | `dynamic-runtime-verifier` |
+| **Phase 4** | Adversarial exploitation panel | prosecutor + 2–3 skeptics, driven by `orchestrate.py` |
+| **Phase 5** | Report synthesis | `report-synthesizer` |
 
 The LLM still spawns the subagents (only a live harness can do that). Everything that *can* be deterministic is pushed into scripts so it is reproducible and cannot be skipped by an inattentive orchestrator.
 
 ### Deterministic orchestrator (`scripts/orchestrate.py`)
+
+```bash
+python3 scripts/orchestrate.py authorize engagement-<slug>/ --basis own-app --target <app> --detail "<the user's words>"
+python3 scripts/orchestrate.py status|phase|claim|dedup|under-review|next|decide|consolidate|validate ...
+python3 scripts/orchestrate.py --self-test
+```
+
+<details>
+<summary><strong>Full orchestrator CLI</strong></summary>
 
 ```bash
 python3 scripts/orchestrate.py authorize engagement-<slug>/ --basis own-app --target <app> --detail "<the user's words>"   # record Step 0
@@ -252,6 +247,8 @@ python3 scripts/orchestrate.py consolidate engagement-<slug>/ <finding_id>   # p
 python3 scripts/orchestrate.py validate    engagement-<slug>/ --coverage      # pipeline invariants + coverage gate
 python3 scripts/orchestrate.py --self-test                                    # decision-rule + coverage self-tests
 ```
+
+</details>
 
 `authorize` writes the Step 0 record (`scope.md`, including `Coverage: full-audit | targeted-check`); the mutating commands (`claim`, `dedup`, `under-review`, `decide`, `consolidate`, `phase`) refuse to run without a valid one — `status` and `next` are read-only and exempt — and `validate` counts a missing or invalid record as a problem.
 
@@ -310,33 +307,48 @@ Every specialist agent gets `Read, Grep, Glob, Bash, Write`: enough to decompile
 
 ```
 mobile-analysis-skill/
-├── README.md                              # you are here
+├── README.md                              # this file (EN)
+├── CONTRIBUTING.md                        # contributor workflow, agent format, tool-grant mapping
 ├── LICENSE                                # MIT
-├── .claude-plugin/plugin.json             # plugin manifest (optional install path)
+├── .claude-plugin/
+│   ├── plugin.json                        # plugin manifest (optional install path)
+│   └── marketplace.json                   # Claude Code marketplace entry
 ├── opencode.jsonc                         # opencode config: points at skills/
 ├── .opencode/agents/                      # 18 agents in opencode format (generated)
-├── .github/workflows/ci.yml  # CI: validator + orchestrator + taint self-tests
+├── .github/workflows/ci.yml               # 7 script self-tests + 2 installed-bundle verifications
 ├── agents/                                # 18 subagent definitions (canonical, Claude Code format)
-├── assets/hero.svg
+├── assets/
+│   ├── hero.svg
+│   └── pipeline.svg                       # Step 0 -> Phase 5 at a glance
 ├── rules/
 │   ├── semgrep/mobile-taint.yaml          # Semgrep taint rules (Android/iOS/JS)
 │   └── flowdroid/                         # SourcesAndSinks.txt + setup notes
-├── skills/mobile-analysis-skill/
-│   ├── SKILL.md                           # the orchestrating skill (read this first)
-│   └── references/
-│       ├── taint-analysis.md              # source → sink → sanitizer methodology
-│       ├── advanced-attacks.md            # ADV-01..110 attack classes, both platforms
-│       ├── clipboard-webview-oauth.md     # CLP/WEB/OAU/DLK checklists
-│       ├── manifest-plist.md              # MAN-*/PLS-* checklists
-│       ├── storage-crypto.md              # STO-*/CRY-* checklists
-│       ├── framework-playbooks.md         # per-stack addenda: Hermes bundle, Flutter snapshot, assets/www, IL2CPP
-│       ├── finding-schema.md              # the JSON shape every agent writes
-│       ├── severity-rating.md             # the adversarial confirmation decision rule
-│       ├── report-template.md / .html     # report skeletons (EN + PT-BR; anchored, navigable, print-safe)
-│       └── report-i18n.md                 # EN / PT-BR labels, enum translations, glossary
+├── skills/
+│   ├── mobile-analysis-skill/
+│   │   ├── SKILL.md                       # the orchestrating skill (read this first)
+│   │   └── references/
+│   │       ├── taint-analysis.md          # source → sink → sanitizer methodology
+│   │       ├── advanced-attacks.md        # ADV-01..110 attack classes, both platforms
+│   │       ├── clipboard-webview-oauth.md # CLP/WEB/OAU/DLK checklists
+│   │       ├── manifest-plist.md          # MAN-*/PLS-* checklists
+│   │       ├── storage-crypto.md          # STO-*/CRY-* checklists
+│   │       ├── framework-playbooks.md     # per-stack addenda: Hermes, Flutter, assets/www, IL2CPP
+│   │       ├── finding-schema.md          # the JSON shape every agent writes
+│   │       ├── severity-rating.md         # the adversarial confirmation decision rule
+│   │       ├── report-template.md / .html # report skeletons (EN + PT-BR; anchored, print-safe)
+│   │       └── report-i18n.md             # EN / PT-BR labels, enum translations, glossary
+│   └── rasp-bypass-scan/
+│       ├── SKILL.md                       # targeted RASP-bypass entry point
+│       ├── references/
+│       │   ├── rasp-bypass-playbook.md    # control family -> bypass hypothesis -> hook/patch target
+│       │   ├── finding-guide.md           # one finding per family, IDs and severity posture
+│       │   └── raspilot-mapping.md        # control family -> dynamic check -> ADV mapping
+│       └── scripts/
+│           ├── rasp_scan.py               # deterministic candidate pre-pass
+│           └── rasp_scan_rules.json       # 51 static rules
 ├── scripts/
 │   ├── orchestrate.py                     # deterministic pipeline state machine + decision rule
-│   ├── preflight.py                       # Phase 1b stack fingerprint + tool gate + specialist routing
+│   ├── preflight.py                       # Phase 1b stack fingerprint + tool gate + routing
 │   ├── taint_engine.py                    # Semgrep / FlowDroid / Hermes taint pre-pass
 │   ├── validate_findings.py               # findings.jsonl contract check (warns only)
 │   ├── cvss31.py                          # CVSS 3.1 base score from a finding's vector
@@ -344,14 +356,18 @@ mobile-analysis-skill/
 │   ├── check_report_parity.py             # EN vs PT-BR report parity check
 │   ├── install.py                         # install the toolkit into claude / opencode
 │   └── sync_opencode_agents.py            # regenerate .opencode/agents/ from agents/
-└── examples/
-    ├── sample-walkthrough.md              # one finding traced through the whole pipeline, narrated
-    └── prompts.md                         # copy-paste prompt library for every use case
+├── examples/
+│   ├── sample-walkthrough.md              # one finding traced through the whole pipeline, narrated
+│   ├── prompts.md                         # copy-paste prompt library for every use case
+│   └── rasp-bypass-scan-walkthrough.md    # reproducible RASP-bypass validation run
+└── tests/                                 # local-only training APKs + checked-in test fixtures
+    ├── apk/vulnbank3.apk                  # NOT committed (*.apk is gitignored); see Credits
+    └── fixtures/golden-report/            # EN/PT-BR golden report used by the parity self-test
 ```
 
-`agents/*.md` is the single source of truth for the 18 specialists. `.opencode/agents/*.md` is generated from it by `scripts/sync_opencode_agents.py` (run it after editing an agent; `--check` fails if the generated copies drifted). Never edit the generated copies by hand.
+`agents/*.md` is the single source of truth for the 18 specialists. `.opencode/agents/*.md` is generated from it by `scripts/sync_opencode_agents.py` (run it after editing an agent; `--check` fails if the generated copies drifted). Never edit the generated copies by hand. Contributor details are in [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
-The tree above is the source checkout. An **installed** bundle is self-contained by design: `scripts/` (all runtime helpers except `install.py` and `sync_opencode_agents.py`) and `rules/` are copied next to `SKILL.md`, so the skill can drive its own pipeline without the checkout. The installer verifies this and exits non-zero if any piece is missing.
+The tree above is the source checkout. An **installed** bundle is self-contained by design: `scripts/` (all runtime helpers except `install.py` and `sync_opencode_agents.py`) and `rules/` are copied next to `SKILL.md`, so the skill can drive its own pipeline without the checkout. The installer verifies this and exits non-zero if any piece is missing. The `tests/apk/` directory is deliberately local-only: `*.apk` is gitignored, so a fresh clone has no training APK until you obtain one.
 
 ### Checking an engagement
 
@@ -365,44 +381,35 @@ python3 scripts/check_report_parity.py engagement-<slug>/report/  # must print O
 python3 scripts/cvss31.py "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"  # 9.8 (critical)
 ```
 
-CI (`.github/workflows/ci.yml`) runs the validator, orchestrator, preflight and taint-engine self-tests on every push and pull request, plus the report parity checker with its checked-in golden fixture (`tests/fixtures/golden-report/`) so the anchored, open-card report markup and the EN/PT-BR parity checks cannot silently regress. Real engagements are gitignored and are not checked in CI.
+CI (`.github/workflows/ci.yml`) runs every runtime script's `--self-test` — validator, frontmatter lint + installer, orchestrator, preflight, report parity (including the checked-in golden fixture), taint engine and the RASP pre-pass — and then performs two installed-bundle verifications: the base bundle, and the base + RASP bundles side by side. Real engagements are gitignored and are not checked in CI.
 
 ## Usage
 
-Once installed, just ask naturally. The skill's description is written to trigger on mobile-security-audit intent. A few core prompts to start from:
+Once installed, just ask naturally. The skill's description is written to trigger on mobile-security-audit intent. A few core prompts:
 
 **Full audit**
+
 ```
 Audit this APK for security issues: /path/to/app-release.apk
 I own this app. Full MASVS sweep.
 ```
-```
-Full OWASP MASTG assessment of this Flutter app (app-release.aab).
-My own app, pre-launch review before we submit to the Play Store.
-```
 
 **Quick targeted check**
+
 ```
 Does this Android app actually pin its certificates, or is the
 pinning trivially bypassable? It's my own app. Here's the APK.
 ```
-```
-Does this app's OAuth login flow have a PKCE or redirect-URI interception issue?
-Here's the decompiled source.
-```
 
 **Confirm a finding you already have**
+
 ```
 I think this Android app's deep link can trigger a payment with no confirmation.
 Can you confirm whether that's actually exploitable?
 ```
-```
-MobSF flagged this as "Insecure WebView implementation." Here's the method
-and the class it's in. Is this actually exploitable, or is there a
-sanitizer I'm not seeing? My own app.
-```
 
 **CTF / training target**
+
 ```
 Audit this deliberately vulnerable training APK. Full sweep.
 I want to see how many of the known-intentional bugs get confirmed vs. flagged potential.
@@ -410,7 +417,24 @@ I want to see how many of the known-intentional bugs get confirmed vs. flagged p
 
 **More examples**: [`examples/prompts.md`](examples/prompts.md) has the full library (framework-specific prompts, dynamic/device-connected requests, CTF targets, re-testing after a fix, phrasing tips).
 
-**Output**: everything lands in `engagement-<slug>/` next to wherever you're working: `scope.md` (authorization + coverage record), `preflight.json` (stack fingerprint, tool availability, specialist routing), `target-profile.md` (attack-surface map), `findings/findings.jsonl` (candidate findings), `findings/taint.jsonl` (deterministic taint/Hermes traces), `exploitation/<id>.md` (consolidated panel transcript) plus the machine-readable `*.prosecutor.json` / `*.skeptic-*.json`, and `report/final-report.{en,pt-BR}.{html,md}` (self-contained HTML + Markdown). The HTML deliverable is the navigable one: every finding has a stable `#f-<finding_id>` anchor cross-linked from the summary, top-3 risks, plan and coverage table, severity-colored cards and a distribution bar, open Confirmed/Potential cards with explicit preconditions, numbered evidence-cited exploit steps, monospace dynamic commands, and CWE + CVSS 3.1 per finding — all printable/PDF-safe with no JavaScript. `engagement-*/` is gitignored — never commit one.
+### Example deliverable
+
+A checked-in golden fixture shows the actual report output without running an audit:
+
+- [English HTML](tests/fixtures/golden-report/final-report.en.html) · [Portuguese HTML](tests/fixtures/golden-report/final-report.pt-BR.html)
+- [English Markdown](tests/fixtures/golden-report/final-report.en.md) · [Portuguese Markdown](tests/fixtures/golden-report/final-report.pt-BR.md)
+- [What the fixture pins](tests/fixtures/golden-report/README.md)
+
+The HTML is fully self-contained: download it and open it locally; no server, network or JavaScript is needed. It is also what makes the report printable/PDF-safe.
+
+**Output** (in `engagement-<slug>/`):
+
+- `scope.md`, `preflight.json`, `target-profile.md` — authorization/coverage record, stack/tool routing, attack-surface map.
+- `findings/findings.jsonl`, `findings/taint.jsonl` — candidate findings and deterministic taint/Hermes traces.
+- `exploitation/<id>.md` + `*.prosecutor.json` / `*.skeptic-*.json` — panel transcript and machine-readable verdicts.
+- `report/final-report.{en,pt-BR}.{html,md}` — the deliverable. The HTML is navigable: `#f-<finding_id>` anchors, cross-links from the summary/top-3/plan/coverage table, severity-colored cards, open Confirmed/Potential cards with explicit preconditions and exploit steps, CWE + CVSS 3.1 per finding, zero JavaScript.
+
+`engagement-*/` is gitignored — never commit one.
 
 ## Authorization & Legal
 
@@ -450,7 +474,7 @@ Only against a target you're actually authorized to test. See [Authorization & L
 
 ## Contributing
 
-Issues and PRs welcome: new checklist IDs as platforms evolve, additional framework-specific coverage, sharper adversarial-panel prompts, or corrections to anything that over- or under-claims. Keep agent files in the same format (YAML frontmatter `name`/`description`/`tools`, grounded reference IDs, output-schema compliance). `agents/*.md` is canonical — after changing one, run:
+Issues and PRs welcome: new checklist IDs as platforms evolve, additional framework-specific coverage, sharper adversarial-panel prompts, or corrections to anything that over- or under-claims. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the agent file format, the Claude Code ↔ opencode tool-grant mapping, the checklist workflow and the full local test matrix. `agents/*.md` is canonical — after editing one, run:
 
 ```bash
 python3 scripts/sync_opencode_agents.py          # regenerate .opencode/agents/
@@ -461,7 +485,7 @@ python3 scripts/sync_opencode_agents.py --check  # drift check
 
 This project is a fork of **[mobile-security-skill](https://github.com/harshdhamaniya/mobile-security-skill)** by **Harsh Dhamaniya** (MIT). The original skill, its 18-agent roster, the OWASP MASTG-style reference checklists, the prosecutor/skeptic panel design and the report templates are theirs; this fork restructures names/paths, adds the deterministic orchestrator (`orchestrate.py`), the taint engine (`taint_engine.py`, Semgrep/FlowDroid/Hermes), structured panel verdicts, atomic ID allocation, and the bilingual parity-checked reports.
 
-The pipeline was validated end-to-end against **[vuln-bank-mobile](https://github.com/Commando-X/vuln-bank-mobile)** by **Commando-X** — the deliberately vulnerable `VulnerableBankApp` (`com.vulnerablebankapp`, React Native + Hermes) used as a training/CTF target for the test run. Thank you for making a safe practice target available.
+The pipeline was validated end-to-end against **[vuln-bank-mobile](https://github.com/Commando-X/vuln-bank-mobile)** by **Commando-X** — the deliberately vulnerable `VulnerableBankApp` (`com.vulnerablebankapp`, React Native + Hermes) used as a training/CTF target for the test run. Because `*.apk` is gitignored, the training APK is not committed; obtain it from that repository (or use your own authorized training app) and place it at `tests/apk/vulnbank3.apk` to follow the walkthrough. Thank you for making a safe practice target available.
 
 ## License
 
