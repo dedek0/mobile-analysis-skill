@@ -9,23 +9,32 @@
   2. Replace every {{TOKEN}}. Label tokens ({{L_*}}, {{S_*}}, {{H_*}}) come from report-i18n.md;
      enum values (severity, status, attacker model, coverage) come from its enum tables.
   3. Each repeatable block (summary row, finding card, false-positive row, plan row, coverage row,
-     glossary row, attack-surface item) has exactly ONE example between a START/END comment pair.
-     Duplicate it per real item, fill its tokens, then delete the comment markers. Never leave
-     the example content in the output. Zero items: write {{NONE_IDENTIFIED}} as one plain line.
+     count tile, distribution segment, glossary row, attack-surface item) has exactly ONE example
+     between a START/END comment pair. Duplicate it per real item, fill its tokens, then delete the
+     comment markers. Never leave the example content in the output. Zero items: write
+     {{NONE_IDENTIFIED}} as one plain line.
   4. Keep the CSS in <style> as-is unless a token needs adding. This file has zero external
      dependencies (no CDN, no webfonts, no JS) on purpose: the report must open offline,
      in an air-gapped environment, or years from now. Do not add <script> or an external <link>.
      The language switch is a plain link to the other file.
   5. Severity classes: sev-critical, sev-high, sev-medium, sev-low, sev-info.
      Status classes: status-confirmed, status-potential, status-informational, status-fp,
-     status-candidate. Apply exactly one of each to a finding's badge spans.
+     status-candidate. Apply exactly one of each to a finding's badge spans, and the same
+     two classes to the <details> card (the CSS uses them for the severity stripe).
+  6. Anchor-slug rule: every finding card carries id="f-<finding_id>" and every link to a
+     finding uses href="#f-<finding_id>". The slug is the finding ID, which is never
+     translated, so both languages produce byte-identical anchors. Never invent a slug,
+     never translate one, and never emit two cards for the same ID.
+  7. The severity headline in <title>, the TOC counts and the distribution bar are rendered
+     by report-synthesizer from the same fact sheet as the counts. The template's {{TOC_*}}
+     and {{SEVERITY_HEADLINE}} tokens are placeholders for those computed values.
 -->
 <!DOCTYPE html>
 <html lang="{{LANG}}">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>{{H_TITLE}}: {{APP_NAME}}</title>
+<title>{{H_TITLE}}: {{SEVERITY_HEADLINE}} — {{APP_NAME}}</title>
 <style>
   :root {
     --ink: #1a202c;
@@ -47,6 +56,9 @@
     --status-info-bg: #f1f5f9;      --status-info-fg: #475569;      --status-info-bd: #cbd5e1;
     --status-candidate-bg: #e0e7ff; --status-candidate-fg: #3730a3; --status-candidate-bd: #a5b4fc;
     --status-fp-bg: #f1f5f9;        --status-fp-fg: #64748b;        --status-fp-bd: #e2e8f0;
+
+    --tint-critical: #fff1f2; --tint-high: #fff7ed; --tint-medium: #fffbeb;
+    --tint-low: #f7fee7;      --tint-info: #f8fafc;
   }
 
   * { box-sizing: border-box; }
@@ -85,6 +97,7 @@
   }
   nav.toc a { color: var(--accent); text-decoration: none; margin-right: 14px; display: inline-block; margin-bottom: 4px; }
   nav.toc a:hover { text-decoration: underline; }
+  nav.toc .toc-count { color: var(--ink-soft); font-variant-numeric: tabular-nums; }
 
   section { margin-bottom: 40px; }
   h2 {
@@ -112,17 +125,17 @@
     border-radius: 999px;
     border: 1px solid;
   }
-  .sev-critical { background: var(--sev-critical-bg); color: var(--sev-critical-fg); border-color: var(--sev-critical-bd); }
-  .sev-high     { background: var(--sev-high-bg);     color: var(--sev-high-fg);     border-color: var(--sev-high-bd); }
-  .sev-medium   { background: var(--sev-medium-bg);   color: var(--sev-medium-fg);   border-color: var(--sev-medium-bd); }
-  .sev-low      { background: var(--sev-low-bg);      color: var(--sev-low-fg);      border-color: var(--sev-low-bd); }
-  .sev-info     { background: var(--sev-info-bg);     color: var(--sev-info-fg);     border-color: var(--sev-info-bd); }
+  .badge.sev-critical { background: var(--sev-critical-bg); color: var(--sev-critical-fg); border-color: var(--sev-critical-bd); }
+  .badge.sev-high     { background: var(--sev-high-bg);     color: var(--sev-high-fg);     border-color: var(--sev-high-bd); }
+  .badge.sev-medium   { background: var(--sev-medium-bg);   color: var(--sev-medium-fg);   border-color: var(--sev-medium-bd); }
+  .badge.sev-low      { background: var(--sev-low-bg);      color: var(--sev-low-fg);      border-color: var(--sev-low-bd); }
+  .badge.sev-info     { background: var(--sev-info-bg);     color: var(--sev-info-fg);     border-color: var(--sev-info-bd); }
 
-  .status-confirmed    { background: var(--status-confirmed-bg); color: var(--status-confirmed-fg); border-color: var(--status-confirmed-bd); }
-  .status-potential    { background: var(--status-potential-bg); color: var(--status-potential-fg); border-color: var(--status-potential-bd); }
-  .status-informational { background: var(--status-info-bg);      color: var(--status-info-fg);      border-color: var(--status-info-bd); }
-  .status-candidate    { background: var(--status-candidate-bg); color: var(--status-candidate-fg); border-color: var(--status-candidate-bd); }
-  .status-fp           { background: var(--status-fp-bg);        color: var(--status-fp-fg);        border-color: var(--status-fp-bd); text-decoration: line-through; }
+  .badge.status-confirmed    { background: var(--status-confirmed-bg); color: var(--status-confirmed-fg); border-color: var(--status-confirmed-bd); }
+  .badge.status-potential    { background: var(--status-potential-bg); color: var(--status-potential-fg); border-color: var(--status-potential-bd); }
+  .badge.status-informational { background: var(--status-info-bg);      color: var(--status-info-fg);      border-color: var(--status-info-bd); }
+  .badge.status-candidate    { background: var(--status-candidate-bg); color: var(--status-candidate-fg); border-color: var(--status-candidate-bd); }
+  .badge.status-fp           { background: var(--status-fp-bg);        color: var(--status-fp-fg);        border-color: var(--status-fp-bd); text-decoration: line-through; }
 
   .cvss-note { font-size: 0.85rem; color: var(--ink-soft); margin-left: 6px; }
   .severity-note { background: #fefce8; border: 1px solid #fde047; border-radius: 8px; padding: 8px 12px; font-size: 0.9rem; margin: 10px 0; }
@@ -133,13 +146,46 @@
   tr:last-child td { border-bottom: none; }
   td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 
+  /* Severity as a structural channel on the findings summary table. The data-severity
+     attribute already exists for the parity checker, so no schema change is involved. */
+  #findings-summary table thead th { position: sticky; top: 0; z-index: 2; }
+  #findings-summary tr[data-severity="critical"] { background: var(--tint-critical); }
+  #findings-summary tr[data-severity="high"]     { background: var(--tint-high); }
+  #findings-summary tr[data-severity="medium"]   { background: var(--tint-medium); }
+  #findings-summary tr[data-severity="low"]      { background: var(--tint-low); }
+  #findings-summary tr[data-severity="info"]     { background: var(--tint-info); }
+  #findings-summary tr[data-severity] > td:first-child { border-left: 4px solid var(--line); }
+  #findings-summary tr[data-severity="critical"] > td:first-child { border-left-color: var(--sev-critical-fg); }
+  #findings-summary tr[data-severity="high"] > td:first-child     { border-left-color: var(--sev-high-fg); }
+  #findings-summary tr[data-severity="medium"] > td:first-child   { border-left-color: var(--sev-medium-fg); }
+  #findings-summary tr[data-severity="low"] > td:first-child      { border-left-color: var(--sev-low-fg); }
+  #findings-summary tr[data-severity="info"] > td:first-child     { border-left-color: var(--sev-info-fg); }
+  #findings-summary tr a { color: var(--accent); font-weight: 600; text-decoration: none; }
+  #findings-summary tr a:hover { text-decoration: underline; }
+
   details.finding {
     background: var(--paper);
     border: 1px solid var(--line);
+    border-left: 6px solid var(--line);
     border-radius: 10px;
     margin-bottom: 14px;
     padding: 0;
+    scroll-margin-top: 16px;
   }
+  details.finding.sev-critical { border-left-color: var(--sev-critical-fg); }
+  details.finding.sev-high     { border-left-color: var(--sev-high-fg); }
+  details.finding.sev-medium   { border-left-color: var(--sev-medium-fg); }
+  details.finding.sev-low      { border-left-color: var(--sev-low-fg); }
+  details.finding.sev-info     { border-left-color: var(--sev-info-fg); }
+  details.finding.status-confirmed { box-shadow: inset 0 0 0 1px var(--status-confirmed-bd); }
+  details.finding:target,
+  .appendix-item:target {
+    outline: 3px solid var(--accent);
+    outline-offset: 2px;
+  }
+  details.finding > summary:focus-visible,
+  details.finding a:focus-visible,
+  nav.toc a:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
   details.finding > summary {
     cursor: pointer;
     list-style: none;
@@ -154,7 +200,11 @@
   details.finding > summary::before { content: "▸"; color: var(--ink-soft); transition: transform 0.15s; }
   details.finding[open] > summary::before { transform: rotate(90deg); }
   details.finding .finding-id { color: var(--ink-soft); font-weight: 400; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.85rem; }
+  details.finding .f-title { flex: 1 1 260px; }
+  details.finding .f-cvss { color: var(--ink-soft); font-size: 0.85rem; font-variant-numeric: tabular-nums; border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px; }
   details.finding .body { padding: 0 22px 20px; border-top: 1px solid var(--line); }
+  details.finding .back { display: inline-block; margin-top: 14px; font-size: 0.85rem; color: var(--accent); text-decoration: none; }
+  details.finding .back:hover { text-decoration: underline; }
   details.finding dl { display: grid; grid-template-columns: 170px 1fr; gap: 6px 14px; margin: 14px 0; font-size: 0.92rem; }
   details.finding dt { color: var(--ink-soft); }
   details.finding dd { margin: 0; }
@@ -166,7 +216,16 @@
   .counts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
   .counts .count { border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; min-width: 120px; background: var(--paper-soft); }
   .counts .count strong { display: block; font-size: 1.4rem; }
-  .appendix-item { padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .distribution { margin-top: 12px; }
+  .distribution .dist-caption { color: var(--ink-soft); font-size: 0.85rem; margin-bottom: 4px; }
+  .dist { display: flex; height: 14px; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; background: var(--paper-soft); }
+  .dist > span { display: block; height: 100%; }
+  .dist .sev-critical { background: var(--sev-critical-fg); }
+  .dist .sev-high     { background: var(--sev-high-fg); }
+  .dist .sev-medium   { background: var(--sev-medium-fg); }
+  .dist .sev-low      { background: var(--sev-low-fg); }
+  .dist .sev-info     { background: var(--sev-info-fg); }
+  .appendix-item { padding: 10px 0; border-bottom: 1px solid var(--line); scroll-margin-top: 16px; }
   .appendix-item:last-child { border-bottom: none; }
   .muted { color: var(--ink-soft); }
 
@@ -174,10 +233,20 @@
 
   @media print {
     body { background: #fff; }
-    header.hero { background: var(--accent) !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    header.hero, .dist > span, #findings-summary tr[data-severity] {
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
     nav.toc, header.hero .lang { display: none; }
-    details.finding { break-inside: avoid; border: 1px solid #999; }
+    /* Open-by-default cards print their full body. Scope the avoid rule to the
+       summary/heading block so a long card can break across pages instead of
+       leaving a large blank gap. */
+    details.finding { break-inside: auto; border: 1px solid #999; }
+    details.finding > summary { break-after: avoid; break-inside: avoid; }
+    details.finding .body { break-inside: auto; }
     details.finding > summary::before { display: none; }
+    details.finding .back { display: none; }
+    #findings-summary table thead th { position: static; }
   }
 </style>
 </head>
@@ -210,10 +279,10 @@
   <a href="#method">{{S_METHOD}}</a>
   <a href="#attestation">{{S_ATTESTATION}}</a>
   <a href="#coverage">{{S_COVERAGE}}</a>
-  <a href="#findings-summary">{{S_SUMMARY}}</a>
-  <a href="#confirmed">{{S_CONFIRMED}}</a>
-  <a href="#potential">{{S_POTENTIAL}}</a>
-  <a href="#informational">{{S_INFO}}</a>
+  <a href="#findings-summary">{{S_SUMMARY}} <span class="toc-count">({{N_FINDINGS}})</span></a>
+  <a href="#confirmed">{{S_CONFIRMED}} <span class="toc-count">({{N_CONFIRMED}})</span></a>
+  <a href="#potential">{{S_POTENTIAL}} <span class="toc-count">({{N_POTENTIAL}})</span></a>
+  <a href="#informational">{{S_INFO}} <span class="toc-count">({{N_INFO}})</span></a>
   <a href="#plan">{{S_PLAN}}</a>
   <a href="#appendix-a">{{S_APPX_A}}</a>
   <a href="#appendix-b">{{S_APPX_B}}</a>
@@ -231,7 +300,15 @@
       <div class="count"><strong>{{N}}</strong><span class="badge sev-{{sevclass}}">{{Severity}}</span></div>
       <!-- COUNT_TEMPLATE_END: one tile per severity that has at least one finding. -->
     </div>
-    <p class="muted"><strong>{{S_SUMMARY}}:</strong> {{TOP_3_RISKS}}</p>
+    <div class="distribution">
+      <div class="dist-caption">{{L_SEVERITY_DISTRIBUTION}}</div>
+      <!-- DIST_TEMPLATE_START: one <span> per severity present, width = count/total as a percentage. -->
+      <div class="dist">
+        <span class="sev-{{sevclass}}" style="width:{{PERCENT}}%" title="{{Severity}}: {{N}}"></span>
+      </div>
+      <!-- DIST_TEMPLATE_END: omit the whole block when there are zero findings. -->
+    </div>
+    <p class="muted"><strong>{{S_SUMMARY}}:</strong> {{TOP_3_RISKS}}<!-- render each ID as <a href="#f-<finding_id>">ID</a>, in severity order. --></p>
   </div>
 </section>
 
@@ -275,7 +352,8 @@
     <tbody>
       <!-- COVERAGE_ROW_TEMPLATE_START -->
       <tr data-fact="coverage" data-control="{{MASVS_CONTROL}}" data-coverage="{{COVERAGE_STATUS}}"><td>{{MASVS_CONTROL}}</td><td>{{COVERAGE_STATUS}}</td><td>{{FINDING_IDS_OR_DASH}}</td></tr>
-      <!-- COVERAGE_ROW_TEMPLATE_END: one row per MASVS control. Coverage: tested | partial | not-tested. -->
+      <!-- COVERAGE_ROW_TEMPLATE_END: one row per MASVS control. Coverage: tested | partial | not-tested.
+           {{FINDING_IDS_OR_DASH}} becomes one <a href="#f-<finding_id>"> per finding ID, or {{NONE_IDENTIFIED}}. -->
     </tbody>
   </table>
 </section>
@@ -290,7 +368,7 @@
       <!-- SUMMARY_ROW_TEMPLATE_START -->
       <tr data-fact="finding" data-id="{{finding_id}}" data-status="{{status}}" data-severity="{{final_severity}}" data-cwe="{{CWE}}" data-cvss="{{CVSS_VECTOR}}" data-score="{{CVSS_SCORE}}">
         <td class="num">{{N}}</td>
-        <td>{{FINDING_TITLE}}</td>
+        <td><a href="#f-{{finding_id}}">{{FINDING_TITLE}}</a></td>
         <td><span class="badge sev-{{sevclass}}">{{Severity}}</span></td>
         <td><span class="badge status-{{statusclass}}">{{Status}}</span></td>
         <td>{{attacker_model}}</td>
@@ -310,11 +388,12 @@
   <!-- FINDING_CARD_TEMPLATE_START: one <details class="finding"> per Confirmed finding.
        Re-use this exact same card markup for the Potential and Candidate/Informational
        sections below, with that finding's own data and the matching status-* badge class. -->
-  <details class="finding">
+  <details class="finding sev-{{sevclass}} status-{{statusclass}}" id="f-{{finding_id}}">
     <summary>
       <span class="badge sev-{{sevclass}}">{{Severity}}</span>
       <span class="badge status-{{statusclass}}">{{Status}}</span>
-      {{FINDING_TITLE}}
+      <span class="f-title">{{FINDING_TITLE}}</span>
+      <span class="f-cvss">CVSS {{CVSS_SCORE}}</span>
       <span class="finding-id">{{finding_id}}</span>
     </summary>
     <div class="body">
@@ -336,9 +415,11 @@
       <p><strong>{{L_PANEL}}:</strong> {{two_or_three_sentence_summary_of_the_refutation_that_failed_pointing_at_exploitation_finding_id_md}}</p>
       <p><strong>{{L_REMEDIATION}}:</strong> {{specific_actionable_fix}}</p>
       <p><strong>{{L_ACCEPTANCE}}:</strong> {{observable_retest_check}}</p>
+      <a class="back" href="#findings-summary">↑ {{L_BACK_TO_TOP}}</a>
     </div>
   </details>
-  <!-- FINDING_CARD_TEMPLATE_END -->
+  <!-- FINDING_CARD_TEMPLATE_END: id="f-<finding_id>" on every card, same classes on the
+       <details> and its badges. The finding ID is never translated. -->
 </section>
 
 <section id="potential">
@@ -352,7 +433,7 @@
   <h2>{{S_INFO}}</h2>
   <div class="card">
     <!-- INFO_ITEM_TEMPLATE_START -->
-    <div class="appendix-item">
+    <div class="appendix-item" id="f-{{finding_id}}">
       <strong>{{finding_id}}</strong> <span class="badge status-{{statusclass}}">{{Status}}</span>
       {{TITLE}} <span class="muted">· {{ref_ids_comma_separated}}</span>
       <div>{{RATIONALE}}</div>
@@ -368,8 +449,9 @@
     <thead><tr><th>{{H_PRIORITY}}</th><th>{{H_FINDING}}</th><th>{{H_ACTION}}</th><th>{{H_VERIFY}}</th></tr></thead>
     <tbody>
       <!-- PLAN_ROW_TEMPLATE_START -->
-      <tr><td>{{PRIORITY}}</td><td>{{finding_id}} {{TITLE}}</td><td>{{ACTION}}</td><td>{{ACCEPTANCE_CHECK}}</td></tr>
-      <!-- PLAN_ROW_TEMPLATE_END: priority rule is in report-template.md (P1 / P2 / P3). -->  
+      <tr><td>{{PRIORITY}}</td><td><a href="#f-{{finding_id}}">{{finding_id}}</a> {{TITLE}}</td><td>{{ACTION}}</td><td>{{ACCEPTANCE_CHECK}}</td></tr>
+      <!-- PLAN_ROW_TEMPLATE_END: priority rule is in report-template.md (P1 / P2 / P3).
+           Link the finding ID to its card; false positives have no card and never appear here. -->
     </tbody>
   </table>
 </section>

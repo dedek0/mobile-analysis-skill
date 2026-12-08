@@ -74,6 +74,9 @@ Rules:
 | `L_PANEL` | Exploitation panel verdict | Veredito do painel adversarial |
 | `L_REMEDIATION` | Remediation | Remediação |
 | `L_ACCEPTANCE` | Acceptance criterion | Critério de aceite |
+| `L_BACK_TO_TOP` | Back to findings summary | Voltar ao resumo dos achados |
+| `L_PLAN_ROW` | See the remediation plan | Ver o plano de remediação |
+| `L_SEVERITY_DISTRIBUTION` | Severity distribution | Distribuição por severidade |
 | `L_SEVERITY_NOTE` | Severity note | Nota sobre a severidade |
 | `L_WHY_NOT_CONFIRMED` | Why it is not Confirmed | Por que não está Confirmado |
 | `L_CANDIDATE_NOTE` | Not reviewed by the exploitation panel | Não revisado pelo painel adversarial |
@@ -129,6 +132,7 @@ Rules:
 | Severity note | Explanation shown when the CVSS band and the panel's severity differ by one band or more. | Explicação exibida quando a faixa CVSS e a severidade do painel diferem em uma faixa ou mais. |
 | MASVS | OWASP Mobile Application Security Verification Standard, the control set this report is organized by. | Padrão de verificação de segurança do OWASP Mobile, o conjunto de controles usado para organizar este relatório. |
 | MASTG | OWASP Mobile Application Security Testing Guide, the test procedures behind MASVS. | Guia de testes do OWASP Mobile, os procedimentos de teste por trás do MASVS. |
+| Severity distribution | Stacked bar in the executive summary whose segments are the share of findings at each severity, rendered from the same counts as the tiles. | Barra empilhada no sumário executivo cujos segmentos são a proporção de achados em cada severidade, renderizada a partir das mesmas contagens dos cartões. |
 | CWE | Common Weakness Enumeration, the weakness class of the root cause. | Common Weakness Enumeration, a classe de fraqueza da causa raiz. |
 | Well-evidenced refutation | A skeptic's refutation that cites a specific, checkable fact breaking a step of the prosecutor's path. | Refutação do cético que cita um fato específico e verificável que quebra um passo do caminho do promotor. |
 | Acceptance criterion | The observable check that proves a fix works on retest. | A verificação observável que prova que a correção funciona no reteste. |

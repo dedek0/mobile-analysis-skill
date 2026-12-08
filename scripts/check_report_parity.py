@@ -9,6 +9,10 @@ It reads the four files that report-synthesizer writes into an engagement's
 - the severity of each finding and the counts by severity and by status,
 - the coverage status of every MASVS control.
 
+For the HTML rendering it also checks navigation integrity (issue #18): every finding row
+has exactly one ``id="f-<id>"`` card, every ``href="#f-..."`` resolves inside the same file,
+no anchor is duplicated, and the anchor set is identical across languages.
+
 It never judges the facts and never edits a file. Problems are printed as lines
 starting with ``MISMATCH``; the exit code is 0 when the renderings agree and 1
 otherwise, so it can gate a release if a caller wants it to.
@@ -41,6 +45,10 @@ HTML_COVERAGE_ROW = re.compile(r'<tr data-fact="coverage" data-control="([^"]+)"
 HTML_PHASE_ROW = re.compile(
     r'<tr data-fact="phase" data-phase="([^"]+)" data-state="([^"]*)" data-by="([^"]*)"'
 )
+# Navigation hooks (issue #18): the slug is the finding ID, never translated, so EN and
+# PT-BR must produce the same anchor set.
+HTML_ANCHOR_ID = re.compile(r'id="f-([^"]+)"')
+HTML_FINDING_HREF = re.compile(r'href="#f-([^"]+)"')
 # Markdown attestation rows have a fixed shape so both languages compare equal:
 # | `recon-triage` | done | `mobile-recon-triage` |
 MD_PHASE_ROW = re.compile(r"^\| `([a-zA-Z0-9._-]+)` \| ([a-z-]+) \| `([^`]+)` \|", re.MULTILINE)
@@ -173,20 +181,53 @@ def compare(name: str, left: dict, right: dict, problems: list[str]) -> None:
         problems.append(f"MISMATCH {name}: coverage attestation differs: {diff}")
 
 
+def navigation_problems(text: str, label: str) -> list[str]:
+    """Per-file anchor/link integrity for the HTML rendering (issue #18).
+
+    Every finding row needs exactly one ``id="f-<id>"`` card, every finding link must
+    resolve inside the same file, and no anchor may be duplicated.
+    """
+    problems: list[str] = []
+    anchors = HTML_ANCHOR_ID.findall(text)
+    anchor_set = set(anchors)
+    duplicates = sorted(a for a in anchor_set if anchors.count(a) > 1)
+    if duplicates:
+        problems.append(f"MISMATCH {label}: duplicate finding anchor(s): {duplicates}")
+    for row_id in (m[0] for m in HTML_FINDING_ROW.findall(text)):
+        if row_id not in anchor_set:
+            problems.append(f"MISMATCH {label}: summary row {row_id} has no id=\"f-{row_id}\" card")
+    for href in HTML_FINDING_HREF.findall(text):
+        if href not in anchor_set:
+            problems.append(f"MISMATCH {label}: href=\"#f-{href}\" resolves to no anchor")
+    return problems
+
+
 def check(report_dir: Path) -> list[str]:
     problems: list[str] = []
     for fmt, ext in FORMATS.items():
         loaded = {}
+        texts: dict[str, str] = {}
         for lang in LANGS:
             path = report_dir / f"final-report.{lang}.{ext}"
             if not path.exists():
                 problems.append(f"MISMATCH missing file: {path.name}")
                 break
             text = path.read_text(encoding="utf-8")
+            texts[lang] = text
             raw = load_html(text) if fmt == "html" else load_md(text)
             loaded[lang] = normalize(raw, fmt)
         if len(loaded) == len(LANGS):
             compare(fmt, loaded["en"], loaded["pt-BR"], problems)
+            if fmt == "html":
+                for lang in LANGS:
+                    problems.extend(navigation_problems(texts[lang], f"html ({lang})"))
+                en_anchors = set(HTML_ANCHOR_ID.findall(texts["en"]))
+                pt_anchors = set(HTML_ANCHOR_ID.findall(texts["pt-BR"]))
+                if en_anchors != pt_anchors:
+                    problems.append(
+                        f"MISMATCH html: anchor sets differ across languages: "
+                        f"only-en={sorted(en_anchors - pt_anchors)} only-pt={sorted(pt_anchors - en_anchors)}"
+                    )
     return problems
 
 
@@ -195,10 +236,16 @@ def run_self_test() -> int:
         '<tr data-fact="phase" data-phase="recon-triage" data-state="done" data-by="mobile-recon-triage">'
         '<tr data-fact="phase" data-phase="preflight" data-state="done" data-by="scripts/preflight.py">'
     )
+    card = (
+        '<details class="finding sev-high status-confirmed" id="f-AND-MAN-001">'
+        '<a class="back" href="#findings-summary">back</a></details>'
+    )
+    finding_link = '<a href="#f-AND-MAN-001">AND-MAN-001</a>'
     en_html = (
         '<tr data-fact="finding" data-id="AND-MAN-001" data-status="confirmed" data-severity="high"'
         ' data-cwe="CWE-489" data-cvss="CVSS:3.1/AV:P/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N" data-score="5.9">'
-        '<tr data-fact="coverage" data-control="MASVS-STORAGE" data-coverage="tested">'
+        + card + finding_link
+        + '<tr data-fact="coverage" data-control="MASVS-STORAGE" data-coverage="tested">'
         + phase_rows
     )
     pt_html_ok = en_html.replace('data-status="confirmed"', 'data-status="confirmed"')
@@ -222,6 +269,27 @@ def run_self_test() -> int:
             html_problems = [p for p in problems if " html" in p or p.startswith("MISMATCH html")]
             ok = (not html_problems) == expect_ok
             print(f"self-test [{'ok' if ok else 'FAIL'}] html {name}: {len(html_problems)} mismatch(es)")
+            if not ok:
+                failures += 1
+
+    # issue #18: anchor/link integrity and cross-language anchor parity
+    for name, pt_html, expect_ok in (
+        ("matching anchors", en_html, True),
+        ("summary row without a card", en_html.replace(card, ""), False),
+        ("href to a missing anchor", en_html.replace('href="#f-AND-MAN-001"', 'href="#f-AND-MAN-999"'), False),
+        ("duplicate finding anchor", en_html.replace(card, card + card), False),
+        ("anchor set drift across languages", en_html + '<details id="f-AND-MAN-999"></details>', False),
+    ):
+        with tempfile.TemporaryDirectory() as tmp:
+            report_dir = Path(tmp)
+            (report_dir / "final-report.en.html").write_text(en_html, encoding="utf-8")
+            (report_dir / "final-report.pt-BR.html").write_text(pt_html, encoding="utf-8")
+            for ext in ("md",):
+                (report_dir / f"final-report.en.{ext}").write_text("", encoding="utf-8")
+                (report_dir / f"final-report.pt-BR.{ext}").write_text("", encoding="utf-8")
+            problems = [p for p in check(report_dir) if " html" in p or p.startswith("MISMATCH html")]
+            ok = (not problems) == expect_ok
+            print(f"self-test [{'ok' if ok else 'FAIL'}] html navigation {name}: {len(problems)} problem(s)")
             if not ok:
                 failures += 1
 
