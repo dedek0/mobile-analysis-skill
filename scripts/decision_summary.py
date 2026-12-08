@@ -9,6 +9,8 @@ in one piece. It never changes a verdict: it copies the values exactly as record
 
 Usage:
     python3 scripts/decision_summary.py engagement-<slug>/
+    python3 scripts/decision_summary.py engagement-<slug>/findings/
+    python3 scripts/decision_summary.py engagement-<slug>/findings/findings.jsonl
 """
 
 from __future__ import annotations
@@ -38,6 +40,16 @@ FIELDS = [
     "agent",
     "component",
 ]
+
+
+def resolve_engagement(arg: Path) -> Path:
+    """Resolve an engagement dir, also accepting ``findings/`` or ``findings.jsonl``."""
+    resolved = arg.resolve()
+    if resolved.is_file() and resolved.name == "findings.jsonl" and resolved.parent.name == "findings":
+        return resolved.parent.parent
+    if resolved.is_dir() and resolved.name == "findings" and (resolved / "findings.jsonl").exists():
+        return resolved.parent
+    return resolved
 
 
 def build(engagement: Path) -> list[dict]:
@@ -127,9 +139,14 @@ def main() -> int:
     parser.add_argument("engagement", type=Path, help="engagement-<slug>/ directory")
     args = parser.parse_args()
 
-    engagement = args.engagement.resolve()
-    if not (engagement / "findings" / "findings.jsonl").exists():
+    engagement = resolve_engagement(args.engagement)
+    source = engagement / "findings" / "findings.jsonl"
+    if not source.exists():
         print("error: findings/findings.jsonl not found", file=sys.stderr)
+        print(f"  tried: {source}", file=sys.stderr)
+        print(f"  engagement: {engagement} (from argument {str(args.engagement)!r})", file=sys.stderr)
+        print("  pass the engagement directory (or its findings/ dir / findings.jsonl) so the path resolves.",
+              file=sys.stderr)
         return 1
 
     rows = build(engagement)
