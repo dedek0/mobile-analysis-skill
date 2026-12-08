@@ -21,11 +21,12 @@ Fill every section; write `{{NONE_IDENTIFIED}}` rather than deleting a heading.
 | **{{L_TOOLS}}** | {{TOOLS_WITH_VERSIONS}} |
 
 ## {{S_EXEC}}
-2-4 sentences, plain language, for a non-technical reader. Lead with the worst Confirmed finding if one exists, otherwise state the overall posture honestly ("no Confirmed findings; N Potential findings need follow-up"). Then give the count by severity and status, the top three risks by ID, and the headline recommendation.
+2-4 sentences, plain language, for a non-technical reader. Lead with the worst Confirmed finding if one exists, otherwise state the overall posture honestly ("no Confirmed findings; N Potential findings need follow-up"). Then give the count by severity and status, the top three risks by ID — ranked by `final_severity` **and** the panel outcome, never by `severity_initial` alone, never a false-positive/informational, never a finding the panel downgraded or refuted on a sub-claim — and the headline recommendation.
 
 Counts: {{COUNT_BY_SEVERITY_AND_STATUS}}
 
 **Top risks:** {{TOP_3_RISKS}}
+<!-- Rank by final_severity and the panel outcome, never severity_initial alone; exclude false-positive/informational and any finding whose final_rating_reason records a refuted sub-claim/downgrade. Same three IDs in both languages. -->
 
 ## {{S_SCOPE}}
 {{SCOPE_IN_OUT_SUMMARY}}

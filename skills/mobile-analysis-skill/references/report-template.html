@@ -370,7 +370,7 @@
       </div>
       <!-- DIST_TEMPLATE_END: omit the whole block when there are zero findings. -->
     </div>
-    <p class="muted"><strong>{{S_SUMMARY}}:</strong> {{TOP_3_RISKS}}<!-- render each ID as <a href="#f-<finding_id>">ID</a>, in severity order. --></p>
+    <p class="muted"><strong>{{S_SUMMARY}}:</strong> {{TOP_3_RISKS}}<!-- render each ID as <a href="#f-<finding_id>">ID</a>, ranked by final_severity + panel outcome; exclude false-positive/informational and any refuted/downgraded finding. Same IDs in both languages. --></p>
   </div>
 </section>
 
