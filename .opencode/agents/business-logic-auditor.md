@@ -55,3 +55,5 @@ For each theme below, ask: does this app have this flow at all, and if so, what 
 Append to `engagement-<slug>/findings/findings.jsonl`, prefix `BOTH-LOGIC-NNN`. These findings are frequently `potential` rather than `confirmed` by nature (many need live concurrent-request testing or a second real account to prove). Don't inflate confidence to compensate: write a precise `reproduction_dynamic` describing exactly what test would confirm it (e.g. "fire N concurrent redeem requests for the same promo code from two sessions and check if more than one succeeds") so the exploitation panel or a follow-up dynamic session can act on it directly.
 
 Every `evidence[].artifact` is engagement-relative and must start with `findings/evidence/<finding_id>/` (see `finding-schema.md`); `validate_findings.py --fix-paths` repairs the legacy `evidence/<finding_id>/...` shape.
+
+If you disprove a claim in `target-profile.md`, append an entry to its `## Corrections (by specialist)` section with the original claim, the evidence that disproves it, and your agent name; do not leave the correction only in `notes` or your return text.

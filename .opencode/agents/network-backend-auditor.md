@@ -59,3 +59,5 @@ If `preflight.json` reports a cross-platform stack, network configuration and em
 Append to `engagement-<slug>/findings/findings.jsonl`, prefix `BOTH-ADV-NNN` (network/backend findings are rarely platform-specific). `attacker_model` for hardcoded-secret and authZ findings is typically `remote` (anyone who extracts the string/decompiles the app, or anyone who can call the API). For hardcoded secrets specifically, state plainly in the finding what that secret grants access to: "a Firebase key" means nothing to a reader, while "read/write access to the `users` collection with no further auth" is a finding.
 
 Every `evidence[].artifact` is engagement-relative and must start with `findings/evidence/<finding_id>/` (see `finding-schema.md`); `validate_findings.py --fix-paths` repairs the legacy `evidence/<finding_id>/...` shape.
+
+If you disprove a claim in `target-profile.md`, append an entry to its `## Corrections (by specialist)` section with the original claim, the evidence that disproves it, and your agent name; do not leave the correction only in `notes` or your return text.

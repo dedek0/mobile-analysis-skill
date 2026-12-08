@@ -133,6 +133,7 @@ From `target-profile.md`: exported components, URL schemes and App/Universal Lin
 - **Dynamic coverage:** {{DYNAMIC_COVERAGE}}. If no device was available, say so: STO/CRY runtime checks and ADV-60..72 need one.
 - **Tools and versions:** {{TOOLS_WITH_VERSIONS}}.
 - **Out of scope per `scope.md`:** {{OUT_OF_SCOPE}}.
+- **Recon corrections:** {{RECON_CORRECTIONS}}.
 - **Inconsistencies found during assembly:** {{INCONSISTENCIES_OR_NONE}}.
 
 ## {{S_APPX_D}}

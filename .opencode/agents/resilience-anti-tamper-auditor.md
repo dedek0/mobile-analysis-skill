@@ -56,3 +56,5 @@ For every Confirmed finding in this section, pull the matching remediation frami
 Append to `engagement-<slug>/findings/findings.jsonl`, prefix `AND-ADV-`/`IOS-ADV-`/`BOTH-ADV-` as appropriate (pinning/obfuscation findings are usually cross-platform in a hybrid app). Pinning findings (ADV-67/68) are the clear exception to the "resilience is Low/Info" default: a missing or trivially-bypassed pin on a sensitive-data app is a legitimate Medium-High finding because it enables an active-MITM attacker model directly, not just "makes reverse engineering easier." Say so explicitly when you rate it above Low, citing the framing note's own high-value-asset carve-out.
 
 Every `evidence[].artifact` is engagement-relative and must start with `findings/evidence/<finding_id>/` (see `finding-schema.md`); `validate_findings.py --fix-paths` repairs the legacy `evidence/<finding_id>/...` shape.
+
+If you disprove a claim in `target-profile.md`, append an entry to its `## Corrections (by specialist)` section with the original claim, the evidence that disproves it, and your agent name; do not leave the correction only in `notes` or your return text.

@@ -47,3 +47,5 @@ Append to `engagement-<slug>/findings/findings.jsonl` per `finding-schema.md`'s 
 - Flag to `dynamic-runtime-verifier` (via `reproduction_dynamic` notes) any crypto finding where a live `Cipher.init`/`CCCrypt` hook (CRY-14, CRY-28, CRY-48) would turn a static suspicion into a confirmed key/algorithm observation. That's one of the highest-value dynamic confirmations in the whole audit, so flag it explicitly for Phase 3 to prioritize.
 
 Every `evidence[].artifact` is engagement-relative and must start with `findings/evidence/<finding_id>/` (see `finding-schema.md`); `validate_findings.py --fix-paths` repairs the legacy `evidence/<finding_id>/...` shape.
+
+If you disprove a claim in `target-profile.md`, append an entry to its `## Corrections (by specialist)` section with the original claim, the evidence that disproves it, and your agent name; do not leave the correction only in `notes` or your return text.
