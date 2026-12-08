@@ -37,6 +37,9 @@ jobs:
       - name: Self-test the taint engine normalizers
         run: python3 scripts/taint_engine.py --self-test
 
+      - name: Self-test the RASP-bypass candidate pre-pass (issue #19)
+        run: python3 skills/rasp-bypass-scan/scripts/rasp_scan.py --self-test
+
       - name: Install into a scratch project (bundle must be self-contained)
         run: |
           python3 scripts/install.py --target opencode --scope project --project "$RUNNER_TEMP/proj" --no-agents
@@ -49,3 +52,17 @@ jobs:
           python3 "$SKILL_DIR/scripts/preflight.py" --self-test
           python3 "$SKILL_DIR/scripts/validate_findings.py" --self-test
           python3 "$SKILL_DIR/scripts/taint_engine.py" --self-test
+
+      - name: Install the RASP bundle next to the base bundle
+        run: |
+          python3 scripts/install.py --target opencode --scope project --project "$RUNNER_TEMP/proj2" --no-agents \
+            --skill mobile-analysis-skill --skill rasp-bypass-scan
+          RASP_DIR="$RUNNER_TEMP/proj2/.opencode/skills/rasp-bypass-scan"
+          BASE_DIR="$RUNNER_TEMP/proj2/.opencode/skills/mobile-analysis-skill"
+          test -f "$BASE_DIR/SKILL.md"
+          test -f "$RASP_DIR/SKILL.md"
+          test -f "$RASP_DIR/scripts/rasp_scan.py"
+          test -f "$RASP_DIR/scripts/rasp_scan_rules.json"
+          test -f "$RASP_DIR/scripts/orchestrate.py"
+          python3 "$RASP_DIR/scripts/rasp_scan.py" --self-test
+          python3 "$RASP_DIR/scripts/orchestrate.py" --self-test

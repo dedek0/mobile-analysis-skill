@@ -112,6 +112,34 @@ Working inside this repo itself? Nothing to install: `opencode.jsonc` points ope
 python3 scripts/install.py --target both   # skill (with scripts/ + rules/) + both agent sets
 ```
 
+### Complementary bundle: RASP bypass scan
+
+`skills/rasp-bypass-scan/` is a complementary bundle layered on the base
+pipeline. It turns a focused prompt such as *"faça um scan estático de bypass de
+RASP neste APK"* into a targeted check: a deterministic candidate pre-pass plus
+one bypass-feasibility finding per control family, with the exact hook/patch
+target and what would refute it. It reuses Step 0, the finding schema, the
+Phase 4 panel and the report templates; it adds no agent to the 18-agent roster.
+
+The base bundle is a hard dependency. Install both, side by side:
+
+```bash
+python3 scripts/install.py --target opencode --skill mobile-analysis-skill --skill rasp-bypass-scan
+```
+
+The bundle checks for `../mobile-analysis-skill/SKILL.md` at runtime and stops
+with a clear install message if the base bundle is absent. Its pre-pass is
+stdlib-only and has its own self-test:
+
+```bash
+python3 skills/rasp-bypass-scan/scripts/rasp_scan.py --self-test
+python3 skills/rasp-bypass-scan/scripts/rasp_scan.py <decompiled-dir|apk|ipa> \
+    --engagement engagement-<slug>/ --platform auto
+```
+
+See [`examples/rasp-bypass-scan-walkthrough.md`](examples/rasp-bypass-scan-walkthrough.md)
+for a reproducible validation run against `tests/apk/vulnbank3.apk`.
+
 ### Tool grants: how the two harnesses map
 
 Claude Code agents declare an allowlist of tools (`tools: Read, Grep, Glob, Bash, Write`); opencode declares ordered `permissions` rules. `scripts/sync_opencode_agents.py` converts one into the other, so a specialist behaves the same in both:
