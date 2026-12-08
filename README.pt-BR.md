@@ -231,7 +231,7 @@ O LLM ainda cria os subagentes (só um harness vivo consegue fazer isso). Tudo o
 
 ```bash
 python3 scripts/orchestrate.py authorize engagement-<slug>/ --basis own-app --target <app> --detail "<the user's words>" --dynamic none
-python3 scripts/orchestrate.py status|phase|claim|dedup|merge|under-review|next|decide|consolidate|validate ...
+python3 scripts/orchestrate.py status|phase|claim|dedup|merge|under-review|next|check-panel|decide|consolidate|validate ...
 python3 scripts/orchestrate.py --self-test
 ```
 
@@ -247,6 +247,7 @@ python3 scripts/orchestrate.py dedup       engagement-<slug>/                 # 
 python3 scripts/orchestrate.py merge       engagement-<slug>/ <canonical-id> <dup-id>... --reason "<why>"  # near-duplicates the fingerprint missed
 python3 scripts/orchestrate.py under-review engagement-<slug>/ <finding_id>  # candidate -> under-review (auto-runs dedup)
 python3 scripts/orchestrate.py next        engagement-<slug>/ --ids           # deterministic panel queue
+python3 scripts/orchestrate.py check-panel engagement-<slug>/ <finding_id> [--min N]  # validate verdict files before decide
 python3 scripts/orchestrate.py decide      engagement-<slug>/ <finding_id>    # apply the decision rule
 python3 scripts/orchestrate.py consolidate engagement-<slug>/ <finding_id>   # prosecutor + skeptics + decision
 python3 scripts/orchestrate.py validate    engagement-<slug>/ --coverage      # pipeline invariants + coverage gate
@@ -255,7 +256,7 @@ python3 scripts/orchestrate.py --self-test                                    # 
 
 </details>
 
-`authorize` grava o registro do Step 0 (`scope.md`, incluindo `Coverage: full-audit | targeted-check`); os comandos mutantes (`claim`, `dedup`, `merge`, `under-review`, `decide`, `consolidate`, `phase`) se recusam a rodar sem um registro válido — `status` e `next` são somente leitura e isentos — e `validate` conta um registro ausente ou inválido como problema.
+`authorize` grava o registro do Step 0 (`scope.md`, incluindo `Coverage: full-audit | targeted-check`); os comandos mutantes (`claim`, `dedup`, `merge`, `under-review`, `decide`, `consolidate`, `phase`) se recusam a rodar sem um registro válido — `status`, `next` e `check-panel` são somente leitura e isentos — e `validate` conta um registro ausente ou inválido como problema.
 
 Dois gates mantêm um engagement honesto sobre o que realmente rodou (issue #13):
 
