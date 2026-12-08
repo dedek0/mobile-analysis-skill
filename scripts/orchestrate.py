@@ -238,14 +238,33 @@ def _dedup_records(records: list[dict]) -> int:
     return merged
 
 
-def read_json(path: Path) -> dict | None:
+def read_json(path: Path, *, strict: bool = False) -> dict | None:
+    """Load a JSON object. With ``strict`` an unparseable file is a hard error.
+
+    A missing file returns None (the caller decides whether it was required).
+    A malformed skeptic verdict is never a missing pass to be silently dropped:
+    the panel gate must see that the pass failed, not shrink the panel.
+    """
     if not path.exists():
         return None
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
+        if strict:
+            raise SystemExit(
+                f"error: {path}: invalid JSON: {exc.msg}\n"
+                "  a skeptic verdict that fails to parse is a failed panel pass, not a pass to\n"
+                "  drop silently; fix or remove the file, then re-run decide"
+            )
         print(f"warning: {path}: invalid JSON: {exc.msg}", file=sys.stderr)
         return None
+    if strict and not isinstance(data, dict):
+        raise SystemExit(
+            f"error: {path}: expected a JSON object, got {type(data).__name__}\n"
+            "  a skeptic verdict must be an object with at least finding_id/verdict;\n"
+            "  fix or remove the file, then re-run decide"
+        )
+    return data
 
 
 def required_skeptics(severity: str | None) -> int:
@@ -526,7 +545,7 @@ def _decide(records: list[dict], engagement: Path, fid: str, severity_override: 
 
     verdicts = []
     for p in skeptic_jsons(engagement, fid):
-        v = read_json(p)
+        v = read_json(p, strict=True)
         if v:
             v.setdefault("label", p.stem.rsplit("-", 1)[-1])
             verdicts.append(v)
@@ -563,9 +582,12 @@ def _decide(records: list[dict], engagement: Path, fid: str, severity_override: 
         status = "potential"
         reason = "all skeptics refuted but none was well-evidenced"
     elif stands_checked and evidence_bar_met:
-        if gate == 3 and n < 3:
+        if n < gate:
             status = "potential"
-            reason = f"critical/high needs 3 skeptic passes; only {n} present"
+            if gate == 3:
+                reason = f"critical/high needs 3 skeptic passes; only {n} present"
+            else:
+                reason = f"needs {gate} skeptic passes; only {n} valid present"
         else:
             status = "confirmed"
             reason = f"{len(stands_checked)}/{n} skeptic(s) stands with specific checks, evidence bar met, no well-evidenced refutation"
@@ -786,6 +808,18 @@ SELF_TESTS = [
      [{"verdict": "stands", "well_evidenced": True, "closes_path": None, "checked": ["x"]},
       {"verdict": "stands", "well_evidenced": True, "closes_path": None, "checked": ["y"]}],
      "confirmed"),
+    ("1/1 stands + dynamic -> potential (medium still needs 2)",
+     "medium", False, True,
+     [{"verdict": "stands", "well_evidenced": True, "closes_path": None, "checked": ["x"]}],
+     "potential"),
+    ("1/1 stands + dynamic -> potential (low still needs 2)",
+     "low", False, True,
+     [{"verdict": "stands", "well_evidenced": True, "closes_path": None, "checked": ["x"]}],
+     "potential"),
+    ("1 well-evidenced refuted closing the path -> false-positive (count never outvotes evidence)",
+     "medium", False, True,
+     [{"verdict": "refuted", "well_evidenced": True, "closes_path": True, "reason": "sanitizer is exact-match"}],
+     "false-positive"),
     ("2/2 stands + no dynamic + static ambiguous -> potential",
      "medium", False, False,
      [{"verdict": "stands", "well_evidenced": True, "closes_path": None, "checked": ["x"]},
@@ -844,6 +878,39 @@ def run_self_test() -> int:
             print(f"self-test [{'ok' if ok else 'FAIL'}] {name}: got {rec_out['status']}, expected {expected}")
             if not ok:
                 failures += 1
+
+    # P0-2 (issue #29): an unparseable skeptic verdict is a hard error; it may
+    # neither shrink the panel nor be dropped while a status gets written.
+    with tempfile.TemporaryDirectory() as tmp:
+        eng = Path(tmp) / "engagement-bad-skeptic"
+        (eng / "findings").mkdir(parents=True)
+        (eng / "exploitation").mkdir(parents=True)
+        scope_path(eng).write_text(
+            "# Scope\n- Authorization: own-app\n- Coverage: full-audit\n"
+            "- Target: com.example.app\n- Dynamic testing: none\n", encoding="utf-8")
+        fid = "AND-TST-002"
+        (eng / "findings" / "findings.jsonl").write_text(json.dumps({
+            "finding_id": fid, "status": "under-review", "severity_initial": "medium",
+            "evidence": [{"type": "dynamic"}],
+        }) + "\n", encoding="utf-8")
+        (eng / "exploitation" / f"{fid}.prosecutor.json").write_text(
+            json.dumps({"proposed_severity": "medium", "static_unambiguous": False}), encoding="utf-8")
+        (eng / "exploitation" / f"{fid}.skeptic-a.json").write_text(
+            json.dumps({"finding_id": fid, "label": "a", "verdict": "stands",
+                        "well_evidenced": True, "closes_path": None, "checked": ["x"]}),
+            encoding="utf-8")
+        (eng / "exploitation" / f"{fid}.skeptic-b.json").write_text("{not valid json", encoding="utf-8")
+
+        try:
+            cmd_decide(argparse.Namespace(engagement=eng, finding_id=fid, severity=None, dry_run=False))
+            raised = False
+        except SystemExit as exc:
+            raised = "invalid JSON" in str(exc)
+        after, _ = load_findings(eng)
+        ok = raised and bool(after) and after[0].get("status") == "under-review"
+        print(f"self-test [{'ok' if ok else 'FAIL'}] decide fails loudly on an unparseable skeptic verdict and writes no status")
+        if not ok:
+            failures += 1
 
     # claim self-test
     recs = [{"finding_id": "AND-ADV-001"}, {"finding_id": "AND-ADV-002"}]
