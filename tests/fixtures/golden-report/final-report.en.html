@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mobile Application Security Assessment: 1 High · 1 Medium · 1 Low — Golden Demo</title>
+<style>  :root {
+    --ink: #1a202c;
+    --ink-soft: #4a5568;
+    --paper: #ffffff;
+    --paper-soft: #f7fafc;
+    --line: #e2e8f0;
+    --accent: #1e3a5f;
+    --hero-accent: #1e3a5f;
+    --accent-soft: #eef2f7;
+
+    --sev-critical-bg: #fee2e2; --sev-critical-fg: #991b1b; --sev-critical-bd: #fca5a5;
+    --sev-high-bg: #ffedd5;     --sev-high-fg: #9a3412;     --sev-high-bd: #fdba74;
+    --sev-medium-bg: #fef3c7;   --sev-medium-fg: #92400e;   --sev-medium-bd: #fcd34d;
+    --sev-low-bg: #ecfccb;      --sev-low-fg: #3f6212;      --sev-low-bd: #bef264;
+    --sev-info-bg: #f1f5f9;     --sev-info-fg: #475569;     --sev-info-bd: #cbd5e1;
+
+    --status-confirmed-bg: #dcfce7; --status-confirmed-fg: #166534; --status-confirmed-bd: #86efac;
+    --status-potential-bg: #fef3c7; --status-potential-fg: #92400e; --status-potential-bd: #fcd34d;
+    --status-info-bg: #f1f5f9;      --status-info-fg: #475569;      --status-info-bd: #cbd5e1;
+    --status-candidate-bg: #e0e7ff; --status-candidate-fg: #3730a3; --status-candidate-bd: #a5b4fc;
+    --status-fp-bg: #f1f5f9;        --status-fp-fg: #64748b;        --status-fp-bd: #e2e8f0;
+
+    --tint-critical: #fff1f2; --tint-high: #fff7ed; --tint-medium: #fffbeb;
+    --tint-low: #f7fee7;      --tint-info: #f8fafc;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: var(--ink);
+    background: var(--paper-soft);
+    line-height: 1.6;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 0 24px 80px; }
+
+  header.hero {
+    background: linear-gradient(135deg, #0f1c2e, var(--hero-accent));
+    color: #f1f5f9;
+    padding: 48px 24px;
+    margin-bottom: 32px;
+  }
+  header.hero .wrap { padding: 0; }
+  header.hero h1 { margin: 0 0 8px; font-size: 1.9rem; }
+  header.hero .meta { color: #b8c4d4; font-size: 0.95rem; }
+  header.hero .meta span { display: inline-block; margin: 0 18px 4px 0; }
+  header.hero .lang { margin-top: 14px; font-size: 0.88rem; }
+  header.hero .lang a { color: #f1f5f9; border: 1px solid #5c7290; border-radius: 999px; padding: 2px 12px; text-decoration: none; margin-right: 8px; }
+  header.hero .lang a[aria-current="page"] { background: #f1f5f9; color: var(--accent); }
+
+  .classification { background: #fff7ed; border: 1px solid #fdba74; color: #9a3412; border-radius: 10px; padding: 10px 16px; font-size: 0.9rem; margin-bottom: 24px; }
+
+  nav.toc {
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 14px 20px;
+    margin-bottom: 32px;
+    font-size: 0.92rem;
+  }
+  nav.toc a { color: var(--accent); text-decoration: none; margin-right: 14px; display: inline-block; margin-bottom: 4px; }
+  nav.toc a:hover { text-decoration: underline; }
+  nav.toc .toc-count { color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+
+  section { margin-bottom: 40px; }
+  h2 {
+    font-size: 1.3rem;
+    border-bottom: 2px solid var(--line);
+    padding-bottom: 8px;
+    margin-bottom: 16px;
+  }
+  h3 { font-size: 1.05rem; margin: 0 0 6px; }
+
+  .card {
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 20px 24px;
+  }
+
+  .badge {
+    display: inline-block;
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+    padding: 3px 10px;
+    border-radius: 999px;
+    border: 1px solid;
+  }
+  .badge.sev-critical { background: var(--sev-critical-bg); color: var(--sev-critical-fg); border-color: var(--sev-critical-bd); }
+  .badge.sev-high     { background: var(--sev-high-bg);     color: var(--sev-high-fg);     border-color: var(--sev-high-bd); }
+  .badge.sev-medium   { background: var(--sev-medium-bg);   color: var(--sev-medium-fg);   border-color: var(--sev-medium-bd); }
+  .badge.sev-low      { background: var(--sev-low-bg);      color: var(--sev-low-fg);      border-color: var(--sev-low-bd); }
+  .badge.sev-info     { background: var(--sev-info-bg);     color: var(--sev-info-fg);     border-color: var(--sev-info-bd); }
+
+  .badge.status-confirmed    { background: var(--status-confirmed-bg); color: var(--status-confirmed-fg); border-color: var(--status-confirmed-bd); }
+  .badge.status-potential    { background: var(--status-potential-bg); color: var(--status-potential-fg); border-color: var(--status-potential-bd); }
+  .badge.status-informational { background: var(--status-info-bg);      color: var(--status-info-fg);      border-color: var(--status-info-bd); }
+  .badge.status-candidate    { background: var(--status-candidate-bg); color: var(--status-candidate-fg); border-color: var(--status-candidate-bd); }
+  .badge.status-fp           { background: var(--status-fp-bg);        color: var(--status-fp-fg);        border-color: var(--status-fp-bd); text-decoration: line-through; }
+
+  .cvss-note { font-size: 0.85rem; color: var(--ink-soft); margin-left: 6px; }
+  .severity-note { background: #fefce8; border: 1px solid #fde047; border-radius: 8px; padding: 8px 12px; font-size: 0.9rem; margin: 10px 0; }
+
+  table { width: 100%; border-collapse: collapse; background: var(--paper); border-radius: 10px; overflow: hidden; border: 1px solid var(--line); }
+  th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--line); font-size: 0.92rem; vertical-align: top; }
+  th { background: var(--accent-soft); color: var(--ink-soft); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.03em; }
+  tr:last-child td { border-bottom: none; }
+  td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+  /* Severity as a structural channel on the findings summary table. The data-severity
+     attribute already exists for the parity checker, so no schema change is involved. */
+  #findings-summary table thead th { position: sticky; top: 0; z-index: 2; }
+  #findings-summary tr[data-severity="critical"] { background: var(--tint-critical); }
+  #findings-summary tr[data-severity="high"]     { background: var(--tint-high); }
+  #findings-summary tr[data-severity="medium"]   { background: var(--tint-medium); }
+  #findings-summary tr[data-severity="low"]      { background: var(--tint-low); }
+  #findings-summary tr[data-severity="info"]     { background: var(--tint-info); }
+  #findings-summary tr[data-severity] > td:first-child { border-left: 4px solid var(--line); }
+  #findings-summary tr[data-severity="critical"] > td:first-child { border-left-color: var(--sev-critical-fg); }
+  #findings-summary tr[data-severity="high"] > td:first-child     { border-left-color: var(--sev-high-fg); }
+  #findings-summary tr[data-severity="medium"] > td:first-child   { border-left-color: var(--sev-medium-fg); }
+  #findings-summary tr[data-severity="low"] > td:first-child      { border-left-color: var(--sev-low-fg); }
+  #findings-summary tr[data-severity="info"] > td:first-child     { border-left-color: var(--sev-info-fg); }
+  #findings-summary tr a { color: var(--accent); font-weight: 600; text-decoration: none; }
+  #findings-summary tr a:hover { text-decoration: underline; }
+
+  details.finding {
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-left: 6px solid var(--line);
+    border-radius: 10px;
+    margin-bottom: 14px;
+    padding: 0;
+    scroll-margin-top: 16px;
+  }
+  details.finding.sev-critical { border-left-color: var(--sev-critical-fg); }
+  details.finding.sev-high     { border-left-color: var(--sev-high-fg); }
+  details.finding.sev-medium   { border-left-color: var(--sev-medium-fg); }
+  details.finding.sev-low      { border-left-color: var(--sev-low-fg); }
+  details.finding.sev-info     { border-left-color: var(--sev-info-fg); }
+  details.finding.status-confirmed { box-shadow: inset 0 0 0 1px var(--status-confirmed-bd); }
+  details.finding:target,
+  .appendix-item:target {
+    outline: 3px solid var(--accent);
+    outline-offset: 2px;
+  }
+  details.finding > summary:focus-visible,
+  details.finding a:focus-visible,
+  nav.toc a:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  details.finding > summary {
+    cursor: pointer;
+    list-style: none;
+    padding: 16px 22px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    font-weight: 600;
+  }
+  details.finding > summary::-webkit-details-marker { display: none; }
+  details.finding > summary::before { content: "▸"; color: var(--ink-soft); transition: transform 0.15s; }
+  details.finding[open] > summary::before { transform: rotate(90deg); }
+  details.finding .finding-id { color: var(--ink-soft); font-weight: 400; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.85rem; }
+  details.finding .f-title { flex: 1 1 260px; }
+  details.finding .f-cvss { color: var(--ink-soft); font-size: 0.85rem; font-variant-numeric: tabular-nums; border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px; }
+  details.finding .body { padding: 0 22px 20px; border-top: 1px solid var(--line); }
+  details.finding .back { display: inline-block; margin-top: 14px; font-size: 0.85rem; color: var(--accent); text-decoration: none; }
+  details.finding .back:hover { text-decoration: underline; }
+  details.finding .chip-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 4px; }
+  details.finding .chip { font-size: 0.78rem; color: var(--ink-soft); background: var(--paper-soft); border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px; }
+  details.finding .chip code { background: transparent; padding: 0; border-radius: 0; }
+  details.finding h4 { margin: 18px 0 4px; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-soft); }
+  details.finding h4:first-of-type { margin-top: 12px; }
+  details.finding code { background: var(--paper-soft); padding: 1px 5px; border-radius: 4px; font-size: 0.88em; word-break: break-all; }
+  details.finding ul { margin: 6px 0; padding-left: 20px; }
+  details.finding p { margin: 10px 0; }
+  details.finding .chain { font-size: 0.86rem; line-height: 2; word-break: break-word; }
+  details.finding .chain .arrow { color: var(--ink-soft); margin: 0 4px; }
+  details.finding ol.steps { margin: 6px 0 10px; padding-left: 22px; }
+  details.finding ol.steps li { margin-bottom: 6px; }
+  details.finding pre.cmd { margin: 8px 0 4px; padding: 12px 14px; background: #0f172a; color: #e2e8f0; border-radius: 8px; overflow-x: auto; font-size: 0.82rem; line-height: 1.55; }
+  details.finding pre.cmd samp { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; color: inherit; }
+  details.finding pre.cmd .out { color: #94a3b8; }
+  details.finding blockquote { margin: 10px 0; padding: 8px 14px; border-left: 4px solid var(--accent); background: var(--accent-soft); }
+  details.finding blockquote p { margin: 4px 0; }
+  details.finding .fix-block { margin-top: 18px; padding: 12px 14px 14px; border: 1px solid var(--status-confirmed-bd); border-radius: 8px; background: var(--status-confirmed-bg); }
+  details.finding .fix-block h4 { margin-top: 0; color: var(--status-confirmed-fg); }
+  details.finding .fix-block a { color: var(--accent); font-size: 0.85rem; }
+
+  .exec-summary { font-size: 1.05rem; }
+  .counts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+  .counts .count { border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; min-width: 120px; background: var(--paper-soft); }
+  .counts .count strong { display: block; font-size: 1.4rem; }
+  .distribution { margin-top: 12px; }
+  .distribution .dist-caption { color: var(--ink-soft); font-size: 0.85rem; margin-bottom: 4px; }
+  .dist { display: flex; height: 14px; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; background: var(--paper-soft); }
+  .dist > span { display: block; height: 100%; }
+  .dist .sev-critical { background: var(--sev-critical-fg); }
+  .dist .sev-high     { background: var(--sev-high-fg); }
+  .dist .sev-medium   { background: var(--sev-medium-fg); }
+  .dist .sev-low      { background: var(--sev-low-fg); }
+  .dist .sev-info     { background: var(--sev-info-fg); }
+  .appendix-item { padding: 10px 0; border-bottom: 1px solid var(--line); scroll-margin-top: 16px; }
+  .appendix-item:last-child { border-bottom: none; }
+  .muted { color: var(--ink-soft); }
+
+  footer { text-align: center; color: var(--ink-soft); font-size: 0.85rem; padding-top: 24px; border-top: 1px solid var(--line); }
+
+  /* Dark mode is pure CSS variables: no JS, no external request, no print impact. */
+  @media screen and (prefers-color-scheme: dark) {
+    :root {
+      --ink: #e2e8f0;
+      --ink-soft: #a8b6c9;
+      --paper: #111827;
+      --paper-soft: #0b1220;
+      --line: #334155;
+      --accent: #93c5fd;
+      --hero-accent: #1e293b;
+      --accent-soft: #1e293b;
+
+      --sev-critical-bg: #450a0a; --sev-critical-fg: #fca5a5; --sev-critical-bd: #991b1b;
+      --sev-high-bg: #431407;     --sev-high-fg: #fdba74;     --sev-high-bd: #9a3412;
+      --sev-medium-bg: #422006;   --sev-medium-fg: #fcd34d;   --sev-medium-bd: #92400e;
+      --sev-low-bg: #1a2e05;      --sev-low-fg: #bef264;      --sev-low-bd: #3f6212;
+      --sev-info-bg: #1e293b;     --sev-info-fg: #cbd5e1;     --sev-info-bd: #475569;
+
+      --status-confirmed-bg: #052e16; --status-confirmed-fg: #86efac; --status-confirmed-bd: #166534;
+      --status-potential-bg: #422006; --status-potential-fg: #fcd34d; --status-potential-bd: #92400e;
+      --status-info-bg: #1e293b;      --status-info-fg: #cbd5e1;      --status-info-bd: #475569;
+      --status-candidate-bg: #1e1b4b; --status-candidate-fg: #c7d2fe; --status-candidate-bd: #3730a3;
+      --status-fp-bg: #1e293b;        --status-fp-fg: #94a3b8;        --status-fp-bd: #334155;
+
+      --tint-critical: #2a1215; --tint-high: #2a1a10; --tint-medium: #2a2410;
+      --tint-low: #1a2410;      --tint-info: #151c2a;
+
+      color-scheme: dark;
+    }
+    header.hero { background: linear-gradient(135deg, #020617, var(--hero-accent)); }
+    header.hero .lang a[aria-current="page"] { background: var(--accent); color: #0b1220; }
+    .classification { background: #3b1d0a; border-color: #9a3412; color: #fdba74; }
+    .severity-note { background: #3f3a12; border-color: #a16207; color: #fde68a; }
+    details.finding pre.cmd { background: #020617; border: 1px solid var(--line); }
+    th { background: var(--accent-soft); }
+  }
+
+  @media print {
+    body { background: #fff; }
+    header.hero, .dist > span, #findings-summary tr[data-severity] {
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    nav.toc, header.hero .lang { display: none; }
+    /* Open-by-default cards print their full body. Scope the avoid rule to the
+       summary/heading block so a long card can break across pages instead of
+       leaving a large blank gap. */
+    details.finding { break-inside: auto; border: 1px solid #999; }
+    details.finding > summary { break-after: avoid; break-inside: avoid; }
+    details.finding .body { break-inside: auto; }
+    details.finding > summary::before { display: none; }
+    details.finding .back { display: none; }
+    details.finding pre.cmd { background: #f1f5f9; color: #0f172a; border: 1px solid #cbd5e1; }
+    details.finding pre.cmd .out { color: #475569; }
+    details.finding .fix-block, details.finding blockquote {
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    #findings-summary table thead th { position: static; }
+  }
+</style>
+</head>
+<body>
+<header class="hero">
+  <div class="wrap">
+    <h1>Mobile Application Security Assessment</h1>
+    <div class="meta">
+      <span><strong>Golden Demo</strong> 1.4.0 (42)</span>
+      <span>Platform(s): Android</span>
+      <span>Framework: native Android</span>
+      <span>Assessment window: 2026-12-01 to 2026-12-08</span>
+    </div>
+    <div class="meta"><span>Artifact SHA-256: <code>0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef</code></span></div>
+    <div class="lang">
+      <a href="final-report.pt-BR.html" lang="pt-BR">Português (BR)</a>
+      <a href="final-report.en.html" aria-current="page" lang="en">English</a>
+    </div>
+  </div>
+</header>
+<div class="wrap">
+<div class="classification">Confidential: contains unpatched vulnerability details</div>
+<nav class="toc">
+  <a href="#exec-summary">Executive summary</a>
+  <a href="#scope">Scope and authorization</a>
+  <a href="#method">Methodology</a>
+  <a href="#attestation">Coverage attestation</a>
+  <a href="#coverage">MASVS coverage</a>
+  <a href="#findings-summary">Findings summary <span class="toc-count">(3)</span></a>
+  <a href="#confirmed">Confirmed findings <span class="toc-count">(1)</span></a>
+  <a href="#potential">Potential findings <span class="toc-count">(1)</span></a>
+  <a href="#informational">Informational and hardening observations <span class="toc-count">(1)</span></a>
+  <a href="#plan">Prioritized remediation plan</a>
+  <a href="#appendix-a">Appendix A: False positives and ruled out</a>
+  <a href="#appendix-b">Appendix B: Attack surface inventory</a>
+  <a href="#appendix-c">Appendix C: Methodology and limitations</a>
+  <a href="#appendix-d">Appendix D: Glossary</a>
+  <a href="#appendix-e">Appendix E: Comparison with previous audit</a>
+</nav>
+<section id="exec-summary">
+  <h2>Executive summary</h2>
+  <div class="card exec-summary">
+    <p>The panel confirmed one high-severity path: an exported router activity forwards an attacker-supplied URL into the payment WebView. Two lower-severity items remain open for follow-up. No Critical finding was confirmed.</p>
+    <div class="counts"><div class="count"><strong>1</strong><span class="badge sev-high">High</span></div>
+      <div class="count"><strong>1</strong><span class="badge sev-medium">Medium</span></div>
+      <div class="count"><strong>1</strong><span class="badge sev-low">Low</span></div></div>
+    <div class="distribution">
+      <div class="dist-caption">Severity distribution</div>
+      <div class="dist"><span class="sev-high" style="width:33.33%" title="High: 1"></span>
+        <span class="sev-medium" style="width:33.33%" title="Medium: 1"></span>
+        <span class="sev-low" style="width:33.34%" title="Low: 1"></span></div>
+    </div>
+    <p class="muted"><strong>Findings summary:</strong> <a href="#f-AND-WEB-002">AND-WEB-002</a> · <a href="#f-AND-STO-001">AND-STO-001</a> · <a href="#f-AND-MAN-001">AND-MAN-001</a></p>
+  </div>
+</section>
+<section id="scope"><h2>Scope and authorization</h2><div class="card"><p>The Golden Demo Android build was assessed statically; the dynamic phase was declined at Step 0.</p></div></section>
+<section id="method"><h2>Methodology</h2><div class="card"><ul>
+  <li><strong>Static (Phase 2):</strong> android-manifest-auditor, webview-security-auditor, storage-crypto-auditor</li>
+  <li><strong>Dynamic (Phase 3):</strong> declined by the user at Step 0</li>
+  <li><strong>Adversarial panel (Phase 4):</strong> prosecutor and 2 to 3 skeptics per finding.</li>
+  <li><strong>CVSS 3.1:</strong> computed from each base vector by <code>scripts/cvss31.py</code>.</li>
+</ul></div></section>
+<section id="attestation">
+  <h2>Coverage attestation</h2>
+  <p class="muted">What actually ran, recorded by the pipeline ledger — not by prose.</p>
+  <table><thead><tr><th>Phase / specialist</th><th>State</th><th>Run by</th></tr></thead><tbody>
+<tr data-fact="phase" data-phase="recon-triage" data-state="done" data-by="mobile-recon-triage"><td><code>recon-triage</code></td><td>done</td><td><code>mobile-recon-triage</code></td></tr>
+<tr data-fact="phase" data-phase="preflight" data-state="done" data-by="scripts/preflight.py"><td><code>preflight</code></td><td>done</td><td><code>scripts/preflight.py</code></td></tr>
+<tr data-fact="phase" data-phase="taint-prepass" data-state="done" data-by="scripts/taint_engine.py"><td><code>taint-prepass</code></td><td>done</td><td><code>scripts/taint_engine.py</code></td></tr>
+<tr data-fact="phase" data-phase="specialists" data-state="done" data-by="orchestrator"><td><code>specialists</code></td><td>done</td><td><code>orchestrator</code></td></tr>
+<tr data-fact="phase" data-phase="android-manifest-auditor" data-state="done" data-by="android-manifest-auditor"><td><code>android-manifest-auditor</code></td><td>done</td><td><code>android-manifest-auditor</code></td></tr>
+<tr data-fact="phase" data-phase="webview-security-auditor" data-state="done" data-by="webview-security-auditor"><td><code>webview-security-auditor</code></td><td>done</td><td><code>webview-security-auditor</code></td></tr>
+<tr data-fact="phase" data-phase="dynamic" data-state="skipped-declined" data-by="user"><td><code>dynamic</code></td><td>skipped-declined</td><td><code>user</code></td></tr>
+<tr data-fact="phase" data-phase="panel" data-state="done" data-by="orchestrator"><td><code>panel</code></td><td>done</td><td><code>orchestrator</code></td></tr>
+<tr data-fact="phase" data-phase="report" data-state="done" data-by="report-synthesizer"><td><code>report</code></td><td>done</td><td><code>report-synthesizer</code></td></tr>
+  </tbody></table>
+</section>
+<section id="coverage">
+  <h2>MASVS coverage</h2>
+  <table><thead><tr><th>MASVS control</th><th>Coverage</th><th>Findings</th></tr></thead><tbody>
+      <tr data-fact="coverage" data-control="MASVS-STORAGE" data-coverage="tested"><td>MASVS-STORAGE</td><td>Tested</td><td><a href="#f-AND-STO-001">AND-STO-001</a></td></tr>
+      <tr data-fact="coverage" data-control="MASVS-PLATFORM" data-coverage="tested"><td>MASVS-PLATFORM</td><td>Tested</td><td><a href="#f-AND-WEB-002">AND-WEB-002</a></td></tr>
+      <tr data-fact="coverage" data-control="MASVS-CODE" data-coverage="partial"><td>MASVS-CODE</td><td>Partial</td><td><a href="#f-AND-MAN-001">AND-MAN-001</a></td></tr>
+      <tr data-fact="coverage" data-control="MASVS-RESILIENCE" data-coverage="not-tested"><td>MASVS-RESILIENCE</td><td>Not tested</td><td>None identified.</td></tr>
+  </tbody></table>
+</section>
+<section id="findings-summary">
+  <h2>Findings summary</h2>
+  <table><thead><tr><th>#</th><th>Finding</th><th>Severity</th><th>Status</th><th>Attacker model</th><th>CVSS 3.1</th><th>Ref IDs</th></tr></thead><tbody>
+      <tr data-fact="finding" data-id="AND-WEB-002" data-status="confirmed" data-severity="high" data-cwe="CWE-749" data-cvss="CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N" data-score="6.1">
+        <td class="num">1</td><td><a href="#f-AND-WEB-002">Exported router activity forwards attacker URLs into the payment WebView</a></td>
+        <td><span class="badge sev-high">High</span></td><td><span class="badge status-confirmed">Confirmed</span></td><td>remote</td><td class="num">6.1 <span class="muted">Medium</span></td><td>WEB-02, DLK-03</td>
+      </tr>
+      <tr data-fact="finding" data-id="AND-STO-001" data-status="potential" data-severity="medium" data-cwe="CWE-312" data-cvss="CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N" data-score="5.5">
+        <td class="num">2</td><td><a href="#f-AND-STO-001">Session token cached in plaintext SharedPreferences</a></td>
+        <td><span class="badge sev-medium">Medium</span></td><td><span class="badge status-potential">Potential</span></td><td>local, rooted device</td><td class="num">5.5 <span class="muted">Medium</span></td><td>STO-03</td>
+      </tr>
+      <tr data-fact="finding" data-id="AND-MAN-001" data-status="candidate" data-severity="low" data-cwe="CWE-489" data-cvss="CVSS:3.1/AV:P/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N" data-score="2.0">
+        <td class="num">3</td><td><a href="#f-AND-MAN-001">Exported debug receiver left in the release manifest</a></td>
+        <td><span class="badge sev-low">Low</span></td><td><span class="badge status-candidate">Candidate</span></td><td>other app on device</td><td class="num">2.0 <span class="muted">Low</span></td><td>MAN-06</td>
+      </tr>
+  </tbody></table>
+</section>
+<section id="confirmed"><h2>Confirmed findings</h2><details class="finding sev-high status-confirmed" id="f-AND-WEB-002" open>
+    <summary>
+      <span class="badge sev-high">High</span>
+      <span class="badge status-confirmed">Confirmed</span>
+      <span class="f-title">Exported router activity forwards attacker URLs into the payment WebView</span>
+      <span class="f-cvss">CVSS 6.1</span>
+      <span class="finding-id">AND-WEB-002</span>
+    </summary>
+    <div class="body">
+      <div class="chip-row">
+        <span class="chip">Attacker model: remote</span>
+        <span class="chip">CWE: CWE-749</span>
+        <span class="chip">MASVS: MASVS-PLATFORM-1</span>
+        <span class="chip">Ref IDs: WEB-02, DLK-03</span>
+        <span class="chip">CVSS 3.1 vector and score: <code>CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N</code> = 6.1 (Medium)</span>
+      </div>
+      <div class="severity-note"><strong>Severity note:</strong> CVSS band Medium, panel severity High; the panel kept High because the asset is a payment session.</div>
+      <h4>Description</h4><p>RouterActivity.onCreate reads the url extra from any inbound Intent and passes it to PaymentWebView.loadUrl() without a host allowlist.</p>
+      <h4>Preconditions</h4><p>Any app on the device, or a web page that resolves the exported activity intent, can start RouterActivity while the user is logged in. No permission is required.</p>
+      <h4>Attack path</h4><p class="chain"><code>RouterActivity.kt:42</code><span class="arrow">→</span><code>IntentRouter.kt:77</code><span class="arrow">→</span><code>PaymentWebView.kt:142</code></p>
+      <h4>Exploit steps</h4><ol class="steps"><li>Start RouterActivity with url=https://evil.example/pay (RouterActivity.kt:42).</li><li>IntentRouter forwards the extra unchanged (IntentRouter.kt:77).</li><li>PaymentWebView loads the attacker origin (PaymentWebView.kt:142).</li></ol>
+      <p class="muted"><strong>Reproduction (static):</strong> 1. Decompile the APK. 2. Read RouterActivity.onCreate lines 38-44. 3. Follow the extra to PaymentWebView.loadUrl.</p>
+      <h4>Reproduction (dynamic)</h4>
+      <pre class="cmd"><samp>adb shell am start -a android.intent.action.VIEW -d 'https://evil.example/pay'<span class="out">Starting: Intent { act=android.intent.action.VIEW dat=https://evil.example/pay } — PaymentWebView loaded the attacker origin</span></samp></pre>
+      <h4>Evidence</h4><ul><li><code>evidence/AND-WEB-002/adb-intent.txt</code> 3f2a9c</li><li><code>evidence/AND-WEB-002/jadx-router.txt</code> 9c41d2</li></ul>
+      <h4>Exploitation panel verdict</h4>
+      <blockquote><p>Three skeptics re-read the router and the WebView host check. Each attempted a refutation — a missing allowlist elsewhere, a second sanitizer inside PaymentWebView, and the targetSdk 33 exported default — and none closed the path.</p><p><a href="../exploitation/AND-WEB-002.md">Full transcript: exploitation/AND-WEB-002.md</a></p></blockquote>
+      
+      <div class="fix-block">
+        <h4>Fix and retest</h4>
+        <p><strong>Remediation:</strong> Require an exact host allowlist before loadUrl, stop exporting RouterActivity, and accept only internal intents protected by a signature permission.</p>
+        <p><strong>Acceptance criterion:</strong> Starting RouterActivity with url=https://evil.example/pay on a release build does not load the attacker origin.</p>
+        <a href="#plan">→ See the remediation plan</a>
+      </div>
+      <a class="back" href="#findings-summary">↑ Back to findings summary</a>
+    </div>
+  </details></section>
+<section id="potential"><h2>Potential findings</h2><details class="finding sev-medium status-potential" id="f-AND-STO-001" open>
+    <summary>
+      <span class="badge sev-medium">Medium</span>
+      <span class="badge status-potential">Potential</span>
+      <span class="f-title">Session token cached in plaintext SharedPreferences</span>
+      <span class="f-cvss">CVSS 5.5</span>
+      <span class="finding-id">AND-STO-001</span>
+    </summary>
+    <div class="body">
+      <div class="chip-row">
+        <span class="chip">Attacker model: local, rooted device</span>
+        <span class="chip">CWE: CWE-312</span>
+        <span class="chip">MASVS: MASVS-STORAGE-1</span>
+        <span class="chip">Ref IDs: STO-03</span>
+        <span class="chip">CVSS 3.1 vector and score: <code>CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N</code> = 5.5 (Medium)</span>
+      </div>
+      
+      <h4>Description</h4><p>SessionStore writes the bearer token to a plaintext SharedPreferences file. The file is app-private, but it is not Keystore-backed.</p>
+      <h4>Preconditions</h4><p>A local attacker with root, or a full-device backup restored to an attacker-controlled device, can read the app's private data directory.</p>
+      <h4>Attack path</h4><p class="chain"><code>SessionStore.kt:61</code><span class="arrow">→</span><code>SharedPreferences.edit().putString("token")</code></p>
+      <h4>Exploit steps</h4><ol class="steps"><li>Root the test device and pull /data/data/com.golden.app/shared_prefs/session.xml.</li><li>Read the token value in plaintext. No decryption step is needed.</li></ol>
+      <p class="muted"><strong>Reproduction (static):</strong> 1. Decompile the APK. 2. Read SessionStore.save lines 58-63.</p>
+      <h4>Reproduction (dynamic)</h4>
+      <pre class="cmd"><samp>frida -U -l hook_session.js com.golden.app<span class="out">Not applicable: static-only finding; no device was connected.</span></samp></pre>
+      <h4>Evidence</h4><ul><li><code>evidence/AND-STO-001/jadx-session.txt</code> 7b10ee</li></ul>
+      <h4>Exploitation panel verdict</h4>
+      <blockquote><p>Two skeptics confirmed the file mode is app-private but found no Keystore-backed encryption. One noted the device must be rooted, which keeps this Potential at the recorded attacker model.</p><p><a href="../exploitation/AND-STO-001.md">Full transcript: exploitation/AND-STO-001.md</a></p></blockquote>
+      <h4>Why it is not Confirmed</h4><p>A running-device check proving the token survives a backup/restore, or a build where the Keystore path is disabled by a feature flag, would upgrade this.</p>
+      <div class="fix-block">
+        <h4>Fix and retest</h4>
+        <p><strong>Remediation:</strong> Store the token with EncryptedSharedPreferences backed by Android Keystore, and exclude session prefs from device backup.</p>
+        <p><strong>Acceptance criterion:</strong> adb shell run-as com.golden.app cat shared_prefs/session.xml no longer contains the token in plaintext.</p>
+        <a href="#plan">→ See the remediation plan</a>
+      </div>
+      <a class="back" href="#findings-summary">↑ Back to findings summary</a>
+    </div>
+  </details></section>
+<section id="informational"><h2>Informational and hardening observations</h2><div class="card"><div class="appendix-item" id="f-AND-MAN-001">
+      <strong>AND-MAN-001</strong> <span class="badge status-candidate">Candidate</span>
+      Exported debug receiver left in the release manifest <span class="muted">· MAN-06</span>
+      <div>DebugReceiver is exported with no permission but only logs a string; no sensitive sink was reached. It never reached the panel.</div>
+      <div class="muted">Remediation: Remove the receiver from the release manifest.</div>
+    </div></div></section>
+<section id="plan">
+  <h2>Prioritized remediation plan</h2>
+  <table><thead><tr><th>Priority</th><th>Finding</th><th>Action</th><th>Acceptance criterion (retest)</th></tr></thead><tbody>
+      <tr><td>P1, fix now</td><td><a href="#f-AND-WEB-002">AND-WEB-002</a> Exported router activity forwards attacker URLs into the payment WebView</td><td>Require an exact host allowlist before loadUrl, stop exporting RouterActivity, and accept only internal intents protected by a signature permission.</td><td>Starting RouterActivity with url=https://evil.example/pay on a release build does not load the attacker origin.</td></tr>
+      <tr><td>P2, next release</td><td><a href="#f-AND-STO-001">AND-STO-001</a> Session token cached in plaintext SharedPreferences</td><td>Store the token with EncryptedSharedPreferences backed by Android Keystore, and exclude session prefs from device backup.</td><td>adb shell run-as com.golden.app cat shared_prefs/session.xml no longer contains the token in plaintext.</td></tr>
+      <tr><td>P3, backlog</td><td><a href="#f-AND-MAN-001">AND-MAN-001</a> Exported debug receiver left in the release manifest</td><td>Remove the receiver from the release manifest.</td><td>The receiver is absent from the release manifest.</td></tr>
+  </tbody></table>
+</section>
+<section id="appendix-a">
+  <h2>Appendix A: False positives and ruled out</h2>
+  <table><thead><tr><th>Finding</th><th>What was suspected</th><th>Why the refutation held</th></tr></thead><tbody>
+      <tr><td>AND-CRY-001 AES key hardcoded in BuildConfig</td><td>A production AES key is compiled into the app.</td><td>The constant is a public test fixture key; the production path uses Android Keystore (CryptoManager.kt:88).</td></tr>
+  </tbody></table>
+</section>
+<section id="appendix-b"><h2>Appendix B: Attack surface inventory</h2><div class="card">
+  <div class="appendix-item"><strong>Exported components:</strong> RouterActivity, DebugReceiver</div>
+  <div class="appendix-item"><strong>URL schemes:</strong> golden://</div>
+  <div class="appendix-item"><strong>Third-party SDKs:</strong> none identified</div>
+</div></section>
+<section id="appendix-c"><h2>Appendix C: Methodology and limitations</h2><div class="card">
+  <p><strong>Specialists run:</strong> android-manifest-auditor, webview-security-auditor, storage-crypto-auditor</p>
+  <p><strong>Specialists skipped:</strong> ios-plist-entitlements-auditor (Android target)</p>
+  <p><strong>Dynamic coverage:</strong> declined by the user at Step 0</p>
+  <p><strong>Tools and versions:</strong> apktool 2.9.3, jadx 1.5.0, semgrep 1.90.0</p>
+  <p><strong>Inconsistencies found during assembly:</strong> None identified.</p>
+</div></section>
+<section id="appendix-d"><h2>Appendix D: Glossary</h2>
+  <table><thead><tr><th>Term</th><th>Meaning</th></tr></thead><tbody>
+      <tr><td>Confirmed</td><td>Exploitable by the stated attacker model in this build, with dynamic or unambiguous static evidence.</td></tr>
+      <tr><td>Potential</td><td>Plausible and worth fixing, but the loop could not be closed.</td></tr>
+      <tr><td>Candidate</td><td>Raised by a specialist and not yet reviewed by the panel.</td></tr>
+  </tbody></table>
+</section>
+<section id="appendix-e"><h2>Appendix E: Comparison with previous audit</h2><div class="card"><p>Not applicable.</p></div></section>
+</div>
+<footer>Synthetic golden fixture used by check_report_parity.py --self-test. Not a real engagement.</footer>
+</body>
+</html>

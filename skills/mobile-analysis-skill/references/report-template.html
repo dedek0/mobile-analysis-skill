@@ -47,6 +47,7 @@
     --paper-soft: #f7fafc;
     --line: #e2e8f0;
     --accent: #1e3a5f;
+    --hero-accent: #1e3a5f;
     --accent-soft: #eef2f7;
 
     --sev-critical-bg: #fee2e2; --sev-critical-fg: #991b1b; --sev-critical-bd: #fca5a5;
@@ -76,7 +77,7 @@
   .wrap { max-width: 980px; margin: 0 auto; padding: 0 24px 80px; }
 
   header.hero {
-    background: linear-gradient(135deg, #0f1c2e, var(--accent));
+    background: linear-gradient(135deg, #0f1c2e, var(--hero-accent));
     color: #f1f5f9;
     padding: 48px 24px;
     margin-bottom: 32px;
@@ -248,6 +249,43 @@
   .muted { color: var(--ink-soft); }
 
   footer { text-align: center; color: var(--ink-soft); font-size: 0.85rem; padding-top: 24px; border-top: 1px solid var(--line); }
+
+  /* Dark mode is pure CSS variables: no JS, no external request, no print impact. */
+  @media screen and (prefers-color-scheme: dark) {
+    :root {
+      --ink: #e2e8f0;
+      --ink-soft: #a8b6c9;
+      --paper: #111827;
+      --paper-soft: #0b1220;
+      --line: #334155;
+      --accent: #93c5fd;
+      --hero-accent: #1e293b;
+      --accent-soft: #1e293b;
+
+      --sev-critical-bg: #450a0a; --sev-critical-fg: #fca5a5; --sev-critical-bd: #991b1b;
+      --sev-high-bg: #431407;     --sev-high-fg: #fdba74;     --sev-high-bd: #9a3412;
+      --sev-medium-bg: #422006;   --sev-medium-fg: #fcd34d;   --sev-medium-bd: #92400e;
+      --sev-low-bg: #1a2e05;      --sev-low-fg: #bef264;      --sev-low-bd: #3f6212;
+      --sev-info-bg: #1e293b;     --sev-info-fg: #cbd5e1;     --sev-info-bd: #475569;
+
+      --status-confirmed-bg: #052e16; --status-confirmed-fg: #86efac; --status-confirmed-bd: #166534;
+      --status-potential-bg: #422006; --status-potential-fg: #fcd34d; --status-potential-bd: #92400e;
+      --status-info-bg: #1e293b;      --status-info-fg: #cbd5e1;      --status-info-bd: #475569;
+      --status-candidate-bg: #1e1b4b; --status-candidate-fg: #c7d2fe; --status-candidate-bd: #3730a3;
+      --status-fp-bg: #1e293b;        --status-fp-fg: #94a3b8;        --status-fp-bd: #334155;
+
+      --tint-critical: #2a1215; --tint-high: #2a1a10; --tint-medium: #2a2410;
+      --tint-low: #1a2410;      --tint-info: #151c2a;
+
+      color-scheme: dark;
+    }
+    header.hero { background: linear-gradient(135deg, #020617, var(--hero-accent)); }
+    header.hero .lang a[aria-current="page"] { background: var(--accent); color: #0b1220; }
+    .classification { background: #3b1d0a; border-color: #9a3412; color: #fdba74; }
+    .severity-note { background: #3f3a12; border-color: #a16207; color: #fde68a; }
+    details.finding pre.cmd { background: #020617; border: 1px solid var(--line); }
+    th { background: var(--accent-soft); }
+  }
 
   @media print {
     body { background: #fff; }

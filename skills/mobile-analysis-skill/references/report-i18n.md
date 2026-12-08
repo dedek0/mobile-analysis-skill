@@ -20,6 +20,11 @@ Rules:
 | `L_ARTIFACT_SHA256` | Artifact SHA-256 | SHA-256 do artefato |
 | `L_WINDOW` | Assessment window | Período da avaliação |
 | `L_TOOLS` | Tools and versions | Ferramentas e versões |
+| `L_SPECIALISTS_RAN` | Specialists run | Especialistas executados |
+| `L_SPECIALISTS_SKIPPED` | Specialists skipped | Especialistas não executados |
+| `L_DYNAMIC_COVERAGE` | Dynamic coverage | Cobertura dinâmica |
+| `L_OUT_OF_SCOPE` | Out of scope | Fora de escopo |
+| `L_INCONSISTENCIES` | Inconsistencies found during assembly | Inconsistências encontradas durante a montagem |
 | `L_CLASSIFICATION` | Report classification | Classificação do relatório |
 | `CLASSIFICATION_VALUE` | Confidential: contains unpatched vulnerability details | Confidencial: contém detalhes de vulnerabilidades não corrigidas |
 | `L_AUTHORIZATION` | Authorization and scope | Autorização e escopo |
