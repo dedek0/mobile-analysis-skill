@@ -13,6 +13,7 @@ deterministic and is currently left to the orchestrating model's memory:
 * ``merge``         — merge explicit near-duplicate findings into a canonical one;
 * ``under-review``  — flip ``candidate`` -> ``under-review`` atomically;
 * ``next``          — print the deterministic queue of findings awaiting a verdict;
+* ``check-panel``   — validate a finding's prosecutor/skeptic files before ``decide``;
 * ``decide``        — apply the severity-rating.md decision rule to the structured
                       verdicts the prosecutor/skeptics wrote, and write the result;
 * ``consolidate``   — merge prosecutor case + skeptic verdicts + decision into the
@@ -572,6 +573,101 @@ def cmd_next(args: argparse.Namespace) -> int:
         p = panel_progress(engagement, r)
         print(f"{i}. {p['id']}  [{p['severity']}]  prosecutor={'y' if p['prosecutor'] else 'n'}  "
               f"skeptics={p['skeptics']}/{p['required']}")
+    return 0
+
+
+def cmd_check_panel(args: argparse.Namespace) -> int:
+    """Validate a finding's structured prosecutor/skeptic panel before decide (issue #29 P1-5)."""
+    engagement = args.engagement.resolve()
+    fid = args.finding_id
+    records, warnings = load_findings(engagement)
+    for w in warnings:
+        print(f"warning: {w}", file=sys.stderr)
+
+    rec = next((r for r in records if r.get("finding_id") == fid), None)
+    if rec is None:
+        print(f"error: finding {fid} not found in findings.jsonl", file=sys.stderr)
+        return 1
+
+    problems: list[str] = []
+    proposed = None
+    pj = prosecutor_json(engagement, fid)
+    if not pj.exists():
+        problems.append(f"missing {pj} (the structured case decide reads)")
+    else:
+        try:
+            prosecutor = json.loads(pj.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            problems.append(f"{pj}: invalid JSON: {exc.msg}")
+        else:
+            if not isinstance(prosecutor, dict):
+                problems.append(f"{pj}: expected a JSON object")
+            else:
+                if prosecutor.get("finding_id") != fid:
+                    problems.append(
+                        f"{pj}: finding_id is {prosecutor.get('finding_id')!r}, expected {fid!r}"
+                    )
+                proposed = prosecutor.get("proposed_severity")
+                if proposed not in SEVERITIES:
+                    problems.append(
+                        f"{pj}: proposed_severity {proposed!r} is not one of {sorted(SEVERITIES)}"
+                    )
+
+    if proposed not in SEVERITIES:
+        proposed = rec.get("severity_initial")
+    minimum = required_skeptics(proposed)
+    if args.min is not None:
+        if args.min < 0:
+            print("error: --min must be >= 0", file=sys.stderr)
+            return 2
+        minimum = max(minimum, args.min)
+
+    valid = 0
+    for path in skeptic_jsons(engagement, fid):
+        before = len(problems)
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            problems.append(f"{path}: invalid JSON: {exc.msg}")
+            continue
+        if not isinstance(data, dict):
+            problems.append(f"{path}: expected a JSON object")
+            continue
+        if data.get("finding_id") != fid:
+            problems.append(f"{path}: finding_id is {data.get('finding_id')!r}, expected {fid!r}")
+        verdict = data.get("verdict")
+        if verdict not in ("stands", "refuted"):
+            problems.append(f"{path}: verdict {verdict!r} is not 'stands' or 'refuted'")
+        well = data.get("well_evidenced")
+        closes = data.get("closes_path")
+        if well is not None and not isinstance(well, bool):
+            problems.append(f"{path}: well_evidenced must be a boolean")
+        if closes is not None and not isinstance(closes, bool):
+            problems.append(f"{path}: closes_path must be true, false or null")
+        if verdict == "stands":
+            if well is True:
+                problems.append(f"{path}: a 'stands' verdict must not set well_evidenced")
+            if closes is not None:
+                problems.append(f"{path}: a 'stands' verdict must leave closes_path null")
+        elif verdict == "refuted" and closes is not None and well is not True:
+            problems.append(
+                f"{path}: closes_path is only meaningful on a well-evidenced 'refuted' verdict"
+            )
+        if len(problems) == before:
+            valid += 1
+
+    if valid < minimum:
+        problems.append(f"needs {minimum} valid skeptic pass(es); only {valid} valid present")
+
+    if problems:
+        print(f"{fid}: panel INVALID ({valid} valid, required {minimum}, proposed {proposed})")
+        for problem in problems:
+            print(f"  error: {problem}")
+        print("  recovery: re-run the missing/failed pass under a fresh label (e.g. skeptic-a2); "
+              "never reuse a label")
+        return 1
+
+    print(f"{fid}: panel ok ({valid} valid, required {minimum}, proposed {proposed})")
     return 0
 
 
@@ -1354,6 +1450,80 @@ def run_self_test() -> int:
         if not ok:
             failures += 1
 
+    # P1-5 (issue #29): check-panel rejects missing/invalid/inconsistent verdicts.
+    with tempfile.TemporaryDirectory() as tmp:
+        eng = Path(tmp) / "engagement-check-panel"
+        (eng / "findings").mkdir(parents=True)
+        (eng / "exploitation").mkdir(parents=True)
+        fid = "AND-PNL-001"
+        save_findings(eng, [{
+            "finding_id": fid, "status": "under-review", "severity_initial": "medium",
+            "evidence": [{"type": "dynamic"}],
+        }])
+        (eng / "exploitation" / f"{fid}.prosecutor.json").write_text(json.dumps({
+            "finding_id": fid, "proposed_severity": "medium", "static_unambiguous": False,
+        }), encoding="utf-8")
+
+        def write_skeptic(label: str, **overrides) -> None:
+            data = {"finding_id": fid, "label": label, "verdict": "stands",
+                    "well_evidenced": False, "closes_path": None, "checked": ["x"]}
+            data.update(overrides)
+            (eng / "exploitation" / f"{fid}.skeptic-{label}.json").write_text(
+                json.dumps(data), encoding="utf-8")
+
+        def check_panel(minimum=None) -> int:
+            with contextlib.redirect_stdout(io.StringIO()):
+                return cmd_check_panel(argparse.Namespace(
+                    engagement=eng, finding_id=fid, min=minimum))
+
+        write_skeptic("a")
+        write_skeptic("b")
+        ok = check_panel() == 0
+        print(f"self-test [{'ok' if ok else 'FAIL'}] check-panel accepts a healthy 2-pass panel")
+        if not ok:
+            failures += 1
+
+        ok = check_panel(minimum=3) != 0
+        print(f"self-test [{'ok' if ok else 'FAIL'}] check-panel --min can tighten the required panel size")
+        if not ok:
+            failures += 1
+
+        (eng / "exploitation" / f"{fid}.skeptic-b.json").unlink()
+        ok = check_panel() != 0
+        print(f"self-test [{'ok' if ok else 'FAIL'}] check-panel rejects a missing skeptic pass")
+        if not ok:
+            failures += 1
+
+        (eng / "exploitation" / f"{fid}.skeptic-b.json").write_text("{not valid json", encoding="utf-8")
+        ok = check_panel() != 0
+        print(f"self-test [{'ok' if ok else 'FAIL'}] check-panel rejects an unparseable skeptic verdict")
+        if not ok:
+            failures += 1
+
+        write_skeptic("b", well_evidenced=True)
+        ok = check_panel() != 0
+        print(f"self-test [{'ok' if ok else 'FAIL'}] check-panel rejects stands + well_evidenced")
+        if not ok:
+            failures += 1
+
+        write_skeptic("b", closes_path=True)
+        ok = check_panel() != 0
+        print(f"self-test [{'ok' if ok else 'FAIL'}] check-panel rejects closes_path on a stands verdict")
+        if not ok:
+            failures += 1
+
+        write_skeptic("b", verdict="refuted", well_evidenced=False, closes_path=True)
+        ok = check_panel() != 0
+        print(f"self-test [{'ok' if ok else 'FAIL'}] check-panel rejects closes_path without well-evidenced refutation")
+        if not ok:
+            failures += 1
+
+        write_skeptic("b", verdict="refuted", well_evidenced=True, closes_path=True)
+        ok = check_panel() == 0
+        print(f"self-test [{'ok' if ok else 'FAIL'}] check-panel accepts a well-evidenced refuted closing the path")
+        if not ok:
+            failures += 1
+
     return 1 if failures else 0
 
 
@@ -1434,6 +1604,14 @@ def build_parser() -> argparse.ArgumentParser:
     engagement_arg(sp)
     sp.add_argument("--ids", action="store_true", help="print only finding ids")
     sp.set_defaults(func=cmd_next)
+
+    sp = sub.add_parser("check-panel", help="validate a finding's structured panel before decide")
+    engagement_arg(sp)
+    sp.add_argument("finding_id")
+    sp.add_argument("--min", type=int,
+                    help="raise the required number of valid skeptic verdicts (never lowers the "
+                         "severity-rating minimum)")
+    sp.set_defaults(func=cmd_check_panel)
 
     sp = sub.add_parser("claim", help="atomically reserve finding ids for a <PLATFORM>-<DOMAIN> prefix")
     engagement_arg(sp)
