@@ -14,6 +14,8 @@ can be cited in a finding's ``evidence`` exactly like a static reference.
 Commands:
   check        report which engines are available and how they would be invoked
   scan         run the available engines and write findings/taint.jsonl + report
+               (--js-target <dir> gives the javascript/typescript rules a target
+               when the app logic lives in a JS bundle, not the Java layer)
   --self-test  validate the normalizers against sample engine output
 
 Engines:
@@ -72,6 +74,25 @@ FLOWDROID_SINK_REFS = [
 # Hermes bytecode magic (first 4 bytes of a *.hbc / index.android.bundle).
 HERMES_MAGIC = b"\xc6\x1f\xbc\x03"
 
+# A zero-trace run over at least this many files is a coverage question, not a
+# clean negative: the engine may simply not match the app's logic layer.
+LARGE_CORPUS_THRESHOLD = 100
+
+JS_EXTENSIONS = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"}
+
+LANG_EXTENSIONS = {
+    ".java": "java",
+    ".kt": "kotlin",
+    ".kts": "kotlin",
+    ".swift": "swift",
+    ".js": "javascript",
+    ".jsx": "javascript",
+    ".mjs": "javascript",
+    ".cjs": "javascript",
+    ".ts": "typescript",
+    ".tsx": "typescript",
+}
+
 # Deterministic pattern extractor for decompiled Hermes JS. hermes-dec emits
 # register-based pseudo-JS (`r0 = fn.bind(...)(args)`) that is parseable but not
 # friendly to taint rules, so these patterns pull out the security-relevant
@@ -96,6 +117,69 @@ HERMES_PATTERNS = [
 
 def which(name: str) -> str | None:
     return shutil.which(name)
+
+
+def _iter_files(path: Path) -> list[Path]:
+    if not path.exists():
+        return []
+    if path.is_file():
+        return [path]
+    return [p for p in path.rglob("*") if p.is_file()]
+
+
+def count_corpus_files(paths: list[Path]) -> int:
+    seen: set[Path] = set()
+    for path in paths:
+        for f in _iter_files(path):
+            seen.add(f.resolve())
+    return len(seen)
+
+
+def language_counts(paths: list[Path]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for path in paths:
+        for f in _iter_files(path):
+            lang = LANG_EXTENSIONS.get(f.suffix.lower())
+            if lang:
+                counts[lang] = counts.get(lang, 0) + 1
+    return counts
+
+
+def target_coverage_notes(counts: dict[str, int], js_target: bool) -> list[str]:
+    """Say which rule languages had no target, instead of reporting a bare zero."""
+    has_java = bool(counts.get("java") or counts.get("kotlin"))
+    has_js = bool(counts.get("javascript") or counts.get("typescript"))
+    has_swift = bool(counts.get("swift"))
+    notes: list[str] = []
+    if not (has_java or has_js or has_swift):
+        notes.append("semgrep: no matching target for engine 'semgrep' "
+                     "(no Java/Kotlin/JS/TS/Swift source found)")
+        return notes
+
+    present = []
+    if has_java:
+        present.append("java/kotlin")
+    if has_js:
+        present.append("javascript/typescript")
+    if has_swift:
+        present.append("swift")
+    notes.append(f"semgrep: target languages present: {', '.join(present)}")
+
+    if not has_js:
+        suffix = (" (the supplied --js-target has no .js/.ts files)" if js_target
+                  else " — if the app logic lives in a JS bundle, pass --js-target <decompiled JS dir>")
+        notes.append("semgrep (javascript/typescript): no matching target for engine language group "
+                     f"'javascript/typescript'{suffix}")
+    if not has_java:
+        notes.append("semgrep (java/kotlin): no matching target for engine language group 'java/kotlin'")
+    return notes
+
+
+def zero_trace_warning(trace_count: int, corpus_files: int) -> str | None:
+    if trace_count == 0 and corpus_files >= LARGE_CORPUS_THRESHOLD:
+        return (f"0 traces over {corpus_files} files — verify the engine matches the app's "
+                "logic layer before treating this as a negative result")
+    return None
 
 
 def load_rule_meta() -> dict[str, dict]:
@@ -240,7 +324,7 @@ def is_hermes_bundle(path: Path) -> bool:
         return False
 
 
-def _hermes_js_scan(js_path: Path) -> list[dict]:
+def _hermes_js_scan(js_path: Path, base: Path | None = None) -> list[dict]:
     """Deterministic security-relevant pattern scan over decompiled Hermes JS."""
     traces: list[dict] = []
     seen: set[tuple[str, str]] = set()
@@ -248,6 +332,7 @@ def _hermes_js_scan(js_path: Path) -> list[dict]:
         lines = js_path.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return traces
+    rel = js_path.relative_to(base) if base and js_path.is_relative_to(base) else Path(js_path.name)
     for lineno, line in enumerate(lines, 1):
         for category, pattern, msg, ref in HERMES_PATTERNS:
             for m in pattern.finditer(line):
@@ -267,7 +352,7 @@ def _hermes_js_scan(js_path: Path) -> list[dict]:
                     "source": None,
                     "sink": matched[:200],
                     "source_location": None,
-                    "sink_location": f"{js_path.name}:{lineno}",
+                    "sink_location": f"{rel}:{lineno}",
                 })
     return traces
 
@@ -359,14 +444,29 @@ def cmd_scan(args: argparse.Namespace) -> int:
     traces: list[dict] = []
     notes: list[str] = []
 
+    js_targets: list[Path] = []
+    if args.js_target:
+        js_path = Path(args.js_target).resolve()
+        if not js_path.exists():
+            notes.append(f"semgrep: --js-target not found ({args.js_target})")
+        else:
+            js_targets.append(js_path)
+
+    hermes_js: Path | None = None
+    semgrep_ran = False
     if "semgrep" in engines:
         if which("semgrep"):
-            results = run_semgrep(target)
-            for i, res in enumerate(results, 1):
-                t = normalize_semgrep(res, len(traces) + 1, rule_meta)
-                if t:
-                    traces.append(t)
-            notes.append(f"semgrep: {len(results)} result(s)")
+            semgrep_ran = True
+            total_results = 0
+            for scan_target in [target] + js_targets:
+                results = run_semgrep(scan_target)
+                for res in results:
+                    t = normalize_semgrep(res, len(traces) + 1, rule_meta)
+                    if t:
+                        traces.append(t)
+                total_results += len(results)
+                notes.append(f"semgrep[{scan_target.name}]: {len(results)} result(s)")
+            notes.append(f"semgrep: {total_results} result(s) total")
         else:
             notes.append("semgrep: not on PATH (skipped)")
 
@@ -388,7 +488,6 @@ def cmd_scan(args: argparse.Namespace) -> int:
         if not hermes_path.exists():
             notes.append(f"hermes: path not found ({args.hermes})")
         else:
-            hermes_js: Path | None = None
             if is_hermes_bundle(hermes_path):
                 out = engagement / "extracted" / "hermes" / (hermes_path.stem + ".decompiled.js")
                 hermes_js = decompile_hermes(hermes_path, out)
@@ -408,6 +507,29 @@ def cmd_scan(args: argparse.Namespace) -> int:
                 ht = _hermes_js_scan(hermes_js)
                 traces.extend(ht)
                 notes.append(f"hermes: {len(ht)} JS sighting(s)")
+
+    js_sightings = 0
+    js_files_scanned = 0
+    for jt in js_targets:
+        files = [jt] if jt.is_file() else sorted(
+            p for p in jt.rglob("*") if p.is_file() and p.suffix.lower() in JS_EXTENSIONS)
+        for js in files:
+            ht = _hermes_js_scan(js, base=None if jt.is_file() else jt)
+            traces.extend(ht)
+            js_sightings += len(ht)
+            js_files_scanned += 1
+    if js_targets:
+        notes.append(f"hermes-js (--js-target): {js_sightings} sighting(s) over {js_files_scanned} file(s)")
+
+    scoped_targets = list(dict.fromkeys([target] + js_targets + ([hermes_js] if hermes_js else [])))
+    if semgrep_ran:
+        notes.extend(target_coverage_notes(language_counts(scoped_targets),
+                                           bool(js_targets or hermes_js)))
+    corpus_files = count_corpus_files(scoped_targets)
+    warning = zero_trace_warning(len(traces), corpus_files)
+    if warning:
+        print(f"warning: {warning}", file=sys.stderr)
+        notes.append(f"warning: {warning}")
 
     taint_jsonl = findings_dir / "taint.jsonl"
     with open(taint_jsonl, "w", encoding="utf-8") as fh:
@@ -523,6 +645,50 @@ def run_self_test() -> int:
         if not ok:
             failures += 1
 
+    # P1-7 (issue #29): stack mismatch must be visible, not a bare zero.
+    with tempfile.TemporaryDirectory() as tmp:
+        java_dir = Path(tmp) / "java"
+        java_dir.mkdir()
+        (java_dir / "A.java").write_text("class A {}\n", encoding="utf-8")
+        (java_dir / "B.kt").write_text("class B\n", encoding="utf-8")
+        js_dir = Path(tmp) / "js"
+        js_dir.mkdir()
+        (js_dir / "index.js").write_text("const x = '/api/x';\n", encoding="utf-8")
+
+        java_counts = language_counts([java_dir])
+        notes = target_coverage_notes(java_counts, js_target=False)
+        ok = (java_counts.get("java") == 1 and java_counts.get("kotlin") == 1
+              and any("no matching target" in n and "javascript/typescript" in n for n in notes))
+        print(f"self-test [{'ok' if ok else 'FAIL'}] stack mismatch records no matching target for JS rules")
+        if not ok:
+            failures += 1
+
+        both_counts = language_counts([java_dir, js_dir])
+        notes = target_coverage_notes(both_counts, js_target=True)
+        ok = (both_counts.get("javascript") == 1
+              and any("javascript/typescript" in n and "target languages present" in n for n in notes)
+              and not any("no matching target" in n and "javascript/typescript" in n for n in notes))
+        print(f"self-test [{'ok' if ok else 'FAIL'}] --js-target gives the JS rules a target")
+        if not ok:
+            failures += 1
+
+        ok = count_corpus_files([java_dir, js_dir]) == 3
+        print(f"self-test [{'ok' if ok else 'FAIL'}] corpus file count")
+        if not ok:
+            failures += 1
+
+        warning = zero_trace_warning(0, 120)
+        ok = (warning is not None and "0 traces over 120 files" in warning
+              and "verify the engine matches" in warning)
+        print(f"self-test [{'ok' if ok else 'FAIL'}] zero traces over a large corpus warns")
+        if not ok:
+            failures += 1
+
+        ok = zero_trace_warning(0, 3) is None and zero_trace_warning(1, 120) is None
+        print(f"self-test [{'ok' if ok else 'FAIL'}] zero-trace warning only for a large empty result")
+        if not ok:
+            failures += 1
+
     return 1 if failures else 0
 
 
@@ -543,6 +709,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--engines", help="comma-separated engines to run (default: semgrep,flowdroid)")
     sp.add_argument("--apk", help="APK/DEX path for FlowDroid")
     sp.add_argument("--hermes", help="Hermes bundle (assets/index.android.bundle) or an already-decompiled .js to scan")
+    sp.add_argument("--js-target", metavar="DIR",
+                    help="decompiled/disassembled JS/TS source dir (or file) for the javascript/typescript rules")
     sp.set_defaults(func=cmd_scan)
 
     p.add_argument("--self-test", action="store_true", help="run the normalizer self-tests")

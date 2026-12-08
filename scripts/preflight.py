@@ -355,11 +355,16 @@ def routing_for(platform: str, stacks: list[dict], overlays: list[str]) -> dict:
         na_keys = ["plist", "ios-platform"]
     required = [k for k in required if k not in na_keys]
     recommended = [k for k in recommended if k not in na_keys and k not in required]
-    note = ""
+    notes: list[str] = []
     if "expo" in overlays:
-        note = ("Expo overlay detected: supply-chain-framework-auditor must run its Expo section "
-                "(expo-updates code signing, EAS config, embedded app.config), and resilience must "
-                "cover the OTA update channel.")
+        notes.append("Expo overlay detected: supply-chain-framework-auditor must run its Expo section "
+                     "(expo-updates code signing, EAS config, embedded app.config), and resilience must "
+                     "cover the OTA update channel.")
+    if primary in {"react-native-hermes", "react-native-jsc", "cordova-ionic"}:
+        notes.append("App logic may live in the JS bundle, not the Java layer: pass the "
+                     "decompiled/disassembled JS dir to `taint_engine.py scan --js-target <dir>`; "
+                     "a Java-only zero is not coverage of the app layer.")
+    note = " ".join(notes)
     return {
         "primary_stack": primary,
         "required": [AGENT_IDS[k] for k in required],
@@ -590,6 +595,8 @@ def run_self_test() -> int:
         if stack == "react-native-hermes":
             check(f"{name}: RN/Hermes requires the JS-bundle-capable taint + supply-chain specialists",
                   AGENT_IDS["taint"] in routing["required"] and AGENT_IDS["supply"] in routing["required"])
+            check(f"{name}: RN/Hermes points the taint pre-pass at the JS layer",
+                  "--js-target" in routing["note"])
 
     # tool requirements are a pure function of platform/stack/dynamic
     req = required_tool_names("android", [{"name": "react-native-hermes"}], "none")
