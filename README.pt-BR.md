@@ -1,0 +1,495 @@
+<p align="center">
+  <img src="assets/hero.svg" alt="Mobile Analysis Skill: 18 agentes especialistas, um orquestrador determinístico e um painel adversarial de exploração para auditorias de segurança de aplicativos mobile Android e iOS" width="900" />
+</p>
+
+# Mobile Analysis Skill
+
+[English](README.md) · **Português (BR)**
+
+**Um harness orientado por agentes para auditorias de segurança de aplicativos mobile Android e iOS, alinhado ao OWASP MASVS/MASTG, com orquestrador determinístico e confirmação adversarial de exploração. Roda no Claude Code e no opencode.**
+
+<p align="center">
+  <a href="https://github.com/dedek0/mobile-analysis-skill/actions/workflows/ci.yml"><img src="https://github.com/dedek0/mobile-analysis-skill/actions/workflows/ci.yml/badge.svg?branch=main" alt="Status do CI"></a>
+  <img src="https://img.shields.io/badge/Claude_Code-Compatible-D97757?logo=anthropic&logoColor=white" alt="Compatível com Claude Code">
+  <img src="https://img.shields.io/badge/OpenCode-Compatible-F59E0B" alt="Compatível com OpenCode">
+  <img src="https://img.shields.io/badge/Codex-SKILL.md-111827" alt="Compatível com Codex (SKILL.md)">
+  <img src="https://img.shields.io/badge/Claude-Skills-8A63D2" alt="Claude Skills">
+  <img src="https://img.shields.io/badge/License-MIT-22C55E.svg" alt="Licença MIT">
+  <img src="https://img.shields.io/badge/PRs-welcome-F59E0B.svg" alt="PRs bem-vindos">
+</p>
+
+Um toolkit completo de avaliação de segurança de aplicativos mobile: uma **Skill** orquestradora, **18 subagentes especialistas**, um **orquestrador determinístico**, um **pré-passo de taint** (Semgrep + FlowDroid + Hermes) e um **painel adversarial de exploração**. Um agente promotor e agentes céticos independentes precisam realmente tentar derrubar o caso um do outro antes que algo possa ser reportado como **Confirmado**. Roda sem alterações no Claude Code e no opencode: a skill é um `SKILL.md` simples, e o repositório entrega os 18 agentes nos formatos dos dois harnesses.
+
+Cobre manifest/plist/entitlements de Android e iOS, armazenamento local e criptografia, análise de taint (origem → sink → sanitizador), WebView/OAuth/OIDC/deep links/clipboard, IPC e ataques de camada de UI no Android, ataques de plataforma no iOS, anti-tamper/resiliência (detecção de root/jailbreak/pinning/debugger/Frida), fraquezas de rede e backend, problemas de supply-chain e de frameworks multiplataforma (Flutter, React Native, Xamarin, Unity, Cordova, KMP) e abuso de lógica de negócio.
+
+> **Esta é uma ferramenta de segurança de uso dual. Leia [Autorização e legal](#autorização-e-legal) antes de rodá-la contra qualquer alvo.**
+
+## Pipeline em resumo
+
+<p align="center">
+  <img src="assets/pipeline.svg" alt="Pipeline em resumo: Step 0 autorização, Fase 1 recon, Fase 1b preflight determinístico, Fase 2 especialistas estáticos, Fase 3 confirmação dinâmica opcional, Fase 4 painel adversarial, Fase 5 síntese do relatório" width="1000" />
+</p>
+
+O marcador azul é o portão humano de autorização; o verde-água marca scripts determinísticos e o laranja marca agentes LLM. A tabela completa de fases/responsáveis está em [Arquitetura](#arquitetura).
+
+## Início rápido
+
+```bash
+git clone https://github.com/dedek0/mobile-analysis-skill.git
+cd mobile-analysis-skill
+python3 scripts/install.py --target both
+```
+
+Abra uma nova sessão no Claude Code ou no opencode e peça naturalmente:
+
+> Audite este APK em busca de problemas de segurança: `/path/to/app-release.apk`. O app é meu. Faça uma varredura MASVS completa.
+
+O Step 0 pede que você confirme a autorização (app próprio, engagement documentado ou alvo CTF/treinamento) antes que o pipeline toque em qualquer coisa.
+
+**Ir para:** [Instalação](#instalação) · [Requisitos](#requisitos-instale-antes-de-rodar) · [Por que o painel adversarial](#por-que-o-painel-adversarial) · [Arquitetura](#arquitetura) · [Elenco de agentes](#elenco-de-agentes) · [Uso](#uso) · [Exemplo de entregável](#exemplo-de-entregável) · [Perguntas frequentes](#perguntas-frequentes) · [Autorização e legal](#autorização-e-legal) · [Créditos](#créditos)
+
+## O que este fork muda
+
+Este é um fork endurecido e reestruturado de [`harshdhamaniya/mobile-security-skill`](https://github.com/harshdhamaniya/mobile-security-skill). O design original (skill + 18 especialistas + painel promotor/cético) é mantido; as partes que antes viviam na memória do modelo orquestrador agora são **código determinístico**:
+
+- **Orquestrador determinístico** — `orchestrate.py` executa a máquina de estados do pipeline, o ledger de cobertura, a alocação atômica de IDs de achado e a regra de decisão do painel. [Detalhes](#arquitetura).
+- **Pré-passo de taint determinístico** — `taint_engine.py` combina Semgrep, FlowDroid e um caminho Hermes/React Native. [Detalhes](#arquitetura).
+- **Preflight da Fase 1b + playbooks de framework** — fingerprint de stack, roteamento REQUIRED/RECOMMENDED/N/A e ordem de leitura por stack. [Detalhes](#requisitos-instale-antes-de-rodar).
+- **Vereditos estruturados do painel** — JSON do promotor/céticos agregado por primazia de evidência, não por contagem de votos. [Detalhes](#por-que-o-painel-adversarial).
+- **Relatórios bilíngues, com paridade e navegáveis** — HTML + Markdown em EN/PT-BR com âncoras por achado, hierarquia de severidade, cards abertos, passos de exploração explícitos e gate de paridade. [Exemplo](#exemplo-de-entregável).
+- **Bundle complementar de scan de bypass de RASP** — um bundle focado em viabilidade de bypass de root/Frida/tamper/pinning. [Detalhes](#bundle-complementar-scan-de-bypass-de-rasp).
+
+Ele foi executado de ponta a ponta contra um APK de treinamento deliberadamente vulnerável — veja [Créditos](#créditos).
+
+## Instalação
+
+O toolkit roda no **Claude Code** e no **opencode**. A skill é um arquivo mais uma pasta `references/`; os 18 especialistas são um arquivo Markdown cada. A única diferença entre os harnesses é o formato do arquivo de agente, e este repositório entrega as duas renderizações.
+
+### Opção A: marketplace de plugins do Claude Code (recomendado para Claude Code)
+
+Adicione o marketplace direto do GitHub e instale o plugin:
+
+```
+/plugin marketplace add dedek0/mobile-analysis-skill
+/plugin install mobile-analysis-skill@mobile-analysis-skill
+```
+
+Ou instale a partir de um clone local e rode `/plugin install <path-to-cloned-repo>` no Claude Code. Isso lê `.claude-plugin/plugin.json` (e `.claude-plugin/marketplace.json`) e disponibiliza a skill e os 18 agentes automaticamente. Consulte a documentação de plugins da sua versão do Claude Code se `/plugin marketplace add` / `/plugin install` não estiver disponível; o método manual abaixo sempre funciona como fallback.
+
+### Opção B: cópia manual (funciona em qualquer versão do Claude Code)
+
+```bash
+git clone https://github.com/dedek0/mobile-analysis-skill.git
+cd mobile-analysis-skill
+
+mkdir -p ~/.claude/skills/mobile-analysis-skill/scripts ~/.claude/skills/mobile-analysis-skill/rules
+cp -r skills/mobile-analysis-skill/. ~/.claude/skills/mobile-analysis-skill/
+cp scripts/*.py ~/.claude/skills/mobile-analysis-skill/scripts/
+cp -r rules/. ~/.claude/skills/mobile-analysis-skill/rules/
+mkdir -p ~/.claude/agents
+cp agents/*.md ~/.claude/agents/
+```
+
+Reinicie o Claude Code (ou abra uma nova sessão) para que ele carregue a nova skill e os agentes. Para limitar a um projeto em vez de global, copie para `.claude/skills/` e `.claude/agents/` dentro da raiz desse projeto em vez de `~/.claude/`.
+
+Copiar apenas `skills/mobile-analysis-skill` é a instalação quebrada clássica: a skill anuncia `orchestrate.py`, `taint_engine.py` e as regras de taint, mas nunca os entrega. Se você vir "the `scripts/` directory does not exist", foi isso que aconteceu — reinstale com os comandos acima ou com o instalador.
+
+Melhor: o instalador faz a mesma cópia (skill + scripts + rules + agents) e depois verifica se o bundle está completo:
+
+```bash
+python3 scripts/install.py --target claude
+```
+
+### Opção C: opencode
+
+```bash
+git clone https://github.com/dedek0/mobile-analysis-skill.git
+cd mobile-analysis-skill
+python3 scripts/install.py --target opencode
+```
+
+Isso instala a skill em `~/.config/opencode/skills/mobile-analysis-skill/` e os 18 agentes em `~/.config/opencode/agents/`, no formato de agente próprio do opencode (gerado a partir das definições canônicas do Claude Code). Cada bundle instalado é autocontido: os helpers de runtime em `scripts/` e `rules/` são copiados para dentro dele, então `python3 "$SKILL_DIR/scripts/orchestrate.py" ...` funciona a partir do diretório da skill sem precisar do checkout. Abra uma nova sessão do opencode depois e a skill aparece como `mobile-analysis-skill`.
+
+Variações úteis:
+
+```bash
+python3 scripts/install.py --target opencode --scope project --project /path/to/your/app  # one project
+python3 scripts/install.py --target both                                                  # both harnesses
+python3 scripts/install.py --target opencode --dry-run                                    # preview only
+```
+
+O instalador sai com código diferente de zero se o bundle resultante não tiver `SKILL.md`, `scripts/orchestrate.py`, `scripts/validate_findings.py` ou `rules/semgrep/mobile-taint.yaml`, então uma regressão de empacotamento falha alto em vez de produzir uma skill que não consegue rodar o próprio pipeline.
+
+Trabalhando dentro deste repositório? Nada para instalar: `opencode.jsonc` aponta o opencode para `skills/` e `.opencode/agents/` contém as definições nativas do opencode, então `opencode` na raiz do repositório já tem o toolkit inteiro.
+
+### Uma instalação, os dois harnesses
+
+`~/.claude/skills/` é um local que o opencode também lê, então uma instalação da skill serve aos dois harnesses; apenas os arquivos de agente diferem. `--target both` faz tudo em uma passada:
+
+```bash
+python3 scripts/install.py --target both   # skill (with scripts/ + rules/) + both agent sets
+```
+
+### Bundle complementar: scan de bypass de RASP
+
+`skills/rasp-bypass-scan/` é um bundle complementar sobre o pipeline base. Ele transforma um prompt focado como *"faça um scan estático de bypass de RASP neste APK"* em uma verificação direcionada: um pré-passo determinístico de candidatos mais um achado de viabilidade de bypass por família de controle, com o alvo exato de hook/patch e o que refutaria aquilo. Reutiliza o Step 0, o schema de achados, o painel da Fase 4 e os templates de relatório; não adiciona nenhum agente ao elenco de 18.
+
+O bundle base é dependência obrigatória. Instale os dois, lado a lado:
+
+```bash
+python3 scripts/install.py --target opencode --skill mobile-analysis-skill --skill rasp-bypass-scan
+```
+
+O bundle verifica `../mobile-analysis-skill/SKILL.md` em runtime e para com uma mensagem de instalação clara se o bundle base estiver ausente. Seu pré-passo usa apenas a stdlib e tem self-test próprio:
+
+```bash
+python3 skills/rasp-bypass-scan/scripts/rasp_scan.py --self-test
+python3 skills/rasp-bypass-scan/scripts/rasp_scan.py <decompiled-dir|apk|ipa> \
+    --engagement engagement-<slug>/ --platform auto
+```
+
+Veja [`examples/rasp-bypass-scan-walkthrough.md`](examples/rasp-bypass-scan-walkthrough.md) para uma execução de validação reproduzível. O APK de treinamento `tests/apk/vulnbank3.apk` é deliberadamente **não commitado** (`*.apk` é gitignored); obtenha o alvo do [vuln-bank-mobile](https://github.com/Commando-X/vuln-bank-mobile) ou use seu próprio app de treinamento autorizado, coloque-o nesse caminho e siga o walkthrough.
+
+**Para contribuidores:** o mapeamento de permissões de ferramentas Claude Code ↔ opencode agora fica em [CONTRIBUTING.md](CONTRIBUTING.md#tool-grants-how-the-two-harnesses-map).
+
+## Requisitos (instale antes de rodar)
+
+O pipeline **falha rápido** com uma ferramenta ausente em vez de degradar silenciosamente: `scripts/preflight.py` faz o fingerprint da stack do alvo e se recusa a continuar (código de saída 1, com o comando de instalação exato) quando uma ferramenta exigida por aquela stack não está no `PATH`. Rode como primeiro passo depois da autorização:
+
+```bash
+python3 scripts/preflight.py path/to/app.apk --engagement engagement-myapp/ --dynamic none
+python3 scripts/preflight.py path/to/app.ipa --engagement engagement-myapp/ --dynamic adb
+python3 scripts/preflight.py path/to/app.apk --allow-missing   # deliberately degraded run (recorded in the report)
+```
+
+`--dynamic` espelha a decisão do Step 0: com `none`, nenhuma ferramenta de dispositivo é exigida; com `adb`/`adb+mcp`, o trio dinâmico abaixo se torna REQUIRED.
+
+| Ferramenta | Exigida quando | Usada para | Instalação |
+|---|---|---|---|
+| `apktool` | Qualquer alvo Android | Decodificar o APK: manifest, recursos, smali | <https://apktool.org/> — wrapper script no `PATH` |
+| `jadx` | Qualquer alvo Android | Decompilar DEX → Java/Kotlin (entrada do motor de taint) | <https://github.com/skylot/jadx/releases> — descompacte, adicione `bin/` ao `PATH` |
+| `aapt2` / `aapt` | Qualquer alvo Android | Manifest binário, badging, identidade do pacote | Android SDK **build-tools**; adicione `build-tools/<ver>/` ao `PATH` |
+| `apksigner` | Qualquer alvo Android | Esquema de assinatura + SHA-256 do certificado (identidade do Step 0b) | Android SDK **build-tools** |
+| `semgrep` | Qualquer alvo Android | Pré-passo de taint obrigatório sobre o código decompilado | `pip install semgrep` |
+| `hbc-decompiler` **ou** `hbc-disassembler` | React Native (**Hermes**) | Ler o bytecode Hermes de `assets/index.android.bundle` — nada mais no toolkit consegue | `python3 -m venv .venv && .venv/bin/pip install hermes-dec` — os CLIs são `hbc-decompiler`/`hbc-disassembler`, **não** um binário chamado `hermes-dec` |
+| — | React Native (JSC) | Bundle em JS puro; legível com qualquer ferramenta de texto e semgrep | — |
+| `blutter` | Flutter | Recuperar símbolos/strings Dart de `libapp.so` | <https://github.com/worawit/blutter> — compile conforme o README dele (Flutter SDK + toolchain de compilador) |
+| — | Cordova/Ionic | A lógica é JS puro em `assets/www/` | — |
+| Il2CppDumper | Unity/IL2CPP *(recomendado)* | O DEX é uma casca fina; a lógica do jogo está no IL2CPP nativo | <https://github.com/Perfare/Il2CppDumper> |
+| `plutil`, `codesign`, `otool` | iOS (qualquer) | Info.plist, entitlements, Mach-O | macOS Xcode CLT: `xcode-select --install`; rode a Fase 1 em um Mac, ou aceite `--allow-missing` |
+| `adb` | Fase dinâmica (`--dynamic` inclui adb) | `run-as`, intents, consultas a providers, logcat | Android SDK **platform-tools** no `PATH` |
+| `frida` / `frida-tools` | Fase dinâmica (`--dynamic` inclui adb) | Hooks em runtime, tentativas de bypass de pinning | `pip install frida-tools` |
+| `objection` | Fase dinâmica (`--dynamic` inclui adb) | Exploração empacotada em runtime | `pip install objection` |
+
+`--allow-missing` transforma o gate em uma execução deliberadamente degradada: o relatório divulga o que não pôde ser verificado. React Native (JSC) e Cordova/Ionic não precisam de ferramenta extra de stack além da base Android, porque a lógica deles é JavaScript puro que o Semgrep lê diretamente.
+
+### Opcionais (recomendados, nunca bloqueiam a execução)
+
+| Ferramenta | Usada para | Instalação |
+|---|---|---|
+| `trufflehog` / `gitleaks` | Varredura de segredos no código decompilado e no bundle JS | `pip install trufflehog` ou `go install github.com/zricethezav/gitleaks/v8@latest` |
+| `osv-scanner` | CVEs de dependências (supply-chain) | `go install github.com/google/osv-scanner/v2/cmd/osv-scanner@latest` |
+| **FlowDroid** (jar `soot-infoflow-cmd`) | Taint interprocedural sólido para Android | defina `FLOWDROID_JAR` + `ANDROID_PLATFORMS` (veja `rules/flowdroid/README.md`) |
+| `mitmproxy` ou Burp Suite | Interceptação TLS para confirmar pinning/cleartext | `pip install mitmproxy` |
+| CodeQL | Dataflow mais profundo para Java/Kotlin/Swift/ObjC/JS | setup mais pesado; Semgrep é o padrão |
+
+Variáveis de ambiente que o motor de taint lê:
+
+- `FLOWDROID_JAR` — caminho para `soot-infoflow-cmd-*-jar-with-dependencies.jar`
+- `ANDROID_PLATFORMS` — um diretório de arquivos `android-<api>/android.jar` (ex.: de `sdkmanager --install "platforms;android-33"`)
+
+Verifique o que está disponível no seu ambiente a qualquer momento:
+
+```bash
+python3 scripts/preflight.py path/to/app.apk   # stack fingerprint + REQUIRED-tool gate
+python3 scripts/taint_engine.py check          # taint-engine availability only
+```
+
+## Por que o painel adversarial
+
+Análise estática, humana ou de IA, reporta demais. Um hit de grep para `addJavascriptInterface` ou um `FLAG_IMMUTABLE` ausente é um *candidato*, não uma vulnerabilidade confirmada, até alguém verificar se um sanitizador em outro ponto do caminho já fecha aquilo, se o modelo de atacante é realmente o que se afirma e se um padrão de plataforma na versão de SDK em escopo já mitiga o problema. A maioria das ferramentas de "IA encontra bugs" para na fase de candidato e chama aquilo de relatório.
+
+Esta skill não. Todo achado que importa passa pelo `exploit-verifier-prosecutor`, que constrói o caso de explorabilidade mais forte *honesto* que consegue. Depois, 2–3 instâncias independentes de `exploitability-skeptic`, cada uma instruída explicitamente a reler o código e tentar de verdade refutar o caso em vez de carimbar, têm sua vez. Um achado só chega a **Confirmado** se as tentativas de refutação dos céticos falharem por mérito próprio. A regra de decisão está em [`references/severity-rating.md`](skills/mobile-analysis-skill/references/severity-rating.md) e é *codificada* por `scripts/orchestrate.py decide`; [`examples/sample-walkthrough.md`](examples/sample-walkthrough.md) tem um exemplo narrado.
+
+## Arquitetura
+
+| Etapa | O que acontece | Quem / o quê |
+|---|---|---|
+| **Step 0** | Autorização e escopo (portão rígido) | você, registrado por `orchestrate.py authorize` |
+| **Fase 1** | Recon e triagem da superfície de ataque | `mobile-recon-triage` |
+| **Fase 1b** | Fingerprint de stack, gate de ferramentas e roteamento de especialistas | `scripts/preflight.py` |
+| **Fase 2** | Especialistas estáticos, em paralelo, roteados pela Fase 1b | o subconjunto aplicável dos 13 |
+| **Fase 3** | Confirmação dinâmica (só se houver dispositivo/MCP disponível) | `dynamic-runtime-verifier` |
+| **Fase 4** | Painel adversarial de exploração | promotor + 2–3 céticos, conduzidos por `orchestrate.py` |
+| **Fase 5** | Síntese do relatório | `report-synthesizer` |
+
+O LLM ainda cria os subagentes (só um harness vivo consegue fazer isso). Tudo o que *pode* ser determinístico é empurrado para scripts, para ser reproduzível e não poder ser pulado por um orquestrador desatento.
+
+### Orquestrador determinístico (`scripts/orchestrate.py`)
+
+```bash
+python3 scripts/orchestrate.py authorize engagement-<slug>/ --basis own-app --target <app> --detail "<the user's words>"
+python3 scripts/orchestrate.py status|phase|claim|dedup|under-review|next|decide|consolidate|validate ...
+python3 scripts/orchestrate.py --self-test
+```
+
+<details>
+<summary><strong>CLI completa do orquestrador</strong></summary>
+
+```bash
+python3 scripts/orchestrate.py authorize engagement-<slug>/ --basis own-app --target <app> --detail "<the user's words>"   # record Step 0
+python3 scripts/orchestrate.py status      engagement-<slug>/                 # pipeline state + panel queue
+python3 scripts/orchestrate.py phase      engagement-<slug>/ preflight --done --by scripts/preflight.py   # coverage ledger
+python3 scripts/orchestrate.py claim       engagement-<slug>/ AND-ADV --count 10 --agent network-backend-auditor
+python3 scripts/orchestrate.py dedup       engagement-<slug>/                 # merge candidates by fingerprint
+python3 scripts/orchestrate.py under-review engagement-<slug>/ <finding_id>  # candidate -> under-review (auto-runs dedup)
+python3 scripts/orchestrate.py next        engagement-<slug>/ --ids           # deterministic panel queue
+python3 scripts/orchestrate.py decide      engagement-<slug>/ <finding_id>    # apply the decision rule
+python3 scripts/orchestrate.py consolidate engagement-<slug>/ <finding_id>   # prosecutor + skeptics + decision
+python3 scripts/orchestrate.py validate    engagement-<slug>/ --coverage      # pipeline invariants + coverage gate
+python3 scripts/orchestrate.py --self-test                                    # decision-rule + coverage self-tests
+```
+
+</details>
+
+`authorize` grava o registro do Step 0 (`scope.md`, incluindo `Coverage: full-audit | targeted-check`); os comandos mutantes (`claim`, `dedup`, `under-review`, `decide`, `consolidate`, `phase`) se recusam a rodar sem um registro válido — `status` e `next` são somente leitura e isentos — e `validate` conta um registro ausente ou inválido como problema.
+
+Dois gates mantêm um engagement honesto sobre o que realmente rodou (issue #13):
+
+- `phase` acrescenta a `findings/phases.jsonl`, o ledger de cobertura. Registre cada fase ao terminar (`recon-triage --by mobile-recon-triage`, `preflight --by scripts/preflight.py`, `taint-prepass --by scripts/taint_engine.py`, uma entrada `specialists --by <agent-id>` por especialista REQUIRED, `dynamic --by dynamic-runtime-verifier`).
+- `validate --coverage` falha um engagement `full-audit` cujo ledger não tenha Fase 1/1b/taint-prepass ou qualquer especialista REQUIRED da tabela de roteamento de `preflight.json`, e avisa sobre achados escritos pelo orquestrador, preflights `--allow-missing` e fases dinâmicas não registradas. `decision_summary.py` renderiza o mesmo ledger em `findings/coverage-summary.json`, que o relatório mostra como uma tabela de **atestação de cobertura** por fase (`done` / `missing` / `skipped-declined` / `degraded`), idêntica nos dois idiomas e verificada por `check_report_parity.py`.
+
+`under-review` também roda `dedup` automaticamente quando o ledger não tem entrada de dedup, então o painel nunca começa com achados não deduplicados.
+
+`decide` lê os vereditos estruturados que os agentes escreveram:
+
+- `exploitation/<id>.prosecutor.json` — `{proposed_severity, attacker_model, static_unambiguous}`
+- `exploitation/<id>.skeptic-<label>.json` — `{verdict, well_evidenced, closes_path, checked, reason}`
+
+e aplica `severity-rating.md` mecanicamente (ex.: um `refuted` bem evidenciado vence uma maioria de `stands`; `critical`/`high` exige três passagens de céticos; ambiguidade nunca arredonda para `Confirmado`).
+
+### Motor de taint (`scripts/taint_engine.py`)
+
+```bash
+python3 scripts/taint_engine.py check
+python3 scripts/taint_engine.py scan <decompiled-src-dir> engagement-<slug>/ --engines semgrep,flowdroid --apk app.apk
+python3 scripts/taint_engine.py scan <decompiled-src-dir> engagement-<slug>/ --hermes <apk>/assets/index.android.bundle
+python3 scripts/taint_engine.py --self-test
+```
+
+Ele escreve traces reproduzíveis em `findings/taint.jsonl` (cada um com id de regra, id de referência, plataforma e localização de origem/sink) que o `taint-flow-analyst` depois verifica. É um **gerador de candidatos**, não um veredito: o taint do Semgrep é em grande parte intraprocedural, o FlowDroid cobre interprocedural/lifecycle/aliasing quando configurado, e o caminho Hermes decompila bundles React Native (`hbc-decompiler`) e roda tanto regras JS do Semgrep quanto um extrator determinístico de padrões (endpoints, headers de auth, chaves de armazenamento sensíveis, payloads SSRF, segredos embutidos).
+
+## Elenco de agentes
+
+| Agente | Fase | Documento(s) de referência em que se baseia |
+|---|---|---|
+| [`mobile-recon-triage`](agents/mobile-recon-triage.md) | 1 | Constrói o mapa de superfície de ataque que todos os outros agentes usam |
+| *(determinístico)* [`scripts/preflight.py`](scripts/preflight.py) | 1b | Fingerprint de stack + gate de ferramentas REQUIRED + roteamento de especialistas; especialistas multiplataforma recebem adicionalmente a seção correspondente de [`framework-playbooks.md`](skills/mobile-analysis-skill/references/framework-playbooks.md) (bundle Hermes, snapshot Flutter, `assets/www`, IL2CPP) |
+| [`android-manifest-auditor`](agents/android-manifest-auditor.md) | 2 | [`manifest-plist.md`](skills/mobile-analysis-skill/references/manifest-plist.md) Parte A (MAN-01..21) |
+| [`ios-plist-entitlements-auditor`](agents/ios-plist-entitlements-auditor.md) | 2 | [`manifest-plist.md`](skills/mobile-analysis-skill/references/manifest-plist.md) Parte B (PLS-01..18) |
+| [`storage-crypto-auditor`](agents/storage-crypto-auditor.md) | 2 | [`storage-crypto.md`](skills/mobile-analysis-skill/references/storage-crypto.md) (STO-*, CRY-*) |
+| [`taint-flow-analyst`](agents/taint-flow-analyst.md) | 2 | [`taint-analysis.md`](skills/mobile-analysis-skill/references/taint-analysis.md) (TNT-01..20) |
+| [`webview-security-auditor`](agents/webview-security-auditor.md) | 2 | [`clipboard-webview-oauth.md`](skills/mobile-analysis-skill/references/clipboard-webview-oauth.md) Parte B (WEB-*) |
+| [`oauth-oidc-auditor`](agents/oauth-oidc-auditor.md) | 2 | [`clipboard-webview-oauth.md`](skills/mobile-analysis-skill/references/clipboard-webview-oauth.md) Parte C (OAU-01..26) |
+| [`deeplink-clipboard-auditor`](agents/deeplink-clipboard-auditor.md) | 2 | [`clipboard-webview-oauth.md`](skills/mobile-analysis-skill/references/clipboard-webview-oauth.md) Parte A, Parte D (CLP-*, DLK-*) |
+| [`android-ipc-ui-auditor`](agents/android-ipc-ui-auditor.md) | 2 | [`advanced-attacks.md`](skills/mobile-analysis-skill/references/advanced-attacks.md) Parte A (ADV-01..25) |
+| [`ios-platform-attack-auditor`](agents/ios-platform-attack-auditor.md) | 2 | [`advanced-attacks.md`](skills/mobile-analysis-skill/references/advanced-attacks.md) Parte B (ADV-40..54) |
+| [`resilience-anti-tamper-auditor`](agents/resilience-anti-tamper-auditor.md) | 2/3 | [`advanced-attacks.md`](skills/mobile-analysis-skill/references/advanced-attacks.md) Parte C (ADV-60..72) |
+| [`network-backend-auditor`](agents/network-backend-auditor.md) | 2 | [`advanced-attacks.md`](skills/mobile-analysis-skill/references/advanced-attacks.md) Parte D (ADV-80..90) |
+| [`supply-chain-framework-auditor`](agents/supply-chain-framework-auditor.md) | 2 | [`advanced-attacks.md`](skills/mobile-analysis-skill/references/advanced-attacks.md) Parte E (ADV-100..110) |
+| [`business-logic-auditor`](agents/business-logic-auditor.md) | 2 | [`advanced-attacks.md`](skills/mobile-analysis-skill/references/advanced-attacks.md) Parte F |
+| [`dynamic-runtime-verifier`](agents/dynamic-runtime-verifier.md) | 3 | [`advanced-attacks.md`](skills/mobile-analysis-skill/references/advanced-attacks.md) Parte G + passos de confirmação dinâmica de cada documento |
+| [`exploit-verifier-prosecutor`](agents/exploit-verifier-prosecutor.md) | 4 | [`severity-rating.md`](skills/mobile-analysis-skill/references/severity-rating.md) |
+| [`exploitability-skeptic`](agents/exploitability-skeptic.md) | 4 | [`severity-rating.md`](skills/mobile-analysis-skill/references/severity-rating.md) |
+| [`report-synthesizer`](agents/report-synthesizer.md) | 5 | [`report-template.md`](skills/mobile-analysis-skill/references/report-template.md) + [`report-template.html`](skills/mobile-analysis-skill/references/report-template.html) — âncoras, ranking por severidade, cards abertos com passos de exploração explícitos; [`report-i18n.md`](skills/mobile-analysis-skill/references/report-i18n.md) mantém EN/PT-BR em lockstep |
+
+Todo agente especialista recebe `Read, Grep, Glob, Bash, Write`: o suficiente para decompilar, fazer grep e instrumentar, nunca `Edit` irrestrito no código do alvo. O promotor, os céticos e o sintetizador de relatório são deliberadamente limitados a `Read`/`Grep`/`Glob`/`Write` apenas (sem `Bash`). Eles julgam a partir de evidências que os especialistas já reuniram em vez de gerar novas evidências unilateralmente; se precisarem de mais, dizem isso e o orquestrador volta a um especialista. O entregável HTML do sintetizador é navegável e seguro para impressão sem dispositivo ou rede: âncoras por achado, cross-links, hierarquia de severidade e os passos de exploração provados pelo painel vêm todos de dados que o pipeline já registrou — nenhum script, CDN ou fonte externa está envolvido.
+
+## Layout do repositório
+
+```
+mobile-analysis-skill/
+├── README.md                              # this file (EN)
+├── README.pt-BR.md                        # Portuguese (BR) mirror
+├── CONTRIBUTING.md                        # contributor workflow, agent format, tool-grant mapping
+├── LICENSE                                # MIT
+├── .claude-plugin/
+│   ├── plugin.json                        # plugin manifest (optional install path)
+│   └── marketplace.json                   # Claude Code marketplace entry
+├── opencode.jsonc                         # opencode config: points at skills/
+├── .opencode/agents/                      # 18 agents in opencode format (generated)
+├── .github/workflows/ci.yml               # 7 script self-tests + 2 installed-bundle verifications
+├── agents/                                # 18 subagent definitions (canonical, Claude Code format)
+├── assets/
+│   ├── hero.svg
+│   └── pipeline.svg                       # Step 0 -> Phase 5 at a glance
+├── rules/
+│   ├── semgrep/mobile-taint.yaml          # Semgrep taint rules (Android/iOS/JS)
+│   └── flowdroid/                         # SourcesAndSinks.txt + setup notes
+├── skills/
+│   ├── mobile-analysis-skill/
+│   │   ├── SKILL.md                       # the orchestrating skill (read this first)
+│   │   └── references/
+│   │       ├── taint-analysis.md          # source → sink → sanitizer methodology
+│   │       ├── advanced-attacks.md        # ADV-01..110 attack classes, both platforms
+│   │       ├── clipboard-webview-oauth.md # CLP/WEB/OAU/DLK checklists
+│   │       ├── manifest-plist.md          # MAN-*/PLS-* checklists
+│   │       ├── storage-crypto.md          # STO-*/CRY-* checklists
+│   │       ├── framework-playbooks.md     # per-stack addenda: Hermes, Flutter, assets/www, IL2CPP
+│   │       ├── finding-schema.md          # the JSON shape every agent writes
+│   │       ├── severity-rating.md         # the adversarial confirmation decision rule
+│   │       ├── report-template.md / .html # report skeletons (EN + PT-BR; anchored, print-safe)
+│   │       └── report-i18n.md             # EN / PT-BR labels, enum translations, glossary
+│   └── rasp-bypass-scan/
+│       ├── SKILL.md                       # targeted RASP-bypass entry point
+│       ├── references/
+│       │   ├── rasp-bypass-playbook.md    # control family -> bypass hypothesis -> hook/patch target
+│       │   ├── finding-guide.md           # one finding per family, IDs and severity posture
+│       │   └── raspilot-mapping.md        # control family -> dynamic check -> ADV mapping
+│       └── scripts/
+│           ├── rasp_scan.py               # deterministic candidate pre-pass
+│           └── rasp_scan_rules.json       # 51 static rules
+├── scripts/
+│   ├── orchestrate.py                     # deterministic pipeline state machine + decision rule
+│   ├── preflight.py                       # Phase 1b stack fingerprint + tool gate + routing
+│   ├── taint_engine.py                    # Semgrep / FlowDroid / Hermes taint pre-pass
+│   ├── validate_findings.py               # findings.jsonl contract check (warns only)
+│   ├── cvss31.py                          # CVSS 3.1 base score from a finding's vector
+│   ├── decision_summary.py                # writes findings/decision-summary.json for the synthesizer
+│   ├── check_report_parity.py             # EN vs PT-BR report parity check
+│   ├── install.py                         # install the toolkit into claude / opencode
+│   └── sync_opencode_agents.py            # regenerate .opencode/agents/ from agents/
+├── examples/
+│   ├── sample-walkthrough.md              # one finding traced through the whole pipeline, narrated
+│   ├── prompts.md                         # copy-paste prompt library for every use case
+│   └── rasp-bypass-scan-walkthrough.md    # reproducible RASP-bypass validation run
+└── tests/                                 # local-only training APKs + checked-in test fixtures
+    ├── apk/vulnbank3.apk                  # NOT committed (*.apk is gitignored); see Credits
+    └── fixtures/golden-report/            # EN/PT-BR golden report used by the parity self-test
+```
+
+`agents/*.md` é a única fonte de verdade para os 18 especialistas. `.opencode/agents/*.md` é gerado a partir dele por `scripts/sync_opencode_agents.py` (rode depois de editar um agente; `--check` falha se as cópias geradas divergirem). Nunca edite as cópias geradas à mão. Detalhes para contribuidores estão em [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
+A árvore acima é o checkout do código-fonte. Um bundle **instalado** é autocontido por design: `scripts/` (todos os helpers de runtime exceto `install.py` e `sync_opencode_agents.py`) e `rules/` são copiados ao lado de `SKILL.md`, então a skill consegue rodar o próprio pipeline sem o checkout. O instalador verifica isso e sai com código diferente de zero se faltar qualquer peça. O diretório `tests/apk/` é deliberadamente local: `*.apk` é gitignored, então um clone novo não tem APK de treinamento até você obter um.
+
+### Verificando um engagement
+
+```bash
+python3 scripts/validate_findings.py engagement-<slug>/   # contract check (warns only)
+python3 scripts/validate_findings.py --self-test          # check the validator itself
+python3 scripts/orchestrate.py status engagement-<slug>/  # pipeline state
+python3 scripts/orchestrate.py validate engagement-<slug>/ # panel invariants
+python3 scripts/decision_summary.py engagement-<slug>/    # fact sheet for the synthesizer
+python3 scripts/check_report_parity.py engagement-<slug>/report/  # must print OK
+python3 scripts/cvss31.py "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"  # 9.8 (critical)
+```
+
+O CI (`.github/workflows/ci.yml`) roda o `--self-test` de cada script de runtime — validador, lint de frontmatter + instalador, orquestrador, preflight, paridade de relatório (incluindo a fixture golden versionada), motor de taint e o pré-passo de RASP — e depois faz duas verificações de bundle instalado: o bundle base e os bundles base + RASP lado a lado. Engagements reais são gitignored e não entram no CI.
+
+## Uso
+
+Uma vez instalada, basta pedir naturalmente. A descrição da skill foi escrita para disparar com intenção de auditoria de segurança mobile. Alguns prompts centrais:
+
+**Auditoria completa**
+
+```
+Audit this APK for security issues: /path/to/app-release.apk
+I own this app. Full MASVS sweep.
+```
+
+**Checagem rápida direcionada**
+
+```
+Does this Android app actually pin its certificates, or is the
+pinning trivially bypassable? It's my own app. Here's the APK.
+```
+
+**Confirme um achado que você já tem**
+
+```
+I think this Android app's deep link can trigger a payment with no confirmation.
+Can you confirm whether that's actually exploitable?
+```
+
+**Alvo CTF / treinamento**
+
+```
+Audit this deliberately vulnerable training APK. Full sweep.
+I want to see how many of the known-intentional bugs get confirmed vs. flagged potential.
+```
+
+**Mais exemplos**: [`examples/prompts.md`](examples/prompts.md) tem a biblioteca completa (prompts específicos de framework, pedidos dinâmicos/com dispositivo conectado, alvos CTF, reteste após correção, dicas de formulação).
+
+### Exemplo de entregável
+
+Uma fixture golden versionada mostra a saída real do relatório sem rodar uma auditoria:
+
+- [HTML em inglês](tests/fixtures/golden-report/final-report.en.html) · [HTML em português](tests/fixtures/golden-report/final-report.pt-BR.html)
+- [Markdown em inglês](tests/fixtures/golden-report/final-report.en.md) · [Markdown em português](tests/fixtures/golden-report/final-report.pt-BR.md)
+- [O que a fixture fixa](tests/fixtures/golden-report/README.md)
+
+O HTML é totalmente autocontido: baixe e abra localmente; nenhum servidor, rede ou JavaScript é necessário. É também o que torna o relatório imprimível/seguro para PDF.
+
+**Saída** (em `engagement-<slug>/`):
+
+- `scope.md`, `preflight.json`, `target-profile.md` — registro de autorização/cobertura, roteamento de stack/ferramentas, mapa da superfície de ataque.
+- `findings/findings.jsonl`, `findings/taint.jsonl` — achados candidatos e traces determinísticos de taint/Hermes.
+- `exploitation/<id>.md` + `*.prosecutor.json` / `*.skeptic-*.json` — transcrição do painel e vereditos legíveis por máquina.
+- `report/final-report.{en,pt-BR}.{html,md}` — o entregável. O HTML é navegável: âncoras `#f-<finding_id>`, cross-links do resumo/top-3/plano/tabela de cobertura, cards coloridos por severidade, cards Confirmado/Potencial abertos com pré-condições e passos de exploração explícitos, CWE + CVSS 3.1 por achado, zero JavaScript.
+
+`engagement-*/` é gitignored — nunca commite um.
+
+## Autorização e legal
+
+**Este toolkit executa técnicas reais de teste de segurança**: decompilação estática, análise de taint, instrumentação com Frida/objection, bypass de SSL pinning, fuzzing de componentes exportados, bypass de detecção de root/jailbreak. Usado corretamente, é exatamente o que uma auditoria de segurança mobile, uma submissão de bug bounty ou uma avaliação MASVS exige. Usado contra um alvo que você não tem o direito de testar, as mesmas técnicas são acesso não autorizado.
+
+O **Step 0** do `SKILL.md` transforma isso em um portão rígido: a skill não avança além do recon até o usuário declarar, nesta sessão, que o alvo é (1) um app do próprio usuário ou sob responsabilidade do engenheiro de segurança designado, (2) coberto por um engagement documentado de pentest/bug bounty ou (3) um alvo deliberadamente vulnerável de CTF/treinamento. O portão é aplicado em código, não só em prosa: `orchestrate.py authorize` registra as palavras do próprio usuário em `scope.md`, todo comando mutante do pipeline se recusa a rodar sem esse registro, e `orchestrate.py validate` sinaliza sua ausência. Se você estiver adaptando isso para um engagement formal, mantenha `scope.md` como seu registro de autorização.
+
+O que este toolkit deliberadamente **não** faz, por design: transformar um achado confirmado em arma além do necessário para prová-lo (sem payloads de malware, sem ferramentas de exploração em massa), contornar controles antiabuso em infraestrutura que o usuário não possui/controla, ou reportar um achado como Confirmado sem que o painel adversarial realmente tente derrubá-lo primeiro.
+
+## Limitações
+
+- Análise estática é majoritariamente de leitura e vai perder qualquer coisa que só se manifeste em runtime (vários checks de resiliência da Parte C de `advanced-attacks.md`, bypass de gate biométrico, confirmação de bypass de pinning) a menos que a Fase 3 rode com um dispositivo/emulador real conectado. O relatório diz claramente quando essa fase foi pulada.
+- O painel de exploração reduz, mas não elimina, falsos positivos e falsos negativos. É uma checagem adversarial estruturada, não um sistema de prova formal. Trate `Confirmado` como "um revisor cuidadoso tentou muito derrubar isto e não conseguiu", não como garantia matemática.
+- Achados de lógica de negócio e condição de corrida são frequentemente `Potencial` por natureza; muitos precisam de teste ao vivo com requisições concorrentes contra um backend real, fora do escopo de um engagement apenas estático/dispositivo.
+- O taint do Semgrep é em grande parte intraprocedural; fluxos profundos interprocedurais/lifecycle/aliasing precisam de FlowDroid (configurado) ou do rastreamento manual de call-graph do `taint-flow-analyst`. Bundles Hermes exigem `hbc-decompiler` para serem significativos (caso contrário, só extração de strings é possível).
+- As checklists de referência são minuciosas, mas não exaustivas; plataformas mobile mudam. Trate `skills/mobile-analysis-skill/references/*.md` como um ponto de partida vivo.
+
+## Perguntas frequentes
+
+**Funciona no opencode ou só no Claude Code?**
+Nos dois. O opencode lê o mesmo `SKILL.md`, e este repositório entrega os 18 agentes também no formato do opencode (`mode: subagent` mais `permissions`). O pipeline, as checklists, o schema de achados, os templates de relatório e o painel adversarial são idênticos nos dois — só a chamada de spawn difere.
+
+**Isto substitui MobSF, Frida, Burp Suite ou um pentest mobile profissional?**
+Não. Ele orquestra as mesmas categorias de técnica que essas ferramentas executam usando agentes de IA para raciocinar sobre alcançabilidade e, quando disponível, realmente executá-las. É um multiplicador de força para quem já entende segurança de aplicativos mobile, não um substituto de ferramenta adequada, revisor humano ou pentest licenciado.
+
+**Funciona com apps Flutter, React Native, Xamarin, Unity ou Cordova?**
+Sim. Os agentes de armazenamento/cripto e de análise de taint cobrem risco específico de framework (bytecode Hermes via `hbc-decompiler`, snapshots Dart, metadados IL2CPP, decompilação de DLL Xamarin, whitelists de plugins Cordova) ao lado de Java/Kotlin nativo e Swift/Objective-C.
+
+**O que "Confirmado" significa aqui?**
+Um promotor dedicado construiu o caso de explorabilidade honesto mais forte, e 2–3 céticos independentes tentaram de verdade refutá-lo e falharam, *e* a barra de evidência foi atingida (prova dinâmica ou prova estática inequívoca sem condicional aberto). Um scanner de pattern matching reporta todo hit pelo valor de face; este pipeline existe para que um match de grep não seja reportado como confirmado sem essa checagem.
+
+**Preciso de um dispositivo com root ou jailbreak?**
+Não. A análise estática roda sem dispositivo nenhum. Um dispositivo/emulador conectado libera a confirmação dinâmica da Fase 3. O relatório declara explicitamente quando essa fase foi pulada e por quê.
+
+**É seguro e legal usar isto em um app?**
+Somente contra um alvo que você está realmente autorizado a testar. Veja [Autorização e legal](#autorização-e-legal).
+
+## Contribuindo
+
+Issues e PRs são bem-vindos: novos IDs de checklist conforme as plataformas evoluem, cobertura adicional específica de framework, prompts mais afiados para o painel adversarial, ou correções em qualquer coisa que exagere ou subestime. Veja [`CONTRIBUTING.md`](CONTRIBUTING.md) para o formato de arquivo de agente, o mapeamento de permissões Claude Code ↔ opencode, o fluxo de checklists e a matriz completa de testes locais. `agents/*.md` é canônico — depois de editar um, rode:
+
+```bash
+python3 scripts/sync_opencode_agents.py          # regenerate .opencode/agents/
+python3 scripts/sync_opencode_agents.py --check  # drift check
+```
+
+## Créditos
+
+Este projeto é um fork de **[mobile-security-skill](https://github.com/harshdhamaniya/mobile-security-skill)** por **Harsh Dhamaniya** (MIT). A skill original, seu elenco de 18 agentes, as checklists de referência no estilo OWASP MASTG, o design do painel promotor/cético e os templates de relatório são deles; este fork reestrutura nomes/caminhos, adiciona o orquestrador determinístico (`orchestrate.py`), o motor de taint (`taint_engine.py`, Semgrep/FlowDroid/Hermes), vereditos estruturados do painel, alocação atômica de IDs e os relatórios bilíngues com paridade.
+
+O pipeline foi validado de ponta a ponta contra **[vuln-bank-mobile](https://github.com/Commando-X/vuln-bank-mobile)** por **Commando-X** — o `VulnerableBankApp` (`com.vulnerablebankapp`, React Native + Hermes) deliberadamente vulnerável usado como alvo de treinamento/CTF para o teste. Como `*.apk` é gitignored, o APK de treinamento não é commitado; obtenha-o daquele repositório (ou use seu próprio app de treinamento autorizado) e coloque-o em `tests/apk/vulnbank3.apk` para seguir o walkthrough. Obrigado por disponibilizar um alvo de prática seguro.
+
+## Licença
+
+[MIT](LICENSE).
