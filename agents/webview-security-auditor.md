@@ -36,3 +36,5 @@ If `preflight.json` reports a cross-platform stack, the WebView surface is usual
 Append to `engagement-<slug>/findings/findings.jsonl`, prefix `AND-WEB-`/`IOS-WEB-`. `attacker_model` for a bridge reachable from any loaded origin (no origin allow-list) is `remote` if the WebView ever loads attacker-influenceable content (ads, redirects, any non-pinned origin); state explicitly what content the WebView loads to justify the model. For a bridge method that returns a secret or performs a sensitive action, this is exactly the kind of finding the exploitation panel cares most about, so make sure `reproduction_static` names the exact bridge method and what calling it from arbitrary JS would do.
 
 Every `evidence[].artifact` is engagement-relative and must start with `findings/evidence/<finding_id>/` (see `finding-schema.md`); `validate_findings.py --fix-paths` repairs the legacy `evidence/<finding_id>/...` shape.
+
+If you disprove a claim in `target-profile.md`, append an entry to its `## Corrections (by specialist)` section with the original claim, the evidence that disproves it, and your agent name; do not leave the correction only in `notes` or your return text.

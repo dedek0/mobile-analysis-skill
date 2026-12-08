@@ -25,6 +25,7 @@ Rules:
 | `L_DYNAMIC_COVERAGE` | Dynamic coverage | Cobertura dinâmica |
 | `L_OUT_OF_SCOPE` | Out of scope | Fora de escopo |
 | `L_INCONSISTENCIES` | Inconsistencies found during assembly | Inconsistências encontradas durante a montagem |
+| `L_RECON_CORRECTIONS` | Recon corrections | Correções do recon |
 | `L_CLASSIFICATION` | Report classification | Classificação do relatório |
 | `CLASSIFICATION_VALUE` | Confidential: contains unpatched vulnerability details | Confidencial: contém detalhes de vulnerabilidades não corrigidas |
 | `L_AUTHORIZATION` | Authorization and scope | Autorização e escopo |
