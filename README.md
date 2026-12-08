@@ -278,6 +278,7 @@ and applies severity-rating.md mechanically (e.g. one well-evidenced `refuted` w
 python3 scripts/taint_engine.py check
 python3 scripts/taint_engine.py scan <decompiled-src-dir> engagement-<slug>/ --engines semgrep,flowdroid --apk app.apk
 python3 scripts/taint_engine.py scan <decompiled-src-dir> engagement-<slug>/ --hermes <apk>/assets/index.android.bundle
+python3 scripts/taint_engine.py scan <decompiled-src-dir> engagement-<slug>/ --engines semgrep --js-target <decompiled-js-dir>
 python3 scripts/taint_engine.py --self-test
 ```
 
