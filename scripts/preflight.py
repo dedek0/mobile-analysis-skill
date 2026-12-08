@@ -40,6 +40,7 @@ import argparse
 import json
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import zipfile
@@ -281,15 +282,48 @@ def check_tools(required: list[str], which) -> list[dict]:
         spec = by_name.get(name)
         if spec is None:
             continue
-        available = any(which(b) for b in spec["any_of"])
+        binary = next((b for b in spec["any_of"] if which(b)), None)
+        available = binary is not None
         out.append({
             "name": name,
             "available": available,
+            "binary": binary,
+            "version": None,
             "required": name in required,
             "role": spec["role"],
             "hint": spec["hint"] if not available else None,
         })
     return out
+
+
+def _looks_like_version(line: str) -> bool:
+    text = line.strip()
+    low = text.lower()
+    if not text or not any(ch.isdigit() for ch in text):
+        return False
+    return not low.startswith(("usage:", "error:", "unknown command", "unknown option",
+                               "unrecognized", "the data flow analysis has failed"))
+
+
+def tool_version(binary: str | None) -> str | None:
+    """Best-effort first-line version string; None when the tool does not answer."""
+    if not binary:
+        return None
+    for flag in ("--version", "-version", "version"):
+        try:
+            proc = subprocess.run([binary, flag], capture_output=True, text=True, timeout=3)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        lines = (proc.stdout or proc.stderr or "").strip().splitlines()
+        if lines and _looks_like_version(lines[0]):
+            return lines[0][:120]
+    return None
+
+
+def annotate_versions(tools: list[dict]) -> None:
+    """Record the version of each available tool alongside its presence."""
+    for tool in tools:
+        tool["version"] = tool_version(tool.get("binary")) if tool.get("available") else None
 
 
 def missing_required(tools: list[dict]) -> list[dict]:
@@ -395,13 +429,14 @@ def markdown_report(fp: dict, tools: list[dict], routing: dict, dynamic: str) ->
     lines.append("")
     lines.append("## Toolchain")
     lines.append("")
-    lines.append("| Tool | Required | Available | Role / fix |")
-    lines.append("|---|---|---|---|")
+    lines.append("| Tool | Required | Available | Version | Role / fix |")
+    lines.append("|---|---|---|---|---|")
     for t in tools:
         req = "yes" if t["required"] else "optional"
         av = "yes" if t["available"] else "**no**"
+        version = (t.get("version") or "—").replace("|", "\\|")
         hint = t["hint"] or t["role"]
-        lines.append(f"| `{t['name']}` | {req} | {av} | {hint} |")
+        lines.append(f"| `{t['name']}` | {req} | {av} | {version} | {hint} |")
     lines.append("")
     lines.append("## Specialist routing (Phase 2)")
     lines.append("")
@@ -455,6 +490,7 @@ def run_preflight(artifact: Path, engagement: Path | None, dynamic: str,
     routing = routing_for(fp["platform"], fp["stacks"], fp["overlays"])
     required = required_tool_names(fp["platform"], fp["stacks"], dynamic)
     tools = check_tools(required, which)
+    annotate_versions(tools)
     missing = missing_required(tools)
 
     payload = {
@@ -492,7 +528,8 @@ def run_preflight(artifact: Path, engagement: Path | None, dynamic: str,
         print("tools:")
         for t in tools:
             flag = "ok " if t["available"] else ("MISSING" if t["required"] else "absent")
-            print(f"  [{flag:<7}] {'required ' if t['required'] else 'optional '}{t['name']}")
+            version = f" ({t['version']})" if t.get("version") else ""
+            print(f"  [{flag:<7}] {'required ' if t['required'] else 'optional '}{t['name']}{version}")
         if engagement is not None:
             print(f"wrote {engagement}/preflight.json (+ target-profile.md section)")
 
@@ -616,6 +653,18 @@ def run_self_test() -> int:
     full_which = lambda b: "/usr/bin/" + b
     tools = check_tools(req, full_which)
     check("fake-full host reports nothing missing", missing_required(tools) == [])
+
+    version_tools = [
+        {"name": "python", "available": True, "binary": sys.executable, "version": None},
+        {"name": "missing", "available": False, "binary": None, "version": None},
+    ]
+    annotate_versions(version_tools)
+    check("tool versions are recorded alongside presence",
+          bool(version_tools[0]["version"]) and version_tools[1]["version"] is None)
+    check("version detection rejects usage/error output",
+          _looks_like_version("apktool 3.0.2")
+          and not _looks_like_version("usage: foo --version")
+          and not _looks_like_version("ERROR: Unknown command '--version'"))
 
     # an ios-only artifact must never route android-manifest-auditor as required
     entries, reader, handle = open_artifact(tmp / "native.ipa")
