@@ -57,3 +57,5 @@ The React Native, Flutter, Cordova/Ionic and Unity sections of `references/frame
 
 ## Output
 Append to `engagement-<slug>/findings/findings.jsonl`, prefix `BOTH-ADV-NNN`. Framework-specific findings should name the framework explicitly in the title (don't write a generic title that reads like it applies to any app). For ADV-107's client-trusted IAP receipt and ADV-103's unsigned OTA channel, be explicit about `attacker_model: remote` and flag these as strong candidates for the exploitation panel: they're exactly the kind of finding where "is this really exploitable" has a concrete, checkable answer (can you craft a fake receipt locally and have the app accept it; can you serve an unsigned update payload).
+
+Every `evidence[].artifact` is engagement-relative and must start with `findings/evidence/<finding_id>/` (see `finding-schema.md`); `validate_findings.py --fix-paths` repairs the legacy `evidence/<finding_id>/...` shape.

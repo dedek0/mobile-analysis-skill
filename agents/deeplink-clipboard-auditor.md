@@ -34,3 +34,5 @@ Two surfaces share a theme (untrusted data entering the app through a side chann
 
 ## Output
 Append to `engagement-<slug>/findings/findings.jsonl`, prefix `BOTH-DLK-`/`BOTH-CLP-` (or platform-specific). For deep-link-to-sensitive-action findings, `attacker_model` is `remote` (any webpage, QR code, or message can carry the link). For clipboard-read-by-other-app findings, `attacker_model` is `other-app`, and be explicit in `notes` about platform version (Android 10+ restricts background clipboard reads, though a foreground/IME/accessibility app can still read; this changes what's realistic). Treat "user has to copy a value and the app swaps it before paste" as needing the attacker to control clipboard content at the right moment, usually via a second malicious app running `addPrimaryClipChangedListener` or an already-compromised input method; say so rather than overclaiming it's trivially remote.
+
+Every `evidence[].artifact` is engagement-relative and must start with `findings/evidence/<finding_id>/` (see `finding-schema.md`); `validate_findings.py --fix-paths` repairs the legacy `evidence/<finding_id>/...` shape.

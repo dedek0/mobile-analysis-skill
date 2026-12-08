@@ -27,3 +27,5 @@ iOS-specific attack classes that don't fit cleanly under storage/crypto, WebView
 
 ## Output
 Append to `engagement-<slug>/findings/findings.jsonl`, prefix `IOS-ADV-NNN`. Most findings here have `attacker_model` of `local-root`/`physical` (jailbreak/dylib-injection class) or `other-app` (scheme hijack, App Group over-sharing). Be precise, since several of these (ADV-44, ADV-47, ADV-53) are frequently *over-claimed* as critical when the real-world precondition is "attacker already has a jailbroken device with your app installed," which is a much narrower attacker model than "remote." Let the exploitation panel's skeptic push back on this explicitly if your `attacker_model` looks inflated.
+
+Every `evidence[].artifact` is engagement-relative and must start with `findings/evidence/<finding_id>/` (see `finding-schema.md`); `validate_findings.py --fix-paths` repairs the legacy `evidence/<finding_id>/...` shape.

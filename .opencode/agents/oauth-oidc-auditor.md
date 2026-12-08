@@ -57,3 +57,5 @@ If `preflight.json` reports a cross-platform stack, the OAuth/OIDC flow is in th
 
 ## Output
 Append to `engagement-<slug>/findings/findings.jsonl`, prefix `BOTH-OAU-` (or `AND-OAU-`/`IOS-OAU-` if genuinely platform-specific, e.g. AccountManager vs. ASWebAuthenticationSession specifics). For the redirect-URI-interception class of finding, `attacker_model` is `other-app` (a second malicious app registers the same custom scheme); be precise that this requires the victim to have installed that second app. It is not a `remote` attack on its own, though phishing to install it is a realistic precondition worth naming in `notes`. If you have proxy/Burp access, OAU-26's tampering matrix (strip state, swap code, swap redirect, replay, downgrade PKCE, change response_mode) is the single best way to turn a static suspicion into dynamic proof. Run it and attach the request/response pairs as evidence.
+
+Every `evidence[].artifact` is engagement-relative and must start with `findings/evidence/<finding_id>/` (see `finding-schema.md`); `validate_findings.py --fix-paths` repairs the legacy `evidence/<finding_id>/...` shape.

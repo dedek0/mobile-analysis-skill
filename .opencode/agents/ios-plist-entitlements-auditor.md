@@ -53,3 +53,5 @@ Work through PLS-01..18 against the extracted plist/entitlements in `engagement-
 
 ## Output
 Append to `engagement-<slug>/findings/findings.jsonl`, prefix `IOS-PLS-NNN`. Quote the literal plist/entitlement XML as evidence. For `attacker_model`: a custom URL scheme with no validation that triggers a sensitive action is at minimum `other-app` (another app can register/trigger it) and consider `remote` if it's also reachable via a web page redirect (`<meta http-equiv="refresh">` or `window.location`); cross-reference `clipboard-webview-oauth.md` DLK-01/ADV-40. Over-broad entitlements (app-groups, keychain-access-groups) are findings about blast radius, not direct exploitability. Rate them accordingly, and let `storage-crypto-auditor`'s findings about what's actually *in* that shared container drive the severity.
+
+Every `evidence[].artifact` is engagement-relative and must start with `findings/evidence/<finding_id>/` (see `finding-schema.md`); `validate_findings.py --fix-paths` repairs the legacy `evidence/<finding_id>/...` shape.
