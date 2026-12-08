@@ -18,6 +18,7 @@ deterministic and is currently left to the orchestrating model's memory:
                       verdicts the prosecutor/skeptics wrote, and write the result;
 * ``consolidate``   — merge prosecutor case + skeptic verdicts + decision into the
                       canonical ``exploitation/<id>.md``;
+* ``shortcut``      — route low/info findings straight to ``informational``;
 * ``validate``      — check pipeline invariants.
 
 This does not replace ``severity-rating.md``; it *encodes* its decision rule so
@@ -504,6 +505,56 @@ def cmd_merge(args: argparse.Namespace) -> int:
 
     save_findings(engagement, records)
     print(f"merged {len(dup_ids)} finding(s) into {args.canonical_id}")
+    return 0
+
+
+SHORTCUT_SEVERITIES = {"low", "info"}
+
+
+def cmd_shortcut(args: argparse.Namespace) -> int:
+    """Route low/info findings straight to informational (issue #29 P1-8)."""
+    engagement = args.engagement.resolve()
+    ensure_authorized(engagement, "route low/info findings to informational")
+    records, warnings = load_findings(engagement)
+    for w in warnings:
+        print(f"warning: {w}", file=sys.stderr)
+
+    by_id = {r.get("finding_id"): r for r in records}
+    ids = list(dict.fromkeys(args.ids))
+    problems: list[str] = []
+    for fid in ids:
+        rec = by_id.get(fid)
+        if rec is None:
+            problems.append(f"finding {fid} not found in findings.jsonl")
+            continue
+        if rec.get("status") not in MERGEABLE_STATUSES:
+            problems.append(f"{fid} is {rec.get('status')}; shortcut only applies to candidate/under-review")
+            continue
+        severity = rec.get("severity_initial")
+        if severity not in SHORTCUT_SEVERITIES:
+            problems.append(f"{fid} has severity_initial {severity!r}; shortcut refuses anything above low")
+
+    if problems:
+        for problem in problems:
+            print(f"error: {problem}", file=sys.stderr)
+        return 2
+
+    reason = f"routed straight to informational per SKILL.md low-severity shortcut: {args.reason}"
+    if args.dry_run:
+        for fid in ids:
+            print(f"[dry-run] would route {fid} to informational/{by_id[fid].get('severity_initial')}")
+        return 0
+
+    for fid in ids:
+        rec = by_id[fid]
+        rec["status"] = "informational"
+        rec["final_severity"] = rec.get("severity_initial")
+        rec["final_rating_reason"] = reason
+        print(f"shortcut {fid} -> informational/{rec['final_severity']}")
+
+    save_findings(engagement, records)
+    print(f"routed {len(ids)} finding(s) straight to informational")
+    print("note: shortcut skips the panel; validate --coverage still expects a 'panel' row for a full audit")
     return 0
 
 
@@ -1524,6 +1575,50 @@ def run_self_test() -> int:
         if not ok:
             failures += 1
 
+    # P1-8 (issue #29): low/info shortcut is mechanical and refuses above low.
+    with tempfile.TemporaryDirectory() as tmp:
+        eng = Path(tmp) / "engagement-shortcut"
+        (eng / "findings").mkdir(parents=True)
+        scope_path(eng).write_text(
+            "# Scope\n- Authorization: own-app\n- Coverage: full-audit\n"
+            "- Target: com.example.app\n- Dynamic testing: none\n", encoding="utf-8")
+        save_findings(eng, [
+            {"finding_id": "AND-SCT-001", "status": "candidate", "severity_initial": "low"},
+            {"finding_id": "AND-SCT-002", "status": "candidate", "severity_initial": "info"},
+            {"finding_id": "AND-SCT-003", "status": "candidate", "severity_initial": "medium"},
+        ])
+        rc = cmd_shortcut(argparse.Namespace(
+            engagement=eng, ids=["AND-SCT-001", "AND-SCT-002"],
+            reason="cosmetic best-practice deviations", dry_run=False))
+        records, _ = load_findings(eng)
+        by_id = {r["finding_id"]: r for r in records}
+        expected_reason = ("routed straight to informational per SKILL.md low-severity shortcut: "
+                           "cosmetic best-practice deviations")
+        ok = (rc == 0
+              and by_id["AND-SCT-001"].get("status") == "informational"
+              and by_id["AND-SCT-001"].get("final_severity") == "low"
+              and by_id["AND-SCT-001"].get("final_rating_reason") == expected_reason
+              and by_id["AND-SCT-002"].get("status") == "informational"
+              and by_id["AND-SCT-002"].get("final_severity") == "info")
+        print(f"self-test [{'ok' if ok else 'FAIL'}] shortcut writes status/final_severity/final_rating_reason for low+info")
+        if not ok:
+            failures += 1
+
+        rc = cmd_validate(argparse.Namespace(engagement=eng, coverage=False))
+        ok = rc == 0
+        print(f"self-test [{'ok' if ok else 'FAIL'}] shortcut keeps validate clean")
+        if not ok:
+            failures += 1
+
+        rc = cmd_shortcut(argparse.Namespace(
+            engagement=eng, ids=["AND-SCT-003"], reason="not allowed", dry_run=False))
+        records, _ = load_findings(eng)
+        by_id = {r["finding_id"]: r for r in records}
+        ok = rc == 2 and by_id["AND-SCT-003"].get("status") == "candidate"
+        print(f"self-test [{'ok' if ok else 'FAIL'}] shortcut refuses a medium finding and writes nothing")
+        if not ok:
+            failures += 1
+
     return 1 if failures else 0
 
 
@@ -1592,6 +1687,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--reason", required=True, help="why these records describe the same root cause")
     sp.add_argument("--dry-run", action="store_true")
     sp.set_defaults(func=cmd_merge)
+
+    sp = sub.add_parser("shortcut", help="route low/info findings straight to informational")
+    engagement_arg(sp)
+    sp.add_argument("ids", nargs="+", help="finding id(s) to route to informational")
+    sp.add_argument("--reason", required=True, help="why the panel is unnecessary (low/info only)")
+    sp.add_argument("--dry-run", action="store_true")
+    sp.set_defaults(func=cmd_shortcut)
 
     sp = sub.add_parser("under-review", help="flip candidate -> under-review")
     engagement_arg(sp)
