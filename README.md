@@ -242,7 +242,7 @@ python3 scripts/orchestrate.py --self-test
 python3 scripts/orchestrate.py authorize engagement-<slug>/ --basis own-app --target <app> --detail "<the user's words>" --dynamic none   # record Step 0
 python3 scripts/orchestrate.py status      engagement-<slug>/                 # pipeline state + panel queue
 python3 scripts/orchestrate.py phase      engagement-<slug>/ preflight --done --by scripts/preflight.py   # coverage ledger
-python3 scripts/orchestrate.py claim       engagement-<slug>/ AND-ADV --count 10 --agent network-backend-auditor
+python3 scripts/orchestrate.py claim       engagement-<slug>/ AND-ADV --count 10 --for network-backend-auditor  # one range per specialist
 python3 scripts/orchestrate.py dedup       engagement-<slug>/                 # merge candidates by fingerprint
 python3 scripts/orchestrate.py merge       engagement-<slug>/ <canonical-id> <dup-id>... --reason "<why>"  # near-duplicates the fingerprint missed
 python3 scripts/orchestrate.py shortcut    engagement-<slug>/ <low-id>... --reason "<why>"  # low/info straight to informational
