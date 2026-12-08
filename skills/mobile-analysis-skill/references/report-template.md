@@ -2,7 +2,7 @@
 
 `report-synthesizer` renders this skeleton twice, once per language, into `report/final-report.en.md` and `report/final-report.pt-BR.md`. Labels come from `report-i18n.md`: every `{{L_*}}`/`{{S_*}}`/`{{H_*}}` token is a key in that file, and every enum value (severity, status, attacker model, coverage) goes through its enum table. Finding IDs, CWE/MASVS/ref IDs, CVSS vectors, paths and code identifiers are never translated.
 
-The HTML version uses the companion `report-template.html`. It is the primary deliverable, and both files must agree on every fact.
+The HTML version uses the companion `report-template.html`. It is the primary deliverable: every finding is anchored and cross-linked, Confirmed/Potential cards are open, and the panel's exploit steps render explicitly. Both files must agree on every fact.
 
 Fill every section; write `{{NONE_IDENTIFIED}}` rather than deleting a heading.
 

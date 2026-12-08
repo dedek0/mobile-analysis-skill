@@ -30,6 +30,7 @@ import re
 import sys
 import tempfile
 from collections import Counter
+from html.parser import HTMLParser
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -183,6 +184,37 @@ def compare(name: str, left: dict, right: dict, problems: list[str]) -> None:
         problems.append(f"MISMATCH {name}: coverage attestation differs: {diff}")
 
 
+class _TagBalance(HTMLParser):
+    VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.stack: list[str] = []
+        self.errors: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs) -> None:
+        if tag not in self.VOID:
+            self.stack.append(tag)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in self.VOID:
+            return
+        if self.stack and self.stack[-1] == tag:
+            self.stack.pop()
+        else:
+            self.errors.append(f"unexpected </{tag}> (open: {self.stack[-3:]})")
+
+
+def html_balance_problems(text: str) -> list[str]:
+    parser = _TagBalance()
+    parser.feed(text)
+    parser.close()
+    errors = list(parser.errors)
+    if parser.stack:
+        errors.append(f"unclosed tag(s): {parser.stack}")
+    return errors
+
+
 def navigation_problems(text: str, label: str) -> list[str]:
     """Per-file anchor/link integrity for the HTML rendering (issue #18).
 
@@ -320,6 +352,61 @@ def run_self_test() -> int:
         print(f"self-test [{'ok' if ok else 'FAIL'}] md attestation state mismatch is caught")
         if not ok:
             failures += 1
+
+    # issue #18 Phase 3: the checked-in golden fixture must keep the full new markup valid,
+    # and stay executable documentation of the card shape. It is a repo test asset, not a
+    # runtime asset, so an installed bundle (no tests/ directory) skips it honestly.
+    repo_root = Path(__file__).resolve().parent.parent
+    if (repo_root / ".github").is_dir():
+        fixture = repo_root / "tests" / "fixtures" / "golden-report"
+        golden_problems = check(fixture)
+        print(f"self-test [{'ok' if not golden_problems else 'FAIL'}] golden report fixture passes parity "
+              f"({len(golden_problems)} problem(s))")
+        if golden_problems:
+            for problem in golden_problems:
+                print(f"  {problem}")
+            failures += 1
+
+        feature_expectations = {
+            "finding rows": ('data-fact="finding"', 3),
+            "finding anchors": ('id="f-', 3),
+            "open cards": (" open>", 2),
+            "chip row": ('class="chip-row"', 2),
+            "exploit steps": ('class="steps"', 2),
+            "command blocks": ('<pre class="cmd">', 2),
+            "panel blockquotes": ("<blockquote>", 2),
+            "fix blocks": ('class="fix-block"', 2),
+            "transcript links": ('href="../exploitation/', 2),
+            "false positive has no anchor": ('id="f-AND-CRY-001"', 0),
+        }
+        for lang in LANGS:
+            html = (fixture / f"final-report.{lang}.html").read_text(encoding="utf-8")
+            md = (fixture / f"final-report.{lang}.md").read_text(encoding="utf-8")
+            for name, (needle, expected) in feature_expectations.items():
+                found = html.count(needle)
+                ok = found == expected
+                print(f"self-test [{'ok' if ok else 'FAIL'}] golden {lang}: {name} ({found}/{expected})")
+                if not ok:
+                    failures += 1
+            balance = html_balance_problems(html)
+            ok = not balance
+            print(f"self-test [{'ok' if ok else 'FAIL'}] golden {lang}: HTML tags balance ({len(balance)} error(s))")
+            if not ok:
+                for error in balance:
+                    print(f"  {error}")
+                failures += 1
+            md_checks = (
+                ("markdown finding headings", len(MD_FINDING_ID.findall(md)) == 2),
+                ("markdown preconditions line", ("Preconditions" if lang == "en" else "Pré-condições") in md),
+                ("markdown fenced command", "  adb shell am start" in md),
+                ("markdown why-not-confirmed", ("Why it is not Confirmed" if lang == "en" else "Por que não está Confirmado") in md),
+            )
+            for name, ok in md_checks:
+                print(f"self-test [{'ok' if ok else 'FAIL'}] golden {lang}: {name}")
+                if not ok:
+                    failures += 1
+    else:
+        print("self-test [ok] golden fixture is a repo asset; installed-bundle self-test skips it")
 
     return 1 if failures else 0
 

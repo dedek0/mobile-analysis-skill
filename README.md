@@ -33,7 +33,7 @@ This is a hardened, restructured fork of [`harshdhamaniya/mobile-security-skill`
 - **`scripts/taint_engine.py`** — a deterministic taint pre-pass: **Semgrep** rules (`rules/semgrep/`) over decompiled Java/Kotlin/Swift/JS, **FlowDroid** for Android when configured, and **Hermes/React Native** support via `hbc-decompiler` (hermes-dec) plus a deterministic JS pattern extractor.
 - **`scripts/preflight.py`** — a deterministic **Phase 1b stack & tooling gate** (issue #13): fingerprints the framework from the artifact itself (Hermes/Flutter/Unity/Cordova/native, APK/AAB/IPA or decompiled dir), verifies the toolchain that stack requires and fails fast with the exact install command, and emits the routing table that decides which of the 13 static specialists are REQUIRED / RECOMMENDED / N/A. The orchestrator keeps no discretion over *which phases run* — "static only" disables Phase 3 only, and coverage (`full-audit` vs `targeted-check`) is recorded in `scope.md` by `authorize --coverage`.
 - **`references/framework-playbooks.md`** — per-stack addenda so a React Native/Flutter/Cordova/Unity target never gets a Java-only audit: where the business logic actually lives (Hermes bundle via `hbc-disassembler`, Flutter `libapp.so` snapshot, `assets/www`, IL2CPP metadata), the read order, and stack-specific checks mapped to the same STO/TNT/WEB/OAU/ADV ref IDs. Routed specialists receive the matching section alongside their primary reference.
-- **Bilingual, parity-checked reports** — English + Portuguese (BR), HTML + Markdown, with CWE and CVSS 3.1 per finding, and a `check_report_parity.py` gate that the two renderings state the same facts.
+- **Bilingual, parity-checked, navigable reports** — English + Portuguese (BR), HTML + Markdown, with CWE and CVSS 3.1 per finding. Every finding carries a stable `id="f-<finding_id>"` anchor cross-linked from the summary, top-3 risks, plan and coverage table; severity drives a card stripe, row tint and distribution bar; Confirmed/Potential cards are open by default (so print/PDF keeps the body) and show the prosecutor's precise preconditions, numbered evidence-cited attack steps and exact dynamic commands in monospace blocks. `check_report_parity.py` gates that both languages state the same facts and that every anchor/link resolves. Zero JS, zero external dependencies, and a `prefers-color-scheme` dark mode.
 
 It has been run end-to-end against a deliberately vulnerable training APK — see [Credits](#credits).
 
@@ -302,9 +302,9 @@ It writes reproducible traces to `findings/taint.jsonl` (each with rule id, refe
 | [`dynamic-runtime-verifier`](agents/dynamic-runtime-verifier.md) | 3 | [`advanced-attacks.md`](skills/mobile-analysis-skill/references/advanced-attacks.md) Part G + every doc's dynamic-confirmation steps |
 | [`exploit-verifier-prosecutor`](agents/exploit-verifier-prosecutor.md) | 4 | [`severity-rating.md`](skills/mobile-analysis-skill/references/severity-rating.md) |
 | [`exploitability-skeptic`](agents/exploitability-skeptic.md) | 4 | [`severity-rating.md`](skills/mobile-analysis-skill/references/severity-rating.md) |
-| [`report-synthesizer`](agents/report-synthesizer.md) | 5 | [`report-template.md`](skills/mobile-analysis-skill/references/report-template.md) + [`report-template.html`](skills/mobile-analysis-skill/references/report-template.html) |
+| [`report-synthesizer`](agents/report-synthesizer.md) | 5 | [`report-template.md`](skills/mobile-analysis-skill/references/report-template.md) + [`report-template.html`](skills/mobile-analysis-skill/references/report-template.html) — anchored, severity-ranked, open cards with explicit exploit steps; [`report-i18n.md`](skills/mobile-analysis-skill/references/report-i18n.md) keeps EN/PT-BR in lockstep |
 
-Every specialist agent gets `Read, Grep, Glob, Bash, Write`: enough to decompile, grep, and instrument, never blanket `Edit` on a target's source. The prosecutor, skeptic, and report-synthesizer are deliberately scoped to `Read`/`Grep`/`Glob`/`Write` only (no `Bash`). They adjudicate from evidence the specialists already gathered rather than generating new evidence unilaterally; if they need more, they say so and the orchestrator loops back to a specialist instead.
+Every specialist agent gets `Read, Grep, Glob, Bash, Write`: enough to decompile, grep, and instrument, never blanket `Edit` on a target's source. The prosecutor, skeptic, and report-synthesizer are deliberately scoped to `Read`/`Grep`/`Glob`/`Write` only (no `Bash`). They adjudicate from evidence the specialists already gathered rather than generating new evidence unilaterally; if they need more, they say so and the orchestrator loops back to a specialist instead. The synthesizer's HTML deliverable is navigable and print-safe without a device or a network: per-finding anchors, cross-links, severity hierarchy and the panel's proven exploit steps all come from data the pipeline already recorded — no script, CDN or external font is involved.
 
 ## Repository layout
 
@@ -332,7 +332,7 @@ mobile-analysis-skill/
 │       ├── framework-playbooks.md         # per-stack addenda: Hermes bundle, Flutter snapshot, assets/www, IL2CPP
 │       ├── finding-schema.md              # the JSON shape every agent writes
 │       ├── severity-rating.md             # the adversarial confirmation decision rule
-│       ├── report-template.md / .html     # report skeletons (EN + PT-BR)
+│       ├── report-template.md / .html     # report skeletons (EN + PT-BR; anchored, navigable, print-safe)
 │       └── report-i18n.md                 # EN / PT-BR labels, enum translations, glossary
 ├── scripts/
 │   ├── orchestrate.py                     # deterministic pipeline state machine + decision rule
@@ -365,7 +365,7 @@ python3 scripts/check_report_parity.py engagement-<slug>/report/  # must print O
 python3 scripts/cvss31.py "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"  # 9.8 (critical)
 ```
 
-CI (`.github/workflows/ci.yml`) runs the validator, orchestrator and taint-engine self-tests on every push and pull request. Real engagements are gitignored and are not checked in CI.
+CI (`.github/workflows/ci.yml`) runs the validator, orchestrator, preflight and taint-engine self-tests on every push and pull request, plus the report parity checker with its checked-in golden fixture (`tests/fixtures/golden-report/`) so the anchored, open-card report markup and the EN/PT-BR parity checks cannot silently regress. Real engagements are gitignored and are not checked in CI.
 
 ## Usage
 
@@ -410,7 +410,7 @@ I want to see how many of the known-intentional bugs get confirmed vs. flagged p
 
 **More examples**: [`examples/prompts.md`](examples/prompts.md) has the full library (framework-specific prompts, dynamic/device-connected requests, CTF targets, re-testing after a fix, phrasing tips).
 
-**Output**: everything lands in `engagement-<slug>/` next to wherever you're working: `scope.md` (authorization + coverage record), `preflight.json` (stack fingerprint, tool availability, specialist routing), `target-profile.md` (attack-surface map), `findings/findings.jsonl` (candidate findings), `findings/taint.jsonl` (deterministic taint/Hermes traces), `exploitation/<id>.md` (consolidated panel transcript) plus the machine-readable `*.prosecutor.json` / `*.skeptic-*.json`, and `report/final-report.{en,pt-BR}.{html,md}` (self-contained HTML + Markdown, color-coded severity/status, CWE + CVSS 3.1 per finding). `engagement-*/` is gitignored — never commit one.
+**Output**: everything lands in `engagement-<slug>/` next to wherever you're working: `scope.md` (authorization + coverage record), `preflight.json` (stack fingerprint, tool availability, specialist routing), `target-profile.md` (attack-surface map), `findings/findings.jsonl` (candidate findings), `findings/taint.jsonl` (deterministic taint/Hermes traces), `exploitation/<id>.md` (consolidated panel transcript) plus the machine-readable `*.prosecutor.json` / `*.skeptic-*.json`, and `report/final-report.{en,pt-BR}.{html,md}` (self-contained HTML + Markdown). The HTML deliverable is the navigable one: every finding has a stable `#f-<finding_id>` anchor cross-linked from the summary, top-3 risks, plan and coverage table, severity-colored cards and a distribution bar, open Confirmed/Potential cards with explicit preconditions, numbered evidence-cited exploit steps, monospace dynamic commands, and CWE + CVSS 3.1 per finding — all printable/PDF-safe with no JavaScript. `engagement-*/` is gitignored — never commit one.
 
 ## Authorization & Legal
 
