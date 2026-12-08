@@ -1,6 +1,6 @@
 # Finding Schema
 
-Every specialist agent emits findings in this exact shape so the exploitation panel and report synthesizer can process them mechanically. Write findings as a JSON array (or JSON objects appended to a shared `findings.jsonl`) under the engagement's working directory (see `SKILL.md` for where that is). One object per candidate issue; do not pre-merge duplicates, the synthesizer dedupes later.
+Every specialist agent emits findings in this exact shape so the exploitation panel and report synthesizer can process them mechanically. Write findings as a JSON array (or JSON objects appended to a shared `findings.jsonl`) under the engagement's working directory (see `SKILL.md` for where that is). One object per candidate issue; do not pre-merge duplicates inside a record, the orchestrator's `dedup`/`merge` handles them before the panel.
 
 ```json
 {

@@ -10,6 +10,7 @@ deterministic and is currently left to the orchestrating model's memory:
 * ``phase``         — record a pipeline phase in ``findings/phases.jsonl``,
                       the coverage ledger ``validate --coverage`` checks;
 * ``dedup``         — merge candidate findings that share a fingerprint;
+* ``merge``         — merge explicit near-duplicate findings into a canonical one;
 * ``under-review``  — flip ``candidate`` -> ``under-review`` atomically;
 * ``next``          — print the deterministic queue of findings awaiting a verdict;
 * ``decide``        — apply the severity-rating.md decision rule to the structured
@@ -239,6 +240,43 @@ def _dedup_records(records: list[dict]) -> int:
     return merged
 
 
+def _union_evidence(left: list, right: list) -> list:
+    """Union two evidence lists, preserving order and dropping exact repeats."""
+    out: list = []
+    seen: set[str] = set()
+    for item in list(left) + list(right):
+        key = json.dumps(item, sort_keys=True, ensure_ascii=False)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(item)
+    return out
+
+
+def _merge_near_duplicate(canonical: dict, dup: dict, reason: str) -> None:
+    """Merge ``dup`` into ``canonical`` (issue #29 P0-3).
+
+    Unlike ``dedup``, this is driven by an explicit orchestrator decision, so it
+    must also handle records whose ``component``/``sink``/``ref_ids`` differ.
+    """
+    canonical["ref_ids"] = sorted(set(canonical.get("ref_ids", []) + dup.get("ref_ids", [])))
+    canonical["evidence"] = _union_evidence(canonical.get("evidence", []), dup.get("evidence", []))
+    if SEVERITY_RANK.get(dup.get("severity_initial"), 99) < SEVERITY_RANK.get(
+        canonical.get("severity_initial"), 99
+    ):
+        canonical["severity_initial"] = dup.get("severity_initial")
+
+    cid = canonical.get("finding_id")
+    did = dup.get("finding_id")
+    canonical["notes"] = (
+        canonical.get("notes", "") + f" merged {did} into {cid} ({reason})"
+    ).strip()
+    dup["status"] = "informational"
+    dup["final_rating_reason"] = f"merged into {cid} ({reason})"
+    dup["final_severity"] = canonical.get("severity_initial")
+    dup["notes"] = (dup.get("notes", "") + f" merged into {cid} ({reason})").strip()
+
+
 def read_json(path: Path, *, strict: bool = False) -> dict | None:
     """Load a JSON object. With ``strict`` an unparseable file is a hard error.
 
@@ -380,8 +418,11 @@ def cmd_status(args: argparse.Namespace) -> int:
         print("terminal:")
         for r in done:
             p = panel_progress(engagement, r)
-            print(f"  {p['id']:<14} {r.get('status')}/{r.get('final_severity')} "
-                  f"skeptics={p['skeptics']}")
+            line = (f"  {p['id']:<14} {r.get('status')}/{r.get('final_severity')} "
+                    f"skeptics={p['skeptics']}")
+            if r.get("status") == "informational" and r.get("final_rating_reason"):
+                line += f"  ({r['final_rating_reason']})"
+            print(line)
     return 0
 
 
@@ -401,6 +442,57 @@ def cmd_dedup(args: argparse.Namespace) -> int:
     save_findings(engagement, records)
     record_phase(engagement, "dedup", "orchestrate.py")
     print(f"merged {merged} finding(s)")
+    return 0
+
+
+MERGEABLE_STATUSES = {"candidate", "under-review"}
+
+
+def cmd_merge(args: argparse.Namespace) -> int:
+    """Merge explicit near-duplicate findings into the canonical record (issue #29 P0-3)."""
+    engagement = args.engagement.resolve()
+    ensure_authorized(engagement, "merge near-duplicate findings")
+    records, warnings = load_findings(engagement)
+    for w in warnings:
+        print(f"warning: {w}", file=sys.stderr)
+
+    by_id = {r.get("finding_id"): r for r in records}
+    canonical = by_id.get(args.canonical_id)
+    if canonical is None:
+        raise SystemExit(f"error: canonical finding {args.canonical_id} not found in findings.jsonl")
+
+    dup_ids = list(args.dup_ids)
+    if args.canonical_id in dup_ids:
+        raise SystemExit(f"error: canonical {args.canonical_id} cannot also be a duplicate")
+    if len(set(dup_ids)) != len(dup_ids):
+        raise SystemExit("error: duplicate ids in the merge list; each id may appear once")
+
+    if canonical.get("status") not in MERGEABLE_STATUSES:
+        raise SystemExit(
+            f"error: canonical {args.canonical_id} is {canonical.get('status')}; "
+            "merge only candidate/under-review findings"
+        )
+    for did in dup_ids:
+        dup = by_id.get(did)
+        if dup is None:
+            raise SystemExit(f"error: finding {did} not found in findings.jsonl")
+        if dup.get("status") not in MERGEABLE_STATUSES:
+            raise SystemExit(
+                f"error: {did} is {dup.get('status')}; merge only candidate/under-review findings "
+                "(a terminal finding already has a decision)"
+            )
+
+    if args.dry_run:
+        for did in dup_ids:
+            print(f"[dry-run] would merge {did} into {args.canonical_id} ({args.reason})")
+        return 0
+
+    for did in dup_ids:
+        _merge_near_duplicate(canonical, by_id[did], args.reason)
+        print(f"merged {did} into {args.canonical_id} ({args.reason})")
+
+    save_findings(engagement, records)
+    print(f"merged {len(dup_ids)} finding(s) into {args.canonical_id}")
     return 0
 
 
@@ -913,6 +1005,69 @@ def run_self_test() -> int:
         if not ok:
             failures += 1
 
+    # P0-3 (issue #29): explicit near-duplicate merge for records the
+    # fingerprint cannot collide (different component/sink/ref_ids).
+    with tempfile.TemporaryDirectory() as tmp:
+        eng = Path(tmp) / "engagement-merge"
+        (eng / "findings").mkdir(parents=True)
+        scope_path(eng).write_text(
+            "# Scope\n- Authorization: own-app\n- Coverage: full-audit\n"
+            "- Target: com.example.app\n- Dynamic testing: none\n", encoding="utf-8")
+        save_findings(eng, [
+            {"finding_id": "AND-MRG-001", "status": "candidate",
+             "agent": "webview-security-auditor",
+             "component": "com.example.app.WebActivity", "sink": "loadUrl",
+             "ref_ids": ["WEB-01"], "severity_initial": "medium",
+             "evidence": [{"type": "static", "artifact": "findings/evidence/AND-MRG-001/a.txt"}],
+             "notes": ""},
+            {"finding_id": "AND-MRG-002", "status": "candidate",
+             "agent": "taint-flow-analyst",
+             "component": "AuthBridge", "sink": "getToken exposed to JS",
+             "ref_ids": ["TNT-02"], "severity_initial": "high",
+             "evidence": [{"type": "dynamic", "artifact": "findings/evidence/AND-MRG-002/b.txt"}],
+             "notes": ""},
+        ])
+        cmd_merge(argparse.Namespace(
+            engagement=eng, canonical_id="AND-MRG-001", dup_ids=["AND-MRG-002"],
+            reason="same JS bridge root cause described by two specialists", dry_run=False))
+        merged, _ = load_findings(eng)
+        by_id = {r["finding_id"]: r for r in merged}
+        canonical, dup = by_id["AND-MRG-001"], by_id["AND-MRG-002"]
+        ok = (dup.get("status") == "informational"
+              and dup.get("final_rating_reason") ==
+              "merged into AND-MRG-001 (same JS bridge root cause described by two specialists)"
+              and canonical.get("ref_ids") == ["TNT-02", "WEB-01"]
+              and len(canonical.get("evidence", [])) == 2
+              and canonical.get("severity_initial") == "high"
+              and "merged AND-MRG-002 into AND-MRG-001" in canonical.get("notes", "")
+              and "merged into AND-MRG-001" in dup.get("notes", ""))
+        print(f"self-test [{'ok' if ok else 'FAIL'}] merge unions ref_ids/evidence and marks the dup informational with its reason")
+        if not ok:
+            failures += 1
+
+        rc = cmd_validate(argparse.Namespace(engagement=eng, coverage=False))
+        ok = rc == 0
+        print(f"self-test [{'ok' if ok else 'FAIL'}] merge keeps validate clean")
+        if not ok:
+            failures += 1
+
+        # A terminal finding already has a decision; merge must not overwrite it.
+        save_findings(eng, [
+            {"finding_id": "AND-MRG-003", "status": "confirmed", "severity_initial": "high",
+             "final_severity": "high"},
+            {"finding_id": "AND-MRG-004", "status": "candidate", "severity_initial": "medium"},
+        ])
+        try:
+            cmd_merge(argparse.Namespace(
+                engagement=eng, canonical_id="AND-MRG-004", dup_ids=["AND-MRG-003"],
+                reason="test", dry_run=False))
+            refused = False
+        except SystemExit:
+            refused = True
+        print(f"self-test [{'ok' if refused else 'FAIL'}] merge refuses to overwrite a terminal finding")
+        if not refused:
+            failures += 1
+
     # claim self-test
     recs = [{"finding_id": "AND-ADV-001"}, {"finding_id": "AND-ADV-002"}]
     resvs = [{"ids": ["AND-ADV-003"]}]
@@ -1168,6 +1323,14 @@ def build_parser() -> argparse.ArgumentParser:
     engagement_arg(sp)
     sp.add_argument("--dry-run", action="store_true")
     sp.set_defaults(func=cmd_dedup)
+
+    sp = sub.add_parser("merge", help="merge explicit near-duplicate findings into a canonical record")
+    engagement_arg(sp)
+    sp.add_argument("canonical_id", help="finding id that keeps the record")
+    sp.add_argument("dup_ids", nargs="+", help="finding id(s) to merge into the canonical record")
+    sp.add_argument("--reason", required=True, help="why these records describe the same root cause")
+    sp.add_argument("--dry-run", action="store_true")
+    sp.set_defaults(func=cmd_merge)
 
     sp = sub.add_parser("under-review", help="flip candidate -> under-review")
     engagement_arg(sp)
