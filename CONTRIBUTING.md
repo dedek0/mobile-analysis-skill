@@ -74,6 +74,14 @@ grounded in. When adding a check:
 4. Keep the report mapping (`masvs`, `ref_ids`, CWE/CVSS guidance) consistent
    with `finding-schema.md` and `severity-rating.md`.
 
+A **complementary bundle** may keep its checklist in its own
+`<bundle>/references/` instead: `validate_findings.py` indexes the base
+references plus every sibling `*/references/` directory (and any
+`--references-dir` passed explicitly), so a bundle can introduce a new ID domain
+(e.g. `RCE-*`) without copying its docs into the base skill. Keep the base
+bundle's own checklists where they are — only bundle-created IDs belong in the
+bundle.
+
 ## Running the checks
 
 Before opening a PR, run the same checks CI runs:
@@ -87,11 +95,14 @@ python3 scripts/preflight.py --self-test
 python3 scripts/check_report_parity.py --self-test
 python3 scripts/taint_engine.py --self-test
 python3 skills/rasp-bypass-scan/scripts/rasp_scan.py --self-test
+python3 skills/race-condition-scan/scripts/race_scan.py --self-test
+python3 skills/race-condition-scan/scripts/race_probe.py --self-test
 python3 scripts/sync_opencode_agents.py --check
 ```
 
-CI also installs the base bundle and the base + RASP bundles into scratch
-projects and asserts that each installed bundle is self-contained.
+CI also installs the base bundle and the base plus each complementary bundle
+(RASP bypass scan, race-condition scan) into scratch projects and asserts that
+each installed bundle is self-contained.
 
 ## License
 

@@ -1,0 +1,561 @@
+{
+  "version": 1,
+  "description": "Deterministic concurrency/race signal sites for race_scan.py. Signals are candidates, not findings: each hit must be verified by the business-logic specialist against the live flow (and, where possible, replay) before it enters findings.jsonl. 'unless_patterns' means the check is already present in the same file; verify the client-wide interceptor before treating a hit as a missing control.",
+  "rules": [
+    {
+      "id": "T1-MUTATING-ENDPOINT",
+      "tier": "server-authoritative",
+      "platform": "both",
+      "ref_id": "RCE-01",
+      "confidence": "medium",
+      "signal": "Mutating endpoint with no idempotency key in the same file",
+      "patterns": [
+        "@(?:POST|PUT|PATCH|DELETE)\\s*\\(\\s*\"[^\"]{0,200}(?i:redeem|coupon|promo|checkout|purchase|withdraw|transfer|refund|claim|subscribe)",
+        "\"(?:POST|PUT|PATCH|DELETE)\\s+[^\"]{0,200}(?i:redeem|coupon|promo|checkout|purchase|withdraw|transfer|refund|claim)[^\"]{0,80}\"",
+        "https?://[^\"'\\s]{0,200}(?i:promo|redeem|coupon|checkout|withdraw|transfer|refund)",
+        "(?i)(?:url|endpoint|path)\\s*=\\s*\"[^\"]*(?:redeem|coupon|promo|checkout|withdraw|transfer|refund)[^\"]*\"",
+        "const-string[^\\n]*\"[^\"]*(?i:promo|redeem|coupon|checkout|withdraw|transfer)[^\"]*\""
+      ],
+      "globs": [
+        "**/*.kt",
+        "**/*.java",
+        "**/*.smali",
+        "**/*.swift",
+        "**/*.m",
+        "**/*.js",
+        "**/*.ts",
+        "**/*.dart",
+        "**/*.cs"
+      ],
+      "unless_patterns": [
+        "(?i)idempotenc",
+        "client[_]?request[_]?id",
+        "X-Request-Id",
+        "\\bidempotent\\b"
+      ],
+      "weakness_hint": "A mutating flow is visible without an idempotency key or client request id. The server may still reject duplicates, and a global OkHttp/Ktor interceptor may add the header: confirm both before reporting.",
+      "probe_hint": "Capture the request and replay it with race_probe.py --concurrency 5 (or two real sessions). Count how many responses succeed and whether the side effect repeats.",
+      "refutes": "The server rejects the duplicate (409/422/already-redeemed), an interceptor/signing layer adds a unique key, or N concurrent requests produce exactly one success."
+    },
+    {
+      "id": "T1-REDEEM-MULTI",
+      "tier": "server-authoritative",
+      "platform": "both",
+      "ref_id": "RCE-02",
+      "confidence": "low",
+      "signal": "Coupon/promo redemption flow reachable from a direct submit path",
+      "patterns": [
+        "(?i)(?:redeem|coupon|promo|cashback)[\\s\\S]{0,200}(?:onClick|submit|send|enqueue|execute|dataTask|HttpURLConnection|OkHttpClient)"
+      ],
+      "globs": [
+        "**/*.kt",
+        "**/*.java",
+        "**/*.smali",
+        "**/*.swift",
+        "**/*.m",
+        "**/*.js",
+        "**/*.ts",
+        "**/*.dart",
+        "**/*.cs"
+      ],
+      "unless_patterns": [
+        "(?i)alreadyRedeemed",
+        "(?i)singleUse",
+        "(?i)\\bused\\b",
+        "(?i)redeemLimit",
+        "(?i)one_?time"
+      ],
+      "weakness_hint": "Single-use enforcement is a server property; a client that only hides the button is not a control. Look for a local 'used' flag with no authoritative check.",
+      "probe_hint": "Replay the same redeem request N times concurrently with the same account, then inspect whether the reward was credited more than once.",
+      "refutes": "The server returns 'already redeemed' for every duplicate, or the value credited is capped/idempotent server-side."
+    },
+    {
+      "id": "T1-OTP-REPLAY",
+      "tier": "server-authoritative",
+      "platform": "both",
+      "ref_id": "RCE-03",
+      "confidence": "low",
+      "signal": "OTP/MFA verification flow without attempt, expiry or single-use markers",
+      "patterns": [
+        "(?i)(?:verify|validate|confirm|submit)[A-Za-z]*(?:otp|code|mfa|token)",
+        "(?i)(?:otp|one[-_ ]?time)[\\s\\S]{0,160}(?:post|request|enqueue|execute)"
+      ],
+      "globs": [
+        "**/*.kt",
+        "**/*.java",
+        "**/*.smali",
+        "**/*.swift",
+        "**/*.m",
+        "**/*.js",
+        "**/*.ts",
+        "**/*.dart",
+        "**/*.cs"
+      ],
+      "unless_patterns": [
+        "(?i)attempt",
+        "(?i)\\block",
+        "(?i)expire",
+        "(?i)\\bused\\b",
+        "(?i)resend",
+        "(?i)rate[-_ ]?limit"
+      ],
+      "weakness_hint": "A verification request with no visible attempt/expiry/single-use handling may allow replay of a valid code, or concurrent verification of the same code.",
+      "probe_hint": "Replay the same OTP concurrently and after the first success; check whether the second request is accepted and whether the session state changes twice.",
+      "refutes": "The server burns the code on first use and rate-limits verification, independent of the client UI."
+    },
+    {
+      "id": "T1-WITHDRAW-DOUBLE",
+      "tier": "server-authoritative",
+      "platform": "both",
+      "ref_id": "RCE-04",
+      "confidence": "low",
+      "signal": "Money movement (withdraw/transfer/payout) without a visible idempotency or reference token",
+      "patterns": [
+        "(?i)(?:withdraw|payout|sendMoney|transfer)[A-Za-z]*[\\s\\S]{0,200}(?:onClick|submit|enqueue|execute|dataTask)",
+        "(?i)(?:POST|PUT|PATCH)\\s+[^\"]{0,160}(?:withdraw|payout|transfer|refund)"
+      ],
+      "globs": [
+        "**/*.kt",
+        "**/*.java",
+        "**/*.smali",
+        "**/*.swift",
+        "**/*.m",
+        "**/*.js",
+        "**/*.ts",
+        "**/*.dart",
+        "**/*.cs"
+      ],
+      "unless_patterns": [
+        "(?i)idempotenc",
+        "client[_]?reference",
+        "transferReference",
+        "referenceId",
+        "transactionId",
+        "\\bnonce\\b"
+      ],
+      "weakness_hint": "Double-submission of a money-moving request is only safe when the server keys it to a unique client reference. A disabled button is UI-only defense.",
+      "probe_hint": "Replay the user's own captured request concurrently (low N, own account) and inspect the ledger/statement for duplicate debits.",
+      "refutes": "The server enforces a unique reference per transfer, or the second request returns a known duplicate error."
+    },
+    {
+      "id": "T1-BALANCE-CHECK",
+      "tier": "server-authoritative",
+      "platform": "both",
+      "ref_id": "RCE-05",
+      "confidence": "medium",
+      "signal": "Balance/eligibility check followed by a separate debit action",
+      "patterns": [
+        "(?i)(?:balance|eligible|canRedeem|hasEnough|remaining|available)[\\s\\S]{0,300}(?:debit|deduct|redeem|withdraw|transfer|spend|consume)"
+      ],
+      "globs": [
+        "**/*.kt",
+        "**/*.java",
+        "**/*.smali",
+        "**/*.swift",
+        "**/*.m",
+        "**/*.js",
+        "**/*.ts",
+        "**/*.dart",
+        "**/*.cs"
+      ],
+      "unless_patterns": [
+        "(?i)beginTransaction",
+        "(?i)FOR UPDATE",
+        "@Transaction",
+        "(?i)withTransaction",
+        "(?i)\\block\\b",
+        "(?i)atomic"
+      ],
+      "weakness_hint": "Read the balance, decide, then debit is the classic check-then-act shape. If the decision is client-side or the server performs two separate statements without a lock, two requests can both pass.",
+      "probe_hint": "Fire N concurrent debits against the same account/balance with a total above the available amount; a deficit (negative balance or over-spend) confirms it.",
+      "refutes": "The server debits atomically with a conditional update/lock and rejects the overspend, regardless of the client check."
+    },
+    {
+      "id": "T2-SUBMIT-NO-GUARD",
+      "tier": "client-local",
+      "platform": "both",
+      "ref_id": "RCE-06",
+      "confidence": "low",
+      "signal": "Submit handler with no in-flight guard",
+      "patterns": [
+        "onClick\\s*(?:=\\s*)?\\{",
+        "(?i)on[A-Za-z]*Click\\s*[({=]",
+        "setOnClickListener",
+        "(?i)onSubmit|submitOrder|handleSubmit|doSubmit",
+        "(?i)onPressed\\s*\\{",
+        "(?i)IBAction[\\s\\S]{0,80}(?:submit|pay|confirm)"
+      ],
+      "globs": [
+        "**/*.kt",
+        "**/*.java",
+        "**/*.smali",
+        "**/*.swift",
+        "**/*.m",
+        "**/*.js",
+        "**/*.ts",
+        "**/*.dart",
+        "**/*.cs"
+      ],
+      "unless_patterns": [
+        "(?i)isSubmitting",
+        "(?i)isLoading",
+        "(?i)isProcessing",
+        "isEnabled\\s*=\\s*false",
+        "(?i)debounce",
+        "(?i)inFlight",
+        "AtomicBoolean",
+        "isEnabled\\s*=\\s*NO"
+      ],
+      "weakness_hint": "A tap handler that starts the work with no disabled state, debounce or in-flight flag produces duplicate orders on a fast double tap or a slow network.",
+      "probe_hint": "On device, tap the control twice within the request window (or hook the handler) and count outbound requests/orders.",
+      "refutes": "The handler disables the control or a shared single-flight guard for the whole request, on every path."
+    },
+    {
+      "id": "T2-PREF-RMW",
+      "tier": "client-local",
+      "platform": "both",
+      "ref_id": "RCE-07",
+      "confidence": "low",
+      "signal": "SharedPreferences/UserDefaults read-modify-write on the critical path",
+      "patterns": [
+        "(?i)(?:prefs|preferences|sharedPrefs)[\\s\\S]{0,300}(?:\\.edit\\(|putInt|putLong|putString)[\\s\\S]{0,300}(?:apply\\(|commit\\()",
+        "UserDefaults[\\s\\S]{0,200}(?:set|integer|bool|object)\\("
+      ],
+      "globs": [
+        "**/*.kt",
+        "**/*.java",
+        "**/*.smali",
+        "**/*.swift",
+        "**/*.m"
+      ],
+      "unless_patterns": [
+        "(?i)synchronized",
+        "(?i)serialQueue",
+        "DispatchQueue",
+        "(?i)\\bMutex\\b",
+        "(?i)transaction"
+      ],
+      "weakness_hint": "Two components (or two processes) doing read-modify-write on prefs/UserDefaults can lose updates. apply()/commit() are atomic per write, not per transaction.",
+      "probe_hint": "Drive two writers concurrently (two activities/processes or a Frida hook on the setter) and compare the final value with the expected sum.",
+      "refutes": "All writes go through one serialized component/queue, or the value is not security- or money-bearing."
+    },
+    {
+      "id": "T2-DB-NO-TRANSACTION",
+      "tier": "client-local",
+      "platform": "both",
+      "ref_id": "RCE-08",
+      "confidence": "low",
+      "signal": "Read-modify-write across SQL statements without a transaction",
+      "patterns": [
+        "(?i)(?:query|rawQuery|find|SELECT|select)[\\s\\S]{0,400}(?:update|insert|execSQL|UPDATE|INSERT|delete)"
+      ],
+      "globs": [
+        "**/*.kt",
+        "**/*.java",
+        "**/*.smali",
+        "**/*.swift",
+        "**/*.m",
+        "**/*.dart",
+        "**/*.cs"
+      ],
+      "unless_patterns": [
+        "(?i)beginTransaction",
+        "(?i)withTransaction",
+        "@Transaction",
+        "(?i)db\\.transaction",
+        "(?i)FOR UPDATE",
+        "(?i)RoomDatabase"
+      ],
+      "weakness_hint": "Two statements without a transaction let a concurrent writer interleave between the read and the write (lost update, duplicate row, stale balance).",
+      "probe_hint": "Race two writers against the same row (two threads/processes) and check for lost updates or duplicate records.",
+      "refutes": "The read and write are a single statement, inside a transaction, or protected by a lock."
+    },
+    {
+      "id": "T2-MUTABLE-SINGLETON",
+      "tier": "client-local",
+      "platform": "both",
+      "ref_id": "RCE-09",
+      "confidence": "low",
+      "signal": "Mutable shared singleton state without synchronization",
+      "patterns": [
+        "(?:companion\\s+object|object\\s+\\w+\\s*\\{)",
+        "static\\s+(?:final\\s+)?(?:Map|List|Set|HashMap|ArrayList|[A-Za-z]+)\\s+\\w+\\s*="
+      ],
+      "globs": [
+        "**/*.kt",
+        "**/*.java",
+        "**/*.smali",
+        "**/*.swift",
+        "**/*.m",
+        "**/*.js",
+        "**/*.ts",
+        "**/*.dart",
+        "**/*.cs"
+      ],
+      "unless_patterns": [
+        "(?i)synchronized",
+        "@Volatile",
+        "(?i)Atomic",
+        "(?i)\\bMutex\\b",
+        "(?i)ConcurrentHashMap",
+        "(?i)lock"
+      ],
+      "weakness_hint": "A mutable singleton (session state, cart, counters) written from callbacks/threads without synchronization can lose or duplicate updates.",
+      "probe_hint": "Concurrent reads/writes through the singleton (instrumented test or Frida) and observe the invariant the field is supposed to hold.",
+      "refutes": "The field is immutable, thread-confined, or all access is serialized."
+    },
+    {
+      "id": "T2-TOKEN-REFRESH",
+      "tier": "client-local",
+      "platform": "both",
+      "ref_id": "RCE-10",
+      "confidence": "medium",
+      "signal": "Token refresh without single-flight coordination",
+      "patterns": [
+        "(?i)(?:refreshToken|refresh_token|tokenRefresh|/oauth/token|authenticator\\()"
+      ],
+      "globs": [
+        "**/*.kt",
+        "**/*.java",
+        "**/*.smali",
+        "**/*.swift",
+        "**/*.m",
+        "**/*.js",
+        "**/*.ts",
+        "**/*.dart",
+        "**/*.cs"
+      ],
+      "unless_patterns": [
+        "(?i)synchronized",
+        "(?i)\\bMutex\\b",
+        "(?i)singleFlight",
+        "(?i)inFlight",
+        "AtomicBoolean",
+        "(?i)Semaphore",
+        "(?i)\\bactor\\b"
+      ],
+      "weakness_hint": "Several 401s at once can each start a refresh. A parallel refresh can invalidate the token the others receive (refresh-token rotation) and log the user out, or pass stale tokens to queued calls.",
+      "probe_hint": "With an expired access token, drive 5+ parallel authenticated calls and observe how many refresh requests fire and whether one invalidates the rest.",
+      "refutes": "Refresh is serialized (single-flight/mutex/actor) and waiting callers reuse the new token."
+    },
+    {
+      "id": "T2-OFFLINE-SYNC",
+      "tier": "client-local",
+      "platform": "both",
+      "ref_id": "RCE-11",
+      "confidence": "low",
+      "signal": "Offline queue/sync without version or conflict markers",
+      "patterns": [
+        "(?i)(?:offline|pendingSync|syncQueue|outbox|lastWriteWins|flushPending)[\\s\\S]{0,200}"
+      ],
+      "globs": [
+        "**/*.kt",
+        "**/*.java",
+        "**/*.smali",
+        "**/*.swift",
+        "**/*.m",
+        "**/*.js",
+        "**/*.ts",
+        "**/*.dart",
+        "**/*.cs"
+      ],
+      "unless_patterns": [
+        "(?i)\\bversion\\b",
+        "(?i)etag",
+        "(?i)ifMatch",
+        "(?i)conflict",
+        "(?i)updatedAt",
+        "(?i)revision"
+      ],
+      "weakness_hint": "A last-writer-wins sync with no version/etag lets stale or tampered local state overwrite server state when connectivity returns.",
+      "probe_hint": "Mutate the local record offline, then let the queue flush while a second client edits the same record; compare what survives.",
+      "refutes": "The server rejects stale versions or the queue carries and validates a revision."
+    },
+    {
+      "id": "T2-FILE-TOCTOU",
+      "tier": "client-local",
+      "platform": "both",
+      "ref_id": "RCE-12",
+      "confidence": "medium",
+      "signal": "File/provider exists-then-open or openFile() without an atomic primitive",
+      "patterns": [
+        "\\.exists\\(\\)[\\s\\S]{0,200}(?:\\.open|\\.write|\\.delete|FileInputStream|FileOutputStream|createNewFile)",
+        "(?i)openFile\\(",
+        "(?i)contentResolver\\.openFileDescriptor",
+        "(?i)authorize\\([^)]*\\)[\\s\\S]{0,200}open"
+      ],
+      "globs": [
+        "**/*.kt",
+        "**/*.java",
+        "**/*.smali",
+        "**/*.swift",
+        "**/*.m",
+        "**/*.js",
+        "**/*.ts"
+      ],
+      "unless_patterns": [
+        "createNewFile\\(",
+        "StandardOpenOption",
+        "(?i)\\batomic\\b",
+        "renameTo\\(",
+        "(?i)transaction"
+      ],
+      "weakness_hint": "exists() then open() is a time-of-check/time-of-use window: the path/file can be swapped in between (symlink, other process, provider). Provider openFile() also needs URI permission and path validation.",
+      "probe_hint": "Swap the path between the check and the open (Frida hook on exists(), or a racing writer) and observe whether the app reads/writes the attacker-chosen file.",
+      "refutes": "The app uses an atomic create/open (O_EXCL, createNewFile, SafeOpenFileDescriptor) or validates the canonical path after opening."
+    },
+    {
+      "id": "T2-LOCAL-LEDGER",
+      "tier": "client-local",
+      "platform": "both",
+      "ref_id": "RCE-13",
+      "confidence": "low",
+      "signal": "Local balance/ledger/cache update outside a transaction",
+      "patterns": [
+        "(?i)(?:balance|ledger|wallet|credits|points)\\s*[-+]?=[\\s\\S]{0,200}(?:save|persist|write|put|set)"
+      ],
+      "globs": [
+        "**/*.kt",
+        "**/*.java",
+        "**/*.smali",
+        "**/*.swift",
+        "**/*.m",
+        "**/*.js",
+        "**/*.ts",
+        "**/*.dart",
+        "**/*.cs"
+      ],
+      "unless_patterns": [
+        "(?i)transaction",
+        "(?i)synchronized",
+        "(?i)\\bMutex\\b",
+        "(?i)atomic",
+        "(?i)\\block\\b"
+      ],
+      "weakness_hint": "A local ledger/cache updated without an atomic write can double-apply or lose a delta when two updates overlap (sync plus foreground action).",
+      "probe_hint": "Trigger the foreground action while a sync is applying the same record and compare the resulting value with one application.",
+      "refutes": "Updates are idempotent, versioned, or applied inside one serialized transaction."
+    },
+    {
+      "id": "T3-ASYNC-GATE",
+      "tier": "security-gate",
+      "platform": "both",
+      "ref_id": "RCE-14",
+      "confidence": "medium",
+      "signal": "Root/integrity/pinning verdict fetched asynchronously on the action path",
+      "patterns": [
+        "(?i)(?:isRooted|checkRoot|verifyIntegrity|integrityToken|isPinned|SafetyNet|PlayIntegrity|attestation|isJailbroken)[\\s\\S]{0,200}(?:enqueue|GlobalScope|CoroutineScope|Thread\\(|then\\(|launch\\()"
+      ],
+      "globs": [
+        "**/*.kt",
+        "**/*.java",
+        "**/*.smali",
+        "**/*.swift",
+        "**/*.m",
+        "**/*.js",
+        "**/*.ts",
+        "**/*.dart",
+        "**/*.cs"
+      ],
+      "unless_patterns": [
+        "(?i)await",
+        "(?i)\\.join\\(",
+        "(?i)\\.get\\(\\)",
+        "(?i)withContext"
+      ],
+      "weakness_hint": "If the verdict is fetched asynchronously and the sensitive action is not gated on its result, the action can run first and the check can fail open (or never finish).",
+      "probe_hint": "Delay or fail the integrity/root call (Frida hook returning a pending promise, or block the endpoint) and attempt the protected action; success means fail-open.",
+      "refutes": "The action awaits the verdict and aborts on failure/timeout, and the gate is enforced again server-side for sensitive operations."
+    },
+    {
+      "id": "T3-BIOMETRIC-ORDER",
+      "tier": "security-gate",
+      "platform": "both",
+      "ref_id": "RCE-15",
+      "confidence": "medium",
+      "signal": "Biometric success callback with no CryptoObject binding",
+      "patterns": [
+        "(?:onAuthenticationSucceeded|BiometricPrompt\\.Builder|authenticate\\()"
+      ],
+      "globs": [
+        "**/*.kt",
+        "**/*.java",
+        "**/*.smali",
+        "**/*.swift",
+        "**/*.m"
+      ],
+      "unless_patterns": [
+        "CryptoObject",
+        "cryptoObject",
+        "SecAccessControl",
+        "kSecAccessControlBiometryCurrentSet"
+      ],
+      "weakness_hint": "A success callback that releases the action without a crypto-bound result can be invoked directly (Frida/reflection) without a real biometric, and ordering bugs can release the gate before binding.",
+      "probe_hint": "Hook onAuthenticationSucceeded/LAContext success and invoke it without authenticating; check whether the protected action/key use proceeds.",
+      "refutes": "The action requires a Cipher/MAC operation bound to the biometric (CryptoObject / SecAccessControl), so a forged callback cannot produce the crypto result."
+    },
+    {
+      "id": "T3-STARTUP-ONLY",
+      "tier": "security-gate",
+      "platform": "both",
+      "ref_id": "RCE-16",
+      "confidence": "low",
+      "signal": "Security check performed once at startup and not re-evaluated",
+      "patterns": [
+        "(?:onCreate|applicationDidFinishLaunching|viewDidLoad|initState)[\\s\\S]{0,600}(?i:isRooted|integrity|isJailbroken|isDebuggerConnected|isEmulator|pinning|jailbreak)"
+      ],
+      "globs": [
+        "**/*.kt",
+        "**/*.java",
+        "**/*.smali",
+        "**/*.swift",
+        "**/*.m"
+      ],
+      "unless_patterns": [
+        "(?i)onResume",
+        "(?i)onStart",
+        "(?i)lifecycle",
+        "(?i)periodic",
+        "(?i)recheck",
+        "(?i)re-check",
+        "(?i)Timer",
+        "(?i)schedule"
+      ],
+      "weakness_hint": "A verdict computed once at startup leaves a window: the attacker changes the environment after the check (root, Frida, proxy, debugger) and the flow proceeds on the stale result.",
+      "probe_hint": "Start the app on a clean device, then attach Frida/root after startup and exercise the protected flow; observe whether the gate is consulted again.",
+      "refutes": "The gate is re-evaluated before each sensitive action and on resume, or enforcement is server-side."
+    },
+    {
+      "id": "T3-DEEPLINK-ACTION",
+      "tier": "security-gate",
+      "platform": "both",
+      "ref_id": "RCE-17",
+      "confidence": "low",
+      "signal": "Deep link/notification payload triggers a sensitive action without confirmation",
+      "patterns": [
+        "(?i)(?:intent\\.data|getQueryParameter|onNewIntent|openURL|handleDeepLink|application\\(_ app[^)]*open url)[\\s\\S]{0,300}(?:redeem|pay|transfer|delete|withdraw|purchase|confirm)"
+      ],
+      "globs": [
+        "**/*.kt",
+        "**/*.java",
+        "**/*.smali",
+        "**/*.swift",
+        "**/*.m",
+        "**/*.js",
+        "**/*.ts",
+        "**/*.dart",
+        "**/*.cs"
+      ],
+      "unless_patterns": [
+        "(?i)confirm",
+        "(?i)dialog",
+        "(?i)biometric",
+        "(?i)authenticate",
+        "(?i)requireUserAction"
+      ],
+      "weakness_hint": "A link or push that starts a sensitive action without user confirmation and without a CSRF-style token lets a racing/pre-fired link land the action twice or without intent.",
+      "probe_hint": "Fire the same deep link twice concurrently (and while the action is already in flight) and count the effects.",
+      "refutes": "The action requires an authenticated confirmation step with a one-time token, or is idempotent server-side."
+    }
+  ]
+}

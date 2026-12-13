@@ -101,6 +101,8 @@ Resilience is defense-in-depth, not a replacement for server-side controls. Repo
 ## F. Logic and business-flow attacks
 Client-side trust (price, role, feature flags), race conditions (double-spend/redeem), deep-link-triggered actions, in-app purchase receipt forgery/replay, jailbreak-store bypass (Lucky Patcher-style), license checks, promo abuse, session fixation, concurrent sessions, offline-mode data tampering and sync conflicts, QR/NFC payload trust, biometrics enrollment changes (new fingerprint invalidating keys), device-binding/migration flows, account recovery.
 
+When the `race-condition-scan` bundle is installed, RCE-01..17 in its `concurrency-race.md` operationalise the race-condition line above (tier-1 server surface, tier-2 client-local, tier-3 security-gate timing); `business-logic-auditor` still writes one finding per flow and never self-confirms.
+
 ## G. Dynamic checklist per device-connected session
 1. Baseline: install, record `adb shell pm list/dumpsys`, file tree snapshot (before/after).
 2. Exercise flows, snapshot storage again (diff).

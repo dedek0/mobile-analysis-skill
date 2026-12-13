@@ -60,6 +60,7 @@ This is a hardened, restructured fork of [`harshdhamaniya/mobile-security-skill`
 - **Structured panel verdicts** — prosecutor/skeptic JSON aggregated by evidence primacy, not vote count. [Details](#why-the-adversarial-panel).
 - **Bilingual, parity-checked, navigable reports** — EN/PT-BR HTML + Markdown with per-finding anchors, severity hierarchy, open cards, explicit exploit steps and a parity gate. [Sample](#example-deliverable).
 - **Complementary RASP bypass scan** — a focused bundle for root/Frida/tamper/pinning bypass feasibility. [Details](#complementary-bundle-rasp-bypass-scan).
+- **Complementary race-condition scan** — deterministic concurrency candidates plus a bounded, opt-in concurrent replay. [Details](#complementary-bundle-race-condition-scan).
 
 It has been run end-to-end against a deliberately vulnerable training APK — see [Credits](#credits).
 
@@ -153,6 +154,22 @@ python3 skills/rasp-bypass-scan/scripts/rasp_scan.py <decompiled-dir|apk|ipa> \
 See [`examples/rasp-bypass-scan-walkthrough.md`](examples/rasp-bypass-scan-walkthrough.md) for a reproducible validation run. The training APK `tests/apk/vulnbank3.apk` is deliberately **not committed** (`*.apk` is gitignored); obtain the [vuln-bank-mobile](https://github.com/Commando-X/vuln-bank-mobile) target or use your own authorized training app, place it at that path, and follow the walkthrough.
 
 **Contributor-facing:** the Claude Code ↔ opencode tool-grant mapping now lives in [CONTRIBUTING.md](CONTRIBUTING.md#tool-grants-how-the-two-harnesses-map).
+
+### Complementary bundle: race-condition scan
+
+`skills/race-condition-scan/` turns the one line about race conditions in `advanced-attacks.md` Part F into a testable workflow. A deterministic pre-pass (`race_scan.py`, 17 rules) finds the shapes — missing idempotency on a mutating endpoint, unguarded submit handlers, non-atomic prefs/DB writes, token-refresh storms, offline-sync conflicts, file/provider TOCTOU, fail-open async security gates, biometric callback ordering — and `business-logic-auditor` turns them into **one finding per flow**, not one per grep hit.
+
+It splits the class into three tiers: server-authoritative (`RCE-01..05`), client-local (`RCE-06..13`) and race-against-a-control (`RCE-14..17`). Tier 1 can only be confirmed by replaying the user's own traffic, so the bundle ships a bounded, dry-run-first probe:
+
+```bash
+python3 scripts/install.py --target opencode --skill mobile-analysis-skill --skill race-condition-scan
+python3 skills/race-condition-scan/scripts/race_scan.py --self-test
+python3 skills/race-condition-scan/scripts/race_probe.py --self-test
+python3 skills/race-condition-scan/scripts/race_scan.py <decompiled-dir|apk|ipa> \
+    --engagement engagement-<slug>/ --platform auto
+```
+
+The probe **refuses to fire** unless the API host is on the engagement's `- In scope:` line (`orchestrate.py authorize ... --in-scope "staging API api.staging.example.com, own test account"`), caps the run at 64 requests and hard-stops on 429/403/503. Without that authorization the tier-1 finding stays `potential` with an exact replay plan. A 2xx is not a double-spend: the side effect has to repeat, and only the Phase 4 panel can mark it `confirmed`. Details: [`SKILL.md`](skills/race-condition-scan/SKILL.md), [`concurrency-race.md`](skills/race-condition-scan/references/concurrency-race.md) and [`finding-guide.md`](skills/race-condition-scan/references/finding-guide.md).
 
 ## Requirements (install before running)
 
@@ -303,7 +320,7 @@ It writes reproducible traces to `findings/taint.jsonl` (each with rule id, refe
 | [`resilience-anti-tamper-auditor`](agents/resilience-anti-tamper-auditor.md) | 2/3 | [`advanced-attacks.md`](skills/mobile-analysis-skill/references/advanced-attacks.md) Part C (ADV-60..72) |
 | [`network-backend-auditor`](agents/network-backend-auditor.md) | 2 | [`advanced-attacks.md`](skills/mobile-analysis-skill/references/advanced-attacks.md) Part D (ADV-80..90) |
 | [`supply-chain-framework-auditor`](agents/supply-chain-framework-auditor.md) | 2 | [`advanced-attacks.md`](skills/mobile-analysis-skill/references/advanced-attacks.md) Part E (ADV-100..110) |
-| [`business-logic-auditor`](agents/business-logic-auditor.md) | 2 | [`advanced-attacks.md`](skills/mobile-analysis-skill/references/advanced-attacks.md) Part F |
+| [`business-logic-auditor`](agents/business-logic-auditor.md) | 2 | [`advanced-attacks.md`](skills/mobile-analysis-skill/references/advanced-attacks.md) Part F (+ bundle [`concurrency-race.md`](skills/race-condition-scan/references/concurrency-race.md) RCE-01..17 when installed) |
 | [`dynamic-runtime-verifier`](agents/dynamic-runtime-verifier.md) | 3 | [`advanced-attacks.md`](skills/mobile-analysis-skill/references/advanced-attacks.md) Part G + every doc's dynamic-confirmation steps |
 | [`exploit-verifier-prosecutor`](agents/exploit-verifier-prosecutor.md) | 4 | [`severity-rating.md`](skills/mobile-analysis-skill/references/severity-rating.md) |
 | [`exploitability-skeptic`](agents/exploitability-skeptic.md) | 4 | [`severity-rating.md`](skills/mobile-analysis-skill/references/severity-rating.md) |
@@ -324,7 +341,7 @@ mobile-analysis-skill/
 │   └── marketplace.json                   # Claude Code marketplace entry
 ├── opencode.jsonc                         # opencode config: points at skills/
 ├── .opencode/agents/                      # 18 agents in opencode format (generated)
-├── .github/workflows/ci.yml               # 7 script self-tests + 2 installed-bundle verifications
+├── .github/workflows/ci.yml               # 9 script self-tests + 3 installed-bundle verifications
 ├── agents/                                # 18 subagent definitions (canonical, Claude Code format)
 ├── assets/
 │   ├── hero.svg
@@ -346,7 +363,7 @@ mobile-analysis-skill/
 │   │       ├── severity-rating.md         # the adversarial confirmation decision rule
 │   │       ├── report-template.md / .html # report skeletons (EN + PT-BR; anchored, print-safe)
 │   │       └── report-i18n.md             # EN / PT-BR labels, enum translations, glossary
-│   └── rasp-bypass-scan/
+│   ├── rasp-bypass-scan/
 │       ├── SKILL.md                       # targeted RASP-bypass entry point
 │       ├── references/
 │       │   ├── rasp-bypass-playbook.md    # control family -> bypass hypothesis -> hook/patch target
@@ -355,6 +372,15 @@ mobile-analysis-skill/
 │       └── scripts/
 │           ├── rasp_scan.py               # deterministic candidate pre-pass
 │           └── rasp_scan_rules.json       # 51 static rules
+│   └── race-condition-scan/
+│       ├── SKILL.md                       # targeted concurrency/race entry point
+│       ├── references/
+│       │   ├── concurrency-race.md        # RCE-01..17 by tier -> confirmation -> refutation
+│       │   └── finding-guide.md           # one finding per flow, IDs, severity, evidence
+│       └── scripts/
+│           ├── race_scan.py               # deterministic candidate pre-pass
+│           ├── race_scan_rules.json       # 17 concurrency rules
+│           └── race_probe.py              # bounded, dry-run-first concurrent replay
 ├── scripts/
 │   ├── orchestrate.py                     # deterministic pipeline state machine + decision rule
 │   ├── preflight.py                       # Phase 1b stack fingerprint + tool gate + routing
@@ -391,7 +417,7 @@ python3 scripts/check_report_parity.py engagement-<slug>/report/  # must print O
 python3 scripts/cvss31.py "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"  # 9.8 (critical)
 ```
 
-CI (`.github/workflows/ci.yml`) runs every runtime script's `--self-test` — validator, frontmatter lint + installer, orchestrator, preflight, report parity (including the checked-in golden fixture), taint engine and the RASP pre-pass — and then performs two installed-bundle verifications: the base bundle, and the base + RASP bundles side by side. Real engagements are gitignored and are not checked in CI.
+CI (`.github/workflows/ci.yml`) runs every runtime script's `--self-test` — validator, frontmatter lint + installer, orchestrator, preflight, report parity (including the checked-in golden fixture), taint engine, the RASP pre-pass and the race pre-pass + probe — and then performs three installed-bundle verifications: the base bundle, base + RASP, and base + race-condition-scan. Real engagements are gitignored and are not checked in CI.
 
 ## Usage
 
@@ -458,7 +484,7 @@ What this toolkit deliberately **will not** do, by design: weaponize a confirmed
 
 - Static analysis is read-mostly and will miss anything that only manifests at runtime (several `advanced-attacks.md` Part C resilience checks, biometric-gate bypass, pinning-bypass confirmation) unless Phase 3 runs with a real device/emulator connected. The report says plainly when that phase was skipped.
 - The exploitation panel reduces, but cannot eliminate, false positives and false negatives. It's a structured adversarial check, not a formal proof system. Treat `Confirmed` as "a careful reviewer tried hard to break this and couldn't," not as a mathematical guarantee.
-- Business-logic and race-condition findings are frequently `Potential` by nature; many need live concurrent-request testing against a real backend that's out of scope for a static/device-only engagement.
+- Business-logic and race-condition findings are frequently `Potential` by nature; many need live concurrent-request testing against a real backend that's out of scope for a static/device-only engagement. The [`race-condition-scan`](#complementary-bundle-race-condition-scan) bundle can close that loop with a bounded, opt-in replay when the API host is explicitly authorized; otherwise the finding stays `Potential` with an exact replay plan.
 - Semgrep taint is largely intraprocedural; deep interprocedural/lifecycle/aliasing flows need FlowDroid (configured) or the `taint-flow-analyst`'s manual call-graph tracing. Hermes bundles require `hbc-decompiler` to be meaningful (otherwise only string extraction is possible).
 - Reference checklists are thorough but not exhaustive; mobile platforms change. Treat `skills/mobile-analysis-skill/references/*.md` as a living starting point.
 
