@@ -1,0 +1,305 @@
+{
+  "version": 1,
+  "description": "Static fingerprints and risk signatures for elf_fingerprint.py. Fingerprints are candidates with confidence and evidence, never a verdict. A vendor/stack match needs at least one concrete artifact (soname, symbol, string, path) recorded in the output.",
+  "fingerprints": [
+    {
+      "id": "flutter",
+      "name": "Flutter / Dart",
+      "vendor": "Google",
+      "stack": "flutter",
+      "confidence": "high",
+      "tokens": ["libflutter.so", "libapp.so", "flutter_assets", "FlutterEngine", "dart:ui", "skia_"],
+      "hint": "Dart logic lives in libapp.so; string literals survive obfuscation. Use blutter for symbols when not built --obfuscate."
+    },
+    {
+      "id": "unity-il2cpp",
+      "name": "Unity IL2CPP",
+      "vendor": "Unity Technologies",
+      "stack": "unity",
+      "confidence": "high",
+      "tokens": ["libil2cpp.so", "libunity.so", "global-metadata.dat", "il2cpp_", "UnityMain", "UnityPlayer"],
+      "hint": "With global-metadata.dat, Il2CppDumper yields a C# tree; game/entitlement logic is readable."
+    },
+    {
+      "id": "react-native-hermes",
+      "name": "React Native (Hermes)",
+      "vendor": "Meta",
+      "stack": "react-native",
+      "confidence": "high",
+      "tokens": ["libhermes.so", "libhermesvm.so", "libreactnativejni.so", "index.android.bundle", "HermesRuntime", "facebook::react"],
+      "hint": "The JS logic lives in the Hermes bundle under assets/; use hbc-decompiler on it."
+    },
+    {
+      "id": "xamarin-mono",
+      "name": "Xamarin / .NET (Mono)",
+      "vendor": "Microsoft",
+      "stack": "xamarin",
+      "confidence": "high",
+      "tokens": ["libmonosgen-2.0.so", "libmonodroid.so", "libxamarin-app.so", "mono_jit", "Xamarin.Forms"],
+      "hint": "The managed logic is in assemblies/*.dll; the runtime .so is not the business logic."
+    },
+    {
+      "id": "cordova",
+      "name": "Cordova / Ionic",
+      "vendor": "Apache Cordova",
+      "stack": "cordova",
+      "confidence": "medium",
+      "tokens": ["cordova.js", "cordova_plugins.js", "assets/www", "CordovaActivity"],
+      "hint": "Logic is plain JS under assets/www/; check plugin whitelist and CSP."
+    },
+    {
+      "id": "openssl",
+      "name": "OpenSSL",
+      "vendor": "OpenSSL Project",
+      "stack": "crypto",
+      "confidence": "high",
+      "tokens": ["OpenSSL", "OPENSSL_VERSION", "libssl.so", "libcrypto.so", "SSL_CTX_set_verify", "X509_verify_cert"],
+      "hint": "Identify the version and check it against OpenSSL advisories; a custom verify callback can still disable validation."
+    },
+    {
+      "id": "boringssl",
+      "name": "BoringSSL",
+      "vendor": "Google",
+      "stack": "crypto",
+      "confidence": "high",
+      "tokens": ["BoringSSL", "boringssl", "SSL_CTX_set_verify", "CRYPTO_BUFFER"],
+      "hint": "Pinning and trust configuration often live in a custom verify callback; verify its return value."
+    },
+    {
+      "id": "mbedtls",
+      "name": "mbedTLS",
+      "vendor": "ARM",
+      "stack": "crypto",
+      "confidence": "high",
+      "tokens": ["mbedtls", "mbedtls_ssl_conf_verify", "MBEDTLS_VERSION"],
+      "hint": "Check the compiled version and the verify callback configuration."
+    },
+    {
+      "id": "libsodium",
+      "name": "libsodium",
+      "vendor": "libsodium",
+      "stack": "crypto",
+      "confidence": "high",
+      "tokens": ["libsodium", "sodium_init", "crypto_secretbox", "crypto_aead"],
+      "hint": "Look for nonce reuse and hardcoded keys at the call sites."
+    },
+    {
+      "id": "sqlcipher",
+      "name": "SQLCipher",
+      "vendor": "Zetetic",
+      "stack": "storage",
+      "confidence": "high",
+      "tokens": ["sqlcipher", "SQLCipher", "sqlite3_key", "PRAGMA key"],
+      "hint": "A SQLCipher build is not the same as an encrypted database: verify the key source and that the DB is opened with a key."
+    },
+    {
+      "id": "ffmpeg",
+      "name": "FFmpeg",
+      "vendor": "FFmpeg",
+      "stack": "media",
+      "confidence": "high",
+      "tokens": ["libavcodec", "libavformat", "ffmpeg", "FFmpeg"],
+      "hint": "Version-identify for media-parser CVEs; untrusted media is a remote attack surface."
+    },
+    {
+      "id": "webrtc",
+      "name": "WebRTC",
+      "vendor": "Google",
+      "stack": "media",
+      "confidence": "high",
+      "tokens": ["libwebrtc", "PeerConnectionFactory", "webrtc::", "libjingle_peerconnection"],
+      "hint": "Check the bundled version and whether TURN/DTLS settings are production-safe."
+    },
+    {
+      "id": "opencv",
+      "name": "OpenCV",
+      "vendor": "OpenCV",
+      "stack": "vision",
+      "confidence": "high",
+      "tokens": ["libopencv", "cv::", "OpenCV"],
+      "hint": "Image parsing code is a native attack surface for untrusted input."
+    },
+    {
+      "id": "tflite",
+      "name": "TensorFlow Lite",
+      "vendor": "Google",
+      "stack": "ml",
+      "confidence": "high",
+      "tokens": ["libtensorflowlite", "tflite::", "TensorFlowLite", "libtflite"],
+      "hint": "Model parsing and inference are native attack surfaces; check model provenance."
+    },
+    {
+      "id": "appsflyer",
+      "name": "AppsFlyer SDK",
+      "vendor": "AppsFlyer",
+      "stack": "sdk",
+      "confidence": "medium",
+      "tokens": ["libappsflyer", "appsflyer", "AppsFlyerConversionListener", "appsflyer.com"],
+      "hint": "Attribution SDK: inventory its data collection and endpoints; see sdk-audit for behaviour."
+    },
+    {
+      "id": "adjust",
+      "name": "Adjust SDK",
+      "vendor": "Adjust",
+      "stack": "sdk",
+      "confidence": "medium",
+      "tokens": ["libadjust", "adjust.com", "AdjustConfig", "com.adjust.sdk"],
+      "hint": "Attribution SDK: inventory its data collection and endpoints; see sdk-audit for behaviour."
+    },
+    {
+      "id": "firebase",
+      "name": "Firebase SDK",
+      "vendor": "Google",
+      "stack": "sdk",
+      "confidence": "medium",
+      "tokens": ["firebase", "FirebaseApp", "firebaseio.com", "googleapis.com"],
+      "hint": "Many Firebase products; inventory which are present and what they collect."
+    },
+    {
+      "id": "unity-ads",
+      "name": "Unity Ads SDK",
+      "vendor": "Unity Technologies",
+      "stack": "sdk",
+      "confidence": "medium",
+      "tokens": ["libunityads", "UnityAds", "unityads.unity3d.com"],
+      "hint": "Ad SDK: check data collection, consent gating and endpoint inventory."
+    },
+    {
+      "id": "applovin",
+      "name": "AppLovin SDK",
+      "vendor": "AppLovin",
+      "stack": "sdk",
+      "confidence": "medium",
+      "tokens": ["libapplovin", "AppLovinSdk", "applovin.com"],
+      "hint": "Ad SDK: check data collection, consent gating and endpoint inventory."
+    },
+    {
+      "id": "ironsource",
+      "name": "ironSource SDK",
+      "vendor": "ironSource",
+      "stack": "sdk",
+      "confidence": "medium",
+      "tokens": ["libironsource", "IronSource", "ironsrc.com", "supersonic"],
+      "hint": "Ad mediation SDK: inventory mediators and data collection."
+    },
+    {
+      "id": "packer-jiagu",
+      "name": "360 Jiagu packer",
+      "vendor": "Qihoo 360",
+      "stack": "packer",
+      "confidence": "high",
+      "tokens": ["libjiagu", "libjiagu_art", "libjiagu_x86", "com.qihoo.util", "StubApp"],
+      "hint": "Packed: the real code is decrypted at runtime. Report as blocked; do not attempt destructive unpacking by default."
+    },
+    {
+      "id": "packer-bangcle",
+      "name": "Bangcle packer",
+      "vendor": "Bangcle",
+      "stack": "packer",
+      "confidence": "high",
+      "tokens": ["libsecexe", "libsecmain", "libDexHelper", "com.secneo", "bangcle"],
+      "hint": "Packed: report as blocked with the protector family; static analysis sees only the stub."
+    },
+    {
+      "id": "packer-legu",
+      "name": "Tencent Legu packer",
+      "vendor": "Tencent",
+      "stack": "packer",
+      "confidence": "high",
+      "tokens": ["libshella", "libshellx", "libtup.so", "com.tencent.StubShell", "legu"],
+      "hint": "Packed: report as blocked with the protector family; static analysis sees only the stub."
+    },
+    {
+      "id": "packer-netease",
+      "name": "NetEase Yidun packer",
+      "vendor": "NetEase",
+      "stack": "packer",
+      "confidence": "medium",
+      "tokens": ["libnesec", "libnemsfc", "com.netease.nis", "yidun"],
+      "hint": "Packed/protected: report as blocked; do not attempt destructive unpacking by default."
+    },
+    {
+      "id": "packer-alibaba",
+      "name": "Alibaba SecurityGuard",
+      "vendor": "Alibaba",
+      "stack": "packer",
+      "confidence": "medium",
+      "tokens": ["libsgmain", "libsgsecuritybody", "SecurityGuard", "com.alibaba.wireless.security"],
+      "hint": "Protected library: identify the version and data flows before attempting code recovery."
+    }
+  ],
+  "risk_signals": [
+    {
+      "id": "crypto-aes-sbox",
+      "label": "AES S-box constant",
+      "tag": "crypto-constant",
+      "confidence": "medium",
+      "hex": "637c777bf26b6fc53001672bfed7ab76",
+      "hint": "AES table present; locate the key/IV and mode at the call site (CRY-20). A constant alone is not a weak-crypto finding."
+    },
+    {
+      "id": "crypto-sha256-k",
+      "label": "SHA-256 round constants",
+      "tag": "crypto-constant",
+      "confidence": "medium",
+      "hex": "428a2f98d728ae227137449123ef65cd",
+      "hint": "SHA-256 constants present; check whether it is used for a password KDF (CRY-05) or a weak MAC."
+    },
+    {
+      "id": "crypto-chacha",
+      "label": "ChaCha20 constants",
+      "tag": "crypto-constant",
+      "confidence": "medium",
+      "text": "expand 32-byte k",
+      "hint": "ChaCha20/Poly1305 present; check nonce handling and key provenance."
+    },
+    {
+      "id": "anti-debug-ptrace",
+      "label": "ptrace anti-debug",
+      "tag": "anti-analysis",
+      "confidence": "medium",
+      "text": "ptrace",
+      "hint": "Anti-debug signal; verify whether the result gates anything or fails open (ADV-61, ELF-13)."
+    },
+    {
+      "id": "anti-debug-maps",
+      "label": "/proc/self/maps probe",
+      "tag": "anti-analysis",
+      "confidence": "low",
+      "text": "/proc/self/maps",
+      "hint": "Common for hook/Frida detection; verify the consumer and fail-open behaviour."
+    },
+    {
+      "id": "process-exec",
+      "label": "process execution symbol/string",
+      "tag": "exec",
+      "confidence": "low",
+      "tokens": ["system", "popen", "execve", "fork"],
+      "hint": "Native exec surface: trace whether arguments are attacker-controlled (TNT-04-class sink)."
+    },
+    {
+      "id": "dynamic-load",
+      "label": "dlopen/dlsym dynamic loading",
+      "tag": "dynamic-load",
+      "confidence": "low",
+      "tokens": ["dlopen", "dlsym", "android_dlopen_ext"],
+      "hint": "Dynamic code loading/decryption path; check provenance and signature verification (ELF-12)."
+    },
+    {
+      "id": "ssl-verify-callback",
+      "label": "SSL_CTX_set_verify present",
+      "tag": "tls",
+      "confidence": "low",
+      "tokens": ["SSL_CTX_set_verify", "SSL_VERIFY_NONE", "X509_verify_cert"],
+      "hint": "Verify callback/trust configuration; SSL_VERIFY_NONE or a callback returning 1 disables validation. Presence alone is not a finding."
+    },
+    {
+      "id": "frida-artifacts",
+      "label": "Frida/hooking artifact strings",
+      "tag": "anti-analysis",
+      "confidence": "low",
+      "tokens": ["frida", "gum-js-loop", "linjector", "re.frida.server"],
+      "hint": "Detection or leftover instrumentation strings; verify the consumer (ADV-62)."
+    }
+  ]
+}

@@ -97,12 +97,15 @@ python3 scripts/taint_engine.py --self-test
 python3 skills/rasp-bypass-scan/scripts/rasp_scan.py --self-test
 python3 skills/race-condition-scan/scripts/race_scan.py --self-test
 python3 skills/race-condition-scan/scripts/race_probe.py --self-test
+python3 skills/native-lib-recon/scripts/elf_fingerprint.py --self-test
+python3 skills/native-lib-recon/scripts/ghidra_export.py --self-test
+python3 skills/sdk-audit/scripts/sdk_inventory.py --self-test
 python3 scripts/sync_opencode_agents.py --check
 ```
 
 CI also installs the base bundle and the base plus each complementary bundle
-(RASP bypass scan, race-condition scan) into scratch projects and asserts that
-each installed bundle is self-contained.
+(RASP bypass scan, race-condition scan, native-lib recon, SDK audit) into scratch
+projects and asserts that each installed bundle is self-contained.
 
 ## License
 

@@ -61,6 +61,8 @@ This is a hardened, restructured fork of [`harshdhamaniya/mobile-security-skill`
 - **Bilingual, parity-checked, navigable reports** — EN/PT-BR HTML + Markdown with per-finding anchors, severity hierarchy, open cards, explicit exploit steps and a parity gate. [Sample](#example-deliverable).
 - **Complementary RASP bypass scan** — a focused bundle for root/Frida/tamper/pinning bypass feasibility. [Details](#complementary-bundle-rasp-bypass-scan).
 - **Complementary race-condition scan** — deterministic concurrency candidates plus a bounded, opt-in concurrent replay. [Details](#complementary-bundle-race-condition-scan).
+- **Complementary native-lib recon** — ELF inventory, hardening, JNI/vendor fingerprint and targeted RE. [Details](#complementary-bundle-native-lib-recon).
+- **Complementary SDK audit** — per-SDK inventory, attribution, behaviour, supply chain and privacy gaps. [Details](#complementary-bundle-sdk-audit).
 
 It has been run end-to-end against a deliberately vulnerable training APK — see [Credits](#credits).
 
@@ -171,6 +173,40 @@ python3 skills/race-condition-scan/scripts/race_scan.py <decompiled-dir|apk|ipa>
 
 The probe **refuses to fire** unless the API host is on the engagement's `- In scope:` line (`orchestrate.py authorize ... --in-scope "staging API api.staging.example.com, own test account"`), caps the run at 64 requests and hard-stops on 429/403/503. Without that authorization the tier-1 finding stays `potential` with an exact replay plan. A 2xx is not a double-spend: the side effect has to repeat, and only the Phase 4 panel can mark it `confirmed`. Details: [`SKILL.md`](skills/race-condition-scan/SKILL.md), [`concurrency-race.md`](skills/race-condition-scan/references/concurrency-race.md) and [`finding-guide.md`](skills/race-condition-scan/references/finding-guide.md).
 
+### Complementary bundle: native-lib recon
+
+`skills/native-lib-recon/` covers the artifact class the base pipeline only mentions in passing: the `.so`. It inventories every ELF library (soname, sha256, ABI, dedupe across ABIs), records hardening (NX, RELRO, BIND_NOW, canary, FORTIFY), the JNI/exported-symbol surface, prioritised strings (build paths, toolchain, versions, domains, licences) and vendor/stack fingerprints (Flutter, Unity IL2CPP, RN/Hermes, Xamarin, OpenSSL/BoringSSL, SQLCipher, FFmpeg, ads/attribution/payment SDKs, packers). A stdlib parser means the inventory works with no extra tooling.
+
+```bash
+python3 scripts/install.py --target opencode --skill mobile-analysis-skill --skill native-lib-recon
+python3 skills/native-lib-recon/scripts/elf_fingerprint.py --self-test
+python3 skills/native-lib-recon/scripts/ghidra_export.py --self-test
+python3 skills/native-lib-recon/scripts/elf_fingerprint.py <apk|aab|ipa|decompiled-dir> \
+    --engagement engagement-<slug>/ --min-confidence low
+```
+
+Fingerprints and risk tags are **candidates with evidence**, never findings. The bundle's job is to answer "who wrote this, what surface does it add, and is reverse engineering worth it" before anyone spends time in Ghidra. Packed libraries (Jiagu, Bangcle, Legu, NetEase, SecurityGuard) are reported as blocked with the protector family; no unpacking. Selected-function decompilation is opt-in and bounded:
+
+```bash
+python3 skills/native-lib-recon/scripts/ghidra_export.py --binary <lib.so> --out findings/ghidra \
+    --functions Java_com_example_Native_do,Java_com_example_Native_init   # dry run; --run to execute
+```
+
+Missing Ghidra is recorded as degraded coverage, never as "no findings". Details: [`SKILL.md`](skills/native-lib-recon/SKILL.md), [`native-libs.md`](skills/native-lib-recon/references/native-libs.md), [`stack-playbooks.md`](skills/native-lib-recon/references/stack-playbooks.md) and [`finding-guide.md`](skills/native-lib-recon/references/finding-guide.md).
+
+### Complementary bundle: SDK audit
+
+`skills/sdk-audit/` audits the third-party SDKs inside the app rather than the app alone. It builds a **composite attribution** per SDK — package roots and DEX descriptors, merged-manifest components and provider authorities, permissions, assets, native libs, `META-INF` versions and endpoint domains — emits a confidence plus the exact artifact, and caps indirect evidence (R8 renames packages) below high unless a strong artifact supports it. Then it assesses the five layers: integration, runtime behaviour, supply chain, privacy/compliance and attribution.
+
+```bash
+python3 scripts/install.py --target opencode --skill mobile-analysis-skill --skill sdk-audit
+python3 skills/sdk-audit/scripts/sdk_inventory.py --self-test
+python3 skills/sdk-audit/scripts/sdk_inventory.py <apk|aab|ipa|decompiled-dir> \
+    --engagement engagement-<slug>/ --min-confidence low
+```
+
+The inventory is deterministic and stdlib-only. Behaviour (identifiers, location, contacts, installed apps, clipboard, endpoints) is attributed at runtime by `dynamic-runtime-verifier` using stack traces, including **consent/ATT ordering**; a non-firing hook is never treated as absence. Compliance output (Play Data Safety, Apple privacy manifest, TCF, ATT, LGPD/GDPR/COPPA) is a technical gap report, not legal advice, and a low-confidence attribution can never carry a CVE. Composes with `native-lib-recon` for the binary layer. Details: [`SKILL.md`](skills/sdk-audit/SKILL.md), [`sdk-audit.md`](skills/sdk-audit/references/sdk-audit.md), [`behaviour-playbook.md`](skills/sdk-audit/references/behaviour-playbook.md), [`compliance-playbook.md`](skills/sdk-audit/references/compliance-playbook.md) and [`finding-guide.md`](skills/sdk-audit/references/finding-guide.md).
+
 ## Requirements (install before running)
 
 The pipeline **fails fast** on a missing tool instead of silently degrading: `scripts/preflight.py` fingerprints the target's stack and refuses to continue (exit code 1, with the exact install command) when a tool that stack requires is not on `PATH`. Run it as your first step after authorization:
@@ -210,6 +246,11 @@ python3 scripts/preflight.py path/to/app.apk --allow-missing   # deliberately de
 | `osv-scanner` | Dependency CVEs (supply-chain) | `go install github.com/google/osv-scanner/v2/cmd/osv-scanner@latest` |
 | **FlowDroid** (`soot-infoflow-cmd` jar) | Sound interprocedural taint for Android | set `FLOWDROID_JAR` + `ANDROID_PLATFORMS` (see `rules/flowdroid/README.md`) |
 | `mitmproxy` or Burp Suite | TLS interception to confirm pinning/cleartext | `pip install mitmproxy` |
+| `readelf` / `objdump` / `llvm-readelf` | ELF headers, sections and symbols for `native-lib-recon` | binutils or LLVM (optional: the bundle's parser is stdlib-only) |
+| `nm` / `llvm-nm` | ELF symbol listing and demangling | binutils or LLVM (optional) |
+| `rabin2` | Binary inspection/strings for ELF | install radare2 or rizin (optional) |
+| Ghidra `analyzeHeadless` | Selected-function decompilation for `native-lib-recon` | install Ghidra, set `GHIDRA_HOME` or add `<ghidra>/support` to `PATH` (optional) |
+| Il2CppDumper | Unity IL2CPP metadata → C# dump | <https://github.com/Perfare/Il2CppDumper> (optional, recommended for Unity) |
 | CodeQL | Deeper dataflow for Java/Kotlin/Swift/ObjC/JS | heavier setup; Semgrep is the default |
 
 Environment variables the taint engine reads:
@@ -341,7 +382,7 @@ mobile-analysis-skill/
 │   └── marketplace.json                   # Claude Code marketplace entry
 ├── opencode.jsonc                         # opencode config: points at skills/
 ├── .opencode/agents/                      # 18 agents in opencode format (generated)
-├── .github/workflows/ci.yml               # 9 script self-tests + 3 installed-bundle verifications
+├── .github/workflows/ci.yml               # 12 script self-tests + 5 installed-bundle verifications
 ├── agents/                                # 18 subagent definitions (canonical, Claude Code format)
 ├── assets/
 │   ├── hero.svg
@@ -372,7 +413,7 @@ mobile-analysis-skill/
 │       └── scripts/
 │           ├── rasp_scan.py               # deterministic candidate pre-pass
 │           └── rasp_scan_rules.json       # 51 static rules
-│   └── race-condition-scan/
+│   ├── race-condition-scan/
 │       ├── SKILL.md                       # targeted concurrency/race entry point
 │       ├── references/
 │       │   ├── concurrency-race.md        # RCE-01..17 by tier -> confirmation -> refutation
@@ -381,6 +422,26 @@ mobile-analysis-skill/
 │           ├── race_scan.py               # deterministic candidate pre-pass
 │           ├── race_scan_rules.json       # 17 concurrency rules
 │           └── race_probe.py              # bounded, dry-run-first concurrent replay
+│   ├── native-lib-recon/
+│       ├── SKILL.md                       # targeted native-library entry point
+│       ├── references/
+│       │   ├── native-libs.md             # ELF-01..22 by area -> confirmation -> refutation
+│       │   ├── stack-playbooks.md         # Flutter/Unity/RN/Xamarin/C++/packed decision tree
+│       │   └── finding-guide.md           # one finding per library per problem class
+│       └── scripts/
+│           ├── elf_fingerprint.py         # stdlib ELF inventory/fingerprint pre-pass
+│           ├── elf_rules.json             # 25 fingerprints + 9 risk signals
+│           └── ghidra_export.py           # opt-in selected-function Ghidra export
+│   └── sdk-audit/
+│       ├── SKILL.md                       # targeted third-party SDK entry point
+│       ├── references/
+│       │   ├── sdk-audit.md               # SDK-01..21 by layer -> confirmation -> refutation
+│       │   ├── behaviour-playbook.md      # runtime attribution, data sources, consent ordering
+│       │   ├── compliance-playbook.md     # Data Safety / privacy manifest / TCF / ATT gaps
+│       │   └── finding-guide.md           # one finding per SDK per problem class
+│       └── scripts/
+│           ├── sdk_inventory.py           # deterministic SDK inventory/attribution pre-pass
+│           └── sdk_rules.json             # 29 composite SDK fingerprints
 ├── scripts/
 │   ├── orchestrate.py                     # deterministic pipeline state machine + decision rule
 │   ├── preflight.py                       # Phase 1b stack fingerprint + tool gate + routing
@@ -417,7 +478,7 @@ python3 scripts/check_report_parity.py engagement-<slug>/report/  # must print O
 python3 scripts/cvss31.py "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"  # 9.8 (critical)
 ```
 
-CI (`.github/workflows/ci.yml`) runs every runtime script's `--self-test` — validator, frontmatter lint + installer, orchestrator, preflight, report parity (including the checked-in golden fixture), taint engine, the RASP pre-pass and the race pre-pass + probe — and then performs three installed-bundle verifications: the base bundle, base + RASP, and base + race-condition-scan. Real engagements are gitignored and are not checked in CI.
+CI (`.github/workflows/ci.yml`) runs every runtime script's `--self-test` — validator, frontmatter lint + installer, orchestrator, preflight, report parity (including the checked-in golden fixture), taint engine, the RASP pre-pass, the race pre-pass + probe, the native ELF inventory + Ghidra exporter, and the SDK inventory — and then performs five installed-bundle verifications: the base bundle, base + RASP, base + race-condition-scan, base + native-lib-recon, and base + sdk-audit. Real engagements are gitignored and are not checked in CI.
 
 ## Usage
 
