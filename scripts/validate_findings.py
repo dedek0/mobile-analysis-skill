@@ -21,6 +21,7 @@ import json
 import re
 import sys
 import tempfile
+from collections.abc import Iterable
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -32,6 +33,39 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 REFERENCES_DIR = REPO_ROOT / "skills" / "mobile-analysis-skill" / "references"
 if not REFERENCES_DIR.is_dir():
     REFERENCES_DIR = REPO_ROOT / "references"
+
+
+def discover_reference_dirs(
+    explicit: list[Path] | None = None,
+    *,
+    base: Path = REFERENCES_DIR,
+    skills_root: Path | None = None,
+) -> list[Path]:
+    """Return the base reference directory plus any sibling bundle ones.
+
+    Complementary bundles keep their own documentation in
+    ``<bundle>/references/``; findings may cite ref IDs declared there (for
+    example ``RCE-01`` from ``race-condition-scan``). The index therefore covers
+    the base bundle and every sibling ``references/`` directory. In both the
+    checkout and the installed layout the base lives at
+    ``<skills-root>/<bundle>/references``. ``explicit`` dirs (``--references-dir``)
+    cover a bundle installed outside that tree.
+    """
+    if skills_root is None:
+        skills_root = base.parent.parent
+    candidates: list[Path] = [base, *(explicit or [])]
+    if skills_root.is_dir():
+        candidates.extend(sorted(skills_root.glob("*/references")))
+    found: list[Path] = []
+    for candidate in candidates:
+        try:
+            resolved = candidate.resolve()
+        except OSError:  # pragma: no cover - unreadable path
+            continue
+        if resolved.is_dir() and resolved not in found:
+            found.append(resolved)
+    return found
+
 
 STATUS_VALUES = {
     "candidate",
@@ -77,15 +111,22 @@ DETAIL_LOCATION = re.compile(
 CODE_CUSTOM = "CUSTOM"
 
 
-def load_known_ref_ids(references_dir: Path) -> set[str]:
-    """Collect every ref ID that appears as the first cell of a table row in the references."""
+def load_known_ref_ids(references: Path | Iterable[Path]) -> set[str]:
+    """Collect every ref ID declared in the reference documents.
+
+    A ref ID counts when it is the first cell of a table row or appears in a
+    ``##``-``####`` heading. ``references`` is one directory or an iterable of
+    them (the base bundle plus any complementary-bundle ``references/``).
+    """
+    directories = [references] if isinstance(references, (str, Path)) else list(references)
     known: set[str] = set()
-    for doc in references_dir.glob("*.md"):
-        text = doc.read_text(encoding="utf-8")
-        known.update(REF_TABLE_ID_PATTERN.findall(text))
-        known.update(REF_TABLE_ID_LOOSE.findall(text))
-        for heading in re.findall(r"^#{2,4} .*", text, re.MULTILINE):
-            known.update(REF_ID_PATTERN.findall(heading))
+    for directory in directories:
+        for doc in sorted(Path(directory).glob("*.md")):
+            text = doc.read_text(encoding="utf-8")
+            known.update(REF_TABLE_ID_PATTERN.findall(text))
+            known.update(REF_TABLE_ID_LOOSE.findall(text))
+            for heading in re.findall(r"^#{2,4} .*", text, re.MULTILINE):
+                known.update(REF_ID_PATTERN.findall(heading))
     return known
 
 
@@ -379,13 +420,15 @@ def validate_record(
             report.warn(where, "E-PANEL", f"status `{status}` without {transcript.relative_to(engagement_root.parent)}")
 
 
-def validate_engagement(engagement_root: Path, report: Report) -> int:
+def validate_engagement(
+    engagement_root: Path, report: Report, references: list[Path] | None = None
+) -> int:
     findings_file = engagement_root / "findings" / "findings.jsonl"
     if not findings_file.exists():
         report.warn(str(engagement_root), "E-FILE", "findings/findings.jsonl not found")
         return 0
 
-    known_refs = load_known_ref_ids(REFERENCES_DIR)
+    known_refs = load_known_ref_ids(references or discover_reference_dirs())
     records: list[tuple[int, dict]] = []
     seen_ids: dict[str, int] = {}
 
@@ -539,12 +582,45 @@ def run_self_test() -> int:
             print(f"self-test [{status}] {name}: codes={sorted(found)}")
             if not ok:
                 failures += 1
-    ref_count = len(load_known_ref_ids(REFERENCES_DIR))
+    ref_count = len(load_known_ref_ids(discover_reference_dirs()))
     if ref_count < 50:
         print(f"self-test [FAIL] reference index too small ({ref_count} IDs parsed)")
         failures += 1
     else:
         print(f"self-test [ok] reference index parsed {ref_count} IDs")
+
+    # Complementary bundles keep their reference docs in their own references/.
+    # The index covers the base bundle plus sibling bundle references (and any
+    # explicit --references-dir), so RCE-*/ELF-*/SDK-* IDs validate without
+    # copying the docs into the base skill.
+    with tempfile.TemporaryDirectory() as tmp:
+        skills_root = Path(tmp) / "skills"
+        base_dir = skills_root / "base" / "references"
+        bundle_dir = skills_root / "bundle" / "references"
+        external_dir = Path(tmp) / "elsewhere"
+        base_dir.mkdir(parents=True)
+        bundle_dir.mkdir(parents=True)
+        external_dir.mkdir(parents=True)
+        (base_dir / "core.md").write_text("| MAN-01 | core check |\n", encoding="utf-8")
+        (bundle_dir / "bundle.md").write_text("| RCE-01 | race check |\n", encoding="utf-8")
+        (external_dir / "extra.md").write_text("| SDK-01 | sdk check |\n", encoding="utf-8")
+
+        dirs = discover_reference_dirs(base=base_dir, skills_root=skills_root)
+        ids = load_known_ref_ids(dirs)
+        ok = (
+            base_dir.resolve() in dirs
+            and bundle_dir.resolve() in dirs
+            and {"MAN-01", "RCE-01"} <= ids
+        )
+        print(f"self-test [{'ok' if ok else 'FAIL'}] sibling bundle references are indexed")
+        if not ok:
+            failures += 1
+
+        dirs = discover_reference_dirs([external_dir], base=base_dir, skills_root=skills_root)
+        ok = external_dir.resolve() in dirs and "SDK-01" in load_known_ref_ids(dirs)
+        print(f"self-test [{'ok' if ok else 'FAIL'}] --references-dir adds an out-of-tree bundle")
+        if not ok:
+            failures += 1
 
     # P1-6 (issue #29): evidence artifacts normalize to findings/evidence/<id>/.
     with tempfile.TemporaryDirectory() as tmp:
@@ -663,6 +739,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--self-test", action="store_true", help="run the validator against built-in cases")
     parser.add_argument("--fix-paths", action="store_true",
                         help="rewrite evidence artifact paths to findings/evidence/<finding_id>/ when the file exists there")
+    parser.add_argument("--references-dir", action="append", type=Path, metavar="DIR",
+                        help="additional reference-doc directory to index (repeatable); sibling bundle "
+                             "references/ dirs are discovered automatically")
     args = parser.parse_args(argv)
 
     if args.self_test:
@@ -674,7 +753,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.fix_paths:
         fix_artifact_paths(engagement_root)
     report = Report()
-    count = validate_engagement(engagement_root, report)
+    references = discover_reference_dirs(args.references_dir)
+    count = validate_engagement(engagement_root, report, references)
 
     for warning in report.warnings:
         print(warning)

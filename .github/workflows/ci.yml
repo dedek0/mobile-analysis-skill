@@ -40,6 +40,11 @@ jobs:
       - name: Self-test the RASP-bypass candidate pre-pass (issue #19)
         run: python3 skills/rasp-bypass-scan/scripts/rasp_scan.py --self-test
 
+      - name: Self-test the race-condition pre-pass and probe (issue #45)
+        run: |
+          python3 skills/race-condition-scan/scripts/race_scan.py --self-test
+          python3 skills/race-condition-scan/scripts/race_probe.py --self-test
+
       - name: Install into a scratch project (bundle must be self-contained)
         run: |
           python3 scripts/install.py --target opencode --scope project --project "$RUNNER_TEMP/proj" --no-agents
@@ -66,3 +71,20 @@ jobs:
           test -f "$RASP_DIR/scripts/orchestrate.py"
           python3 "$RASP_DIR/scripts/rasp_scan.py" --self-test
           python3 "$RASP_DIR/scripts/orchestrate.py" --self-test
+
+      - name: Install the race-condition-scan bundle next to the base bundle
+        run: |
+          python3 scripts/install.py --target opencode --scope project --project "$RUNNER_TEMP/proj3" --no-agents \
+            --skill mobile-analysis-skill --skill race-condition-scan
+          RACE_DIR="$RUNNER_TEMP/proj3/.opencode/skills/race-condition-scan"
+          BASE_DIR="$RUNNER_TEMP/proj3/.opencode/skills/mobile-analysis-skill"
+          test -f "$BASE_DIR/SKILL.md"
+          test -f "$RACE_DIR/SKILL.md"
+          test -f "$RACE_DIR/scripts/race_scan.py"
+          test -f "$RACE_DIR/scripts/race_scan_rules.json"
+          test -f "$RACE_DIR/scripts/race_probe.py"
+          test -f "$RACE_DIR/scripts/orchestrate.py"
+          test -f "$RACE_DIR/references/concurrency-race.md"
+          python3 "$RACE_DIR/scripts/race_scan.py" --self-test
+          python3 "$RACE_DIR/scripts/race_probe.py" --self-test
+          python3 "$RACE_DIR/scripts/orchestrate.py" --self-test

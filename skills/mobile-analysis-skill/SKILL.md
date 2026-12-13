@@ -146,7 +146,7 @@ Spawn the preflight's REQUIRED specialists (plus the applicable RECOMMENDED ones
 | `resilience-anti-tamper-auditor` | `advanced-attacks.md` §C | ADV-60..72 |
 | `network-backend-auditor` | `advanced-attacks.md` §D | ADV-80..90 |
 | `supply-chain-framework-auditor` | `advanced-attacks.md` §E | ADV-100..110 |
-| `business-logic-auditor` | `advanced-attacks.md` §F | Logic/business-flow abuse |
+| `business-logic-auditor` | `advanced-attacks.md` §F (+ bundle `concurrency-race.md` when installed) | Logic/business-flow abuse, RCE-01..17 |
 
 Each agent prompt should include: the target artifact/source path, the `target-profile.md` attack-surface summary, the path to write findings to, and its reference doc's content or resolved absolute path from the table above (see "Resolving reference-doc paths for spawned agents"). When the preflight detected a cross-platform stack (React Native/Hermes, RN-JSC, Flutter, Cordova/Ionic, Unity, or an iOS framework build), also include the matching section of `references/framework-playbooks.md` in every routed specialist's prompt — it tells each agent where the business logic actually lives (Hermes bundle, `libapp.so` snapshot, `assets/www/`, IL2CPP metadata) and which stack-specific checks apply on top of its primary reference. They work from static artifacts (decompiled code, manifest/plist, strings, binaries). No device required for this phase.
 

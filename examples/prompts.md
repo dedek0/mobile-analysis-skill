@@ -46,7 +46,7 @@ Skips recon's full attack-surface inventory and the report step, and runs just t
 
 > Grep this decompiled APK for hardcoded API keys, Firebase URLs, or AWS credentials. My own app, just want to know what's actually exposed if someone decompiles it.
 
-> Is there a race condition in our promo-code redemption flow that would let someone redeem it more than once? Own app, this is the specific flow I'm worried about: `PromoRedeemActivity.kt`.
+> Is there a race condition in our promo-code redemption flow that would let someone redeem it more than once? Own app, this is the specific flow I'm worried about: `PromoRedeemActivity.kt`. Run the `race-condition-scan` bundle; the staging API host is on my scope line and replaying my own test account is authorized.
 
 ## Confirm one already-found finding
 
