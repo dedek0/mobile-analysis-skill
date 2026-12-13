@@ -45,6 +45,14 @@ jobs:
           python3 skills/race-condition-scan/scripts/race_scan.py --self-test
           python3 skills/race-condition-scan/scripts/race_probe.py --self-test
 
+      - name: Self-test the native-library inventory and Ghidra exporter (issue #46)
+        run: |
+          python3 skills/native-lib-recon/scripts/elf_fingerprint.py --self-test
+          python3 skills/native-lib-recon/scripts/ghidra_export.py --self-test
+
+      - name: Self-test the SDK inventory/attribution pre-pass (issue #47)
+        run: python3 skills/sdk-audit/scripts/sdk_inventory.py --self-test
+
       - name: Install into a scratch project (bundle must be self-contained)
         run: |
           python3 scripts/install.py --target opencode --scope project --project "$RUNNER_TEMP/proj" --no-agents
@@ -88,3 +96,35 @@ jobs:
           python3 "$RACE_DIR/scripts/race_scan.py" --self-test
           python3 "$RACE_DIR/scripts/race_probe.py" --self-test
           python3 "$RACE_DIR/scripts/orchestrate.py" --self-test
+
+      - name: Install the native-lib-recon bundle next to the base bundle
+        run: |
+          python3 scripts/install.py --target opencode --scope project --project "$RUNNER_TEMP/proj4" --no-agents \
+            --skill mobile-analysis-skill --skill native-lib-recon
+          NATIVE_DIR="$RUNNER_TEMP/proj4/.opencode/skills/native-lib-recon"
+          BASE_DIR="$RUNNER_TEMP/proj4/.opencode/skills/mobile-analysis-skill"
+          test -f "$BASE_DIR/SKILL.md"
+          test -f "$NATIVE_DIR/SKILL.md"
+          test -f "$NATIVE_DIR/scripts/elf_fingerprint.py"
+          test -f "$NATIVE_DIR/scripts/elf_rules.json"
+          test -f "$NATIVE_DIR/scripts/ghidra_export.py"
+          test -f "$NATIVE_DIR/scripts/orchestrate.py"
+          test -f "$NATIVE_DIR/references/native-libs.md"
+          python3 "$NATIVE_DIR/scripts/elf_fingerprint.py" --self-test
+          python3 "$NATIVE_DIR/scripts/ghidra_export.py" --self-test
+          python3 "$NATIVE_DIR/scripts/orchestrate.py" --self-test
+
+      - name: Install the sdk-audit bundle next to the base bundle
+        run: |
+          python3 scripts/install.py --target opencode --scope project --project "$RUNNER_TEMP/proj5" --no-agents \
+            --skill mobile-analysis-skill --skill sdk-audit
+          SDK_DIR="$RUNNER_TEMP/proj5/.opencode/skills/sdk-audit"
+          BASE_DIR="$RUNNER_TEMP/proj5/.opencode/skills/mobile-analysis-skill"
+          test -f "$BASE_DIR/SKILL.md"
+          test -f "$SDK_DIR/SKILL.md"
+          test -f "$SDK_DIR/scripts/sdk_inventory.py"
+          test -f "$SDK_DIR/scripts/sdk_rules.json"
+          test -f "$SDK_DIR/scripts/orchestrate.py"
+          test -f "$SDK_DIR/references/sdk-audit.md"
+          python3 "$SDK_DIR/scripts/sdk_inventory.py" --self-test
+          python3 "$SDK_DIR/scripts/orchestrate.py" --self-test

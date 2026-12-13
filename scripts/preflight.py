@@ -237,6 +237,21 @@ TOOL_SPECS: list[dict] = [
      "hint": "go install github.com/google/osv-scanner/v2/cmd/osv-scanner@latest  (or pip install osv-scanner)"},
     {"name": "flowdroid", "any_of": ["soot-infoflow-cmd"], "role": "optional interprocedural taint",
      "hint": "set FLOWDROID_JAR + ANDROID_PLATFORMS (see rules/flowdroid/README.md)"},
+    {"name": "readelf|objdump|llvm-readelf", "any_of": ["readelf", "objdump", "llvm-readelf"],
+     "role": "ELF headers/sections/symbols (native-lib-recon, optional)",
+     "hint": "binutils or LLVM — optional: elf_fingerprint.py inventories ELF with the stdlib"},
+    {"name": "nm|llvm-nm", "any_of": ["nm", "llvm-nm"],
+     "role": "ELF symbol listing/demangling (native-lib-recon, optional)",
+     "hint": "binutils or LLVM (optional; the stdlib parser already reads .dynsym)"},
+    {"name": "rabin2", "any_of": ["rabin2"],
+     "role": "binary inspection/strings (native-lib-recon, optional)",
+     "hint": "install radare2 or rizin (both ship rabin2)"},
+    {"name": "analyzeHeadless", "any_of": ["analyzeHeadless"],
+     "role": "headless Ghidra decompilation of selected functions (optional)",
+     "hint": "install Ghidra, set GHIDRA_HOME, or add <ghidra>/support to PATH"},
+    {"name": "Il2CppDumper", "any_of": ["Il2CppDumper", "il2cppdumper"],
+     "role": "Unity IL2CPP metadata -> C# dump (optional, recommended for Unity)",
+     "hint": "https://github.com/Perfare/Il2CppDumper — run it on libil2cpp.so + global-metadata.dat"},
 ]
 
 # which tools are REQUIRED per platform / stack / dynamic choice
@@ -259,7 +274,8 @@ DYNAMIC_TOOLS = {
     "mcp": [],
     "none": [],
 }
-OPTIONAL_TOOLS = ["trufflehog|gitleaks", "osv-scanner", "flowdroid", "mitmproxy|burp"]
+OPTIONAL_TOOLS = ["trufflehog|gitleaks", "osv-scanner", "flowdroid", "mitmproxy|burp",
+                  "readelf|objdump|llvm-readelf", "nm|llvm-nm", "rabin2", "analyzeHeadless", "Il2CppDumper"]
 
 
 def required_tool_names(platform: str, stacks: list[dict], dynamic: str) -> list[str]:

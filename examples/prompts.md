@@ -44,6 +44,10 @@ Skips recon's full attack-surface inventory and the report step, and runs just t
 
 > Run a static RASP-bypass scan on this APK. Enumerate the root, debugger, Frida/hooking, anti-tampering and SSL-pinning controls, then give me one bypass-feasibility finding per family with the exact hook/patch target and what would refute it. This is my own app, static only.
 
+> Run the `native-lib-recon` bundle on this APK: inventory every `.so`, fingerprint the vendor/stack, show the hardening and JNI surface, and tell me which libraries are actually worth reversing. This is my own app; static inventory only.
+
+> Run the `sdk-audit` bundle: which third-party SDKs are in this app, at what versions, what do they collect and send, does any SDK initialize before consent, and do the observed data flows match our Play Data Safety and Apple privacy declarations? Own app; static inventory first, dynamic attribution allowed on the test device.
+
 > Grep this decompiled APK for hardcoded API keys, Firebase URLs, or AWS credentials. My own app, just want to know what's actually exposed if someone decompiles it.
 
 > Is there a race condition in our promo-code redemption flow that would let someone redeem it more than once? Own app, this is the specific flow I'm worried about: `PromoRedeemActivity.kt`. Run the `race-condition-scan` bundle; the staging API host is on my scope line and replaying my own test account is authorized.

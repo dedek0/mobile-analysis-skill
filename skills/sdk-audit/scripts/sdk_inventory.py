@@ -1,0 +1,683 @@
+#!/usr/bin/env python3
+"""Deterministic third-party SDK inventory/attribution pre-pass for sdk-audit (issue #47).
+
+This is a *candidate generator*, not a verdict. It enumerates an APK/AAB/IPA or a
+decompiled tree, builds a composite fingerprint per SDK (package roots, class
+names, provider authorities, sonames, asset dirs, META-INF versions, endpoint
+domains, documented permissions) and emits a confidence plus the concrete
+artifact that produced it. R8/ProGuard renaming defeats package-prefix
+heuristics, so indirect evidence (authority, soname, asset, domain) is kept and
+capped at medium unless a strong artifact supports it.
+
+Usage:
+    python3 sdk_inventory.py <apk|aab|ipa|decompiled-dir> --engagement engagement-<slug>/ \
+        [--min-confidence low|medium|high]
+    python3 sdk_inventory.py --self-test
+
+Outputs into ``<engagement>/findings/``:
+    sdk-inventory.jsonl     one record per attributed SDK
+    sdk-inventory.md        readable inventory with per-SDK surface and evidence
+    sdk-inventory.meta.json manifest mode, global permissions, counts, warnings
+
+A binary AndroidManifest.xml in a raw archive is not parsed (run apktool/jadx for
+component/permission attribution); the run is recorded as degraded. DEX string
+descriptors, assets, native libs and META-INF versions still work in that mode.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+import tempfile
+import zipfile
+from collections import Counter
+from pathlib import Path
+
+RULES_PATH = Path(__file__).resolve().parent / "sdk_rules.json"
+
+MAX_TEXT_FILE_BYTES = 2 * 1024 * 1024
+MAX_TEXT_TOTAL_BYTES = 64 * 1024 * 1024
+MAX_STRING_SCAN_BYTES = 32 * 1024 * 1024
+MAX_VERSION_FILE_BYTES = 64 * 1024
+CONF_ORDER = {"low": 0, "medium": 1, "high": 2}
+TEXT_SUFFIXES = {
+    ".smali", ".java", ".kt", ".kts", ".xml", ".json", ".js", ".mjs", ".cjs",
+    ".ts", ".tsx", ".jsx", ".plist", ".props", ".txt", ".gradle", ".yaml", ".yml",
+    ".html", ".htm", ".dart", ".cs", ".m", ".mm", ".swift",
+}
+URL = re.compile(r"https?://[^\s\"'<>]{4,200}", re.I)
+DOMAIN = re.compile(r"\b((?:[a-z0-9-]+\.)+(?:com|net|org|io|dev|app|co|br|cn|ru|xyz|me|info|cloud|site|tv|ai))\b", re.I)
+PRINTABLE = re.compile(rb"[\x20-\x7e]{4,}")
+DESCRIPTOR = re.compile(r"L([A-Za-z][\w$]*(?:/[\w$]+)*);")
+TAG = re.compile(r"<(provider|service|receiver|activity|uses-permission)\b([^>]*)>", re.I)
+ATTR = re.compile(r"android:(\w+)\s*=\s*\"([^\"]*)\"")
+
+
+# --------------------------------------------------------------------------- #
+# input
+# --------------------------------------------------------------------------- #
+
+def load_rules(path: Path = RULES_PATH) -> list[dict]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    rules = data.get("sdks", [])
+    for rule in rules:
+        for field in ("packages", "classes", "authorities", "sonames", "assets",
+                      "domains", "meta_inf", "permissions"):
+            rule.setdefault(field, [])
+    return rules
+
+
+class Evidence:
+    def __init__(self) -> None:
+        self.items: list[dict] = []
+
+    def add(self, kind: str, value: str, path: str = "", line: int | None = None) -> None:
+        if any(item["kind"] == kind and item["value"] == value for item in self.items):
+            return
+        item = {"kind": kind, "value": value}
+        if path:
+            item["path"] = path
+        if line:
+            item["line"] = line
+        self.items.append(item)
+
+
+def _read_archive(target: Path) -> dict:
+    paths: list[str] = []
+    texts: list[tuple[str, str]] = []
+    versions: list[tuple[str, str]] = []
+    manifest = ""
+    manifest_mode = "absent"
+    warnings: list[str] = []
+    dex_strings: list[str] = []
+    total_text = 0
+    try:
+        zf = zipfile.ZipFile(target)
+    except (zipfile.BadZipFile, OSError) as exc:
+        raise SystemExit(f"error: cannot open archive {target}: {exc}") from exc
+    with zf:
+        for info in zf.infolist():
+            if info.is_dir():
+                continue
+            name = info.filename
+            paths.append(name)
+            lower = name.lower()
+            if lower.endswith(".dex") or lower.endswith(".odex"):
+                data = zf.read(info)[:MAX_STRING_SCAN_BYTES]
+                dex_strings.extend(m.group().decode("latin-1") for m in PRINTABLE.finditer(data))
+                continue
+            if name.endswith("AndroidManifest.xml"):
+                data = zf.read(info)
+                if b"\x00" in data[:64]:
+                    manifest_mode = "binary-unsupported"
+                    warnings.append(
+                        "binary AndroidManifest.xml not parsed: run apktool/jadx for component and "
+                        "permission attribution; DEX/assets/libs/META-INF still inventoried"
+                    )
+                else:
+                    manifest = data.decode("utf-8", "replace")
+                    manifest_mode = "decoded"
+                continue
+            if name.startswith("META-INF/") and lower.endswith(".version") and info.file_size <= MAX_VERSION_FILE_BYTES:
+                versions.append((name, zf.read(info).decode("utf-8", "replace").strip()))
+                continue
+            if Path(lower).suffix in TEXT_SUFFIXES and info.file_size <= MAX_TEXT_FILE_BYTES and total_text < MAX_TEXT_TOTAL_BYTES:
+                text = zf.read(info).decode("utf-8", "replace")
+                texts.append((name, text))
+                total_text += len(text)
+    return {"paths": paths, "texts": texts, "versions": versions, "manifest": manifest,
+            "manifest_mode": manifest_mode, "warnings": warnings, "dex_strings": dex_strings}
+
+
+def _read_directory(target: Path) -> dict:
+    paths: list[str] = []
+    texts: list[tuple[str, str]] = []
+    versions: list[tuple[str, str]] = []
+    manifest = ""
+    manifest_mode = "absent"
+    warnings: list[str] = []
+    dex_strings: list[str] = []
+    total_text = 0
+    for path in sorted(target.rglob("*")):
+        if not path.is_file() or ".git" in path.parts or "__pycache__" in path.parts:
+            continue
+        rel = path.relative_to(target).as_posix()
+        paths.append(rel)
+        lower = rel.lower()
+        try:
+            size = path.stat().st_size
+        except OSError:
+            continue
+        if lower.endswith((".dex", ".odex")):
+            dex_strings.extend(
+                m.group().decode("latin-1") for m in PRINTABLE.finditer(path.read_bytes()[:MAX_STRING_SCAN_BYTES])
+            )
+            continue
+        if lower.endswith("androidmanifest.xml"):
+            data = path.read_bytes()
+            if b"\x00" in data[:64]:
+                manifest_mode = "binary-unsupported"
+                warnings.append(f"binary manifest not parsed: {rel} (run apktool/jadx)")
+            else:
+                manifest = data.decode("utf-8", "replace")
+                manifest_mode = "decoded"
+            continue
+        if lower.startswith("meta-inf/") and lower.endswith(".version") and size <= MAX_VERSION_FILE_BYTES:
+            versions.append((rel, path.read_text(encoding="utf-8", errors="replace").strip()))
+            continue
+        if path.suffix.lower() in TEXT_SUFFIXES and size <= MAX_TEXT_FILE_BYTES and total_text < MAX_TEXT_TOTAL_BYTES:
+            text = path.read_text(encoding="utf-8", errors="replace")
+            texts.append((rel, text))
+            total_text += len(text)
+    return {"paths": paths, "texts": texts, "versions": versions, "manifest": manifest,
+            "manifest_mode": manifest_mode, "warnings": warnings, "dex_strings": dex_strings}
+
+
+def read_target(target: Path) -> dict:
+    target = target.resolve()
+    if target.is_dir():
+        result = _read_directory(target)
+        result["input_mode"] = "decompiled-tree"
+    elif target.is_file():
+        result = _read_archive(target)
+        result["input_mode"] = "raw-archive"
+    else:
+        raise SystemExit(f"error: target does not exist: {target}")
+    result["target"] = str(target)
+    return result
+
+
+# --------------------------------------------------------------------------- #
+# manifest surface
+# --------------------------------------------------------------------------- #
+
+def parse_manifest(text: str) -> dict:
+    components: list[dict] = []
+    permissions: list[dict] = []
+    if not text:
+        return {"components": components, "permissions": permissions}
+    for match in TAG.finditer(text):
+        tag = match.group(1).lower()
+        attrs = {name.lower(): value for name, value in ATTR.findall(match.group(2))}
+        line = text.count("\n", 0, match.start()) + 1
+        if tag == "uses-permission":
+            name = attrs.get("name")
+            if name:
+                permissions.append({"name": name, "line": line})
+            continue
+        components.append({
+            "type": tag,
+            "name": attrs.get("name"),
+            "authorities": attrs.get("authorities"),
+            "line": line,
+        })
+    return {"components": components, "permissions": permissions}
+
+
+def endpoint_index(texts: list[tuple[str, str]], dex_strings: list[str]) -> dict[str, str]:
+    """Return {domain_lower: first path that mentions it}."""
+    found: dict[str, str] = {}
+    for path, text in texts:
+        for match in URL.finditer(text):
+            host = re.sub(r"^https?://", "", match.group(0), flags=re.I).split("/")[0].split(":")[0].lower()
+            if host and host not in found:
+                found[host] = path
+        for match in DOMAIN.finditer(text):
+            domain = match.group(1).lower()
+            if domain not in found:
+                found[domain] = path
+    for value in dex_strings:
+        for match in URL.finditer(value):
+            host = re.sub(r"^https?://", "", match.group(0), flags=re.I).split("/")[0].split(":")[0].lower()
+            if host and host not in found:
+                found[host] = "classes.dex"
+    return found
+
+
+# --------------------------------------------------------------------------- #
+# attribution
+# --------------------------------------------------------------------------- #
+
+WEIGHTS = {
+    "package": 2.5, "dex_package": 1.5, "authority": 2.0, "soname": 2.0,
+    "meta_inf": 2.0, "class": 1.0, "asset": 1.0, "domain": 0.5, "permission": 1.0,
+}
+STRONG = {"package", "authority", "soname", "meta_inf"}
+
+
+def confidence_for(kinds: set[str]) -> str:
+    score = sum(WEIGHTS.get(kind, 0) for kind in kinds)
+    if score >= 4 and (kinds & STRONG):
+        return "high"
+    if score >= 2:
+        return "medium"
+    return "low"
+
+
+def _domain_match(host: str, domains: list[str]) -> str | None:
+    for domain in domains:
+        low = domain.lower()
+        if host == low or host.endswith("." + low):
+            return domain
+    return None
+
+
+def attribute(data: dict, rules: list[dict]) -> tuple[list[dict], list[str]]:
+    paths = data["paths"]
+    path_blob = "\n".join(paths)
+    path_lower = path_blob.lower()
+    dex_blob = "\n".join(data["dex_strings"]).lower()
+    text_blob = "\n".join(text for _, text in data["texts"]).lower()
+    manifest = parse_manifest(data["manifest"])
+    manifest_authorities = set()
+    for component in manifest["components"]:
+        for authority in (component.get("authorities") or "").split(";"):
+            if authority.strip():
+                manifest_authorities.add(authority.strip().lower())
+    endpoints = endpoint_index(data["texts"], data["dex_strings"])
+    path_by_lower = {p.lower(): p for p in paths}
+
+    def find_path(needle: str) -> str:
+        low = needle.lower()
+        for path_low, original in path_by_lower.items():
+            if low in path_low:
+                return original
+        return ""
+
+    records: list[dict] = []
+    matched_ids: set[str] = set()
+    for rule in rules:
+        evidence = Evidence()
+        kinds: set[str] = set()
+
+        for package in rule["packages"]:
+            dotted = package.lower()
+            slashed = dotted.replace(".", "/")
+            hit_path = find_path(slashed.replace("/", "/"))
+            if hit_path and ("smali" in hit_path.lower() or hit_path.lower().endswith((".jar", ".aar"))):
+                evidence.add("package", package, hit_path)
+                kinds.add("package")
+            elif dotted in text_blob or f"l{slashed}" in text_blob:
+                evidence.add("package", package, "text")
+                kinds.add("package")
+            elif f"l{slashed}" in dex_blob:
+                evidence.add("dex_package", package, "classes.dex")
+                kinds.add("dex_package")
+
+        for name in rule["classes"]:
+            hit = find_path(name)
+            if hit:
+                evidence.add("class", name, hit)
+                kinds.add("class")
+            elif name.lower() in text_blob:
+                evidence.add("class", name, "text")
+                kinds.add("class")
+
+        for authority in rule["authorities"]:
+            low = authority.lower()
+            hit = next((a for a in manifest_authorities if a == low or a.startswith(low + ".")), None)
+            if hit:
+                evidence.add("authority", authority, "AndroidManifest.xml")
+                kinds.add("authority")
+
+        for soname in rule["sonames"]:
+            hit = find_path(soname)
+            if hit:
+                evidence.add("soname", soname, hit)
+                kinds.add("soname")
+
+        for asset in rule["assets"]:
+            hits = [p for p in paths if "assets/" in p.lower() and asset.lower() in p.lower()]
+            if hits:
+                evidence.add("asset", asset, hits[0])
+                kinds.add("asset")
+
+        for domain in rule["domains"]:
+            for host, path in endpoints.items():
+                if _domain_match(host, [domain]):
+                    evidence.add("domain", domain, path)
+                    kinds.add("domain")
+                    break
+
+        version = None
+        for name, content in data["versions"]:
+            low_name = name.lower()
+            if any(token.lower() in low_name for token in rule["meta_inf"]) or any(
+                token.lower() in low_name for token in rule["packages"]
+            ):
+                evidence.add("meta_inf", name, name)
+                kinds.add("meta_inf")
+                if content:
+                    version = content.splitlines()[0].strip()[:80]
+
+        for permission in rule["permissions"]:
+            if permission in {p["name"] for p in manifest["permissions"]}:
+                evidence.add("permission", permission, "AndroidManifest.xml")
+                kinds.add("permission")
+
+        if not kinds:
+            continue
+        # A lone generic domain or a documented permission is too weak to
+        # attribute an SDK; require at least one artifact-like signal.
+        if kinds <= {"domain", "permission"}:
+            continue
+
+        confidence = confidence_for(kinds)
+        if not (kinds & STRONG) and confidence == "high":
+            confidence = "medium"
+
+        packages = [p for p in rule["packages"] if any(e["value"] == p for e in evidence.items)]
+        components = []
+        for component in manifest["components"]:
+            haystack = f"{component.get('name') or ''} {component.get('authorities') or ''}".lower()
+            if any(pkg.lower() in haystack for pkg in rule["packages"]) or any(
+                authority.lower() in haystack for authority in rule["authorities"]
+            ):
+                components.append({**component, "path": "AndroidManifest.xml"})
+        permissions = [
+            {"name": p["name"], "line": p["line"], "note": "documented SDK requirement, not a manifest owner field"}
+            for p in manifest["permissions"] if p["name"] in rule["permissions"]
+        ]
+        native_libs = [p for p in paths if p.lower().endswith(".so") and (
+            any(soname.lower() in p.lower() for soname in rule["sonames"])
+        )]
+        assets = [p for p in paths if p.lower().startswith("assets/") and any(
+            token.lower() in p.lower() for token in rule["assets"]
+        )][:10]
+        sdk_endpoints = sorted({
+            domain for domain in rule["domains"]
+            if any(_domain_match(host, [domain]) for host in endpoints)
+        })[:10]
+
+        records.append({
+            "sdk_id": rule["id"],
+            "name": rule["name"],
+            "vendor": rule.get("vendor"),
+            "category": rule.get("category"),
+            "confidence": confidence,
+            "evidence": evidence.items[:8],
+            "packages": packages,
+            "components": components[:12],
+            "permissions": permissions[:6],
+            "native_libs": native_libs[:8],
+            "assets": assets,
+            "endpoints": sdk_endpoints,
+            "version": version,
+            "version_indeterminate": version is None,
+            "parent": rule.get("parent"),
+        })
+        matched_ids.add(rule["id"])
+
+    suppressed = set()
+    for record in records:
+        if record.get("parent") and record["parent"] in matched_ids and record["sdk_id"] != record["parent"]:
+            suppressed.add(record["parent"])
+    records = [r for r in records if r["sdk_id"] not in suppressed]
+    for record in records:
+        record.pop("parent", None)
+    return records, sorted(suppressed)
+
+
+# --------------------------------------------------------------------------- #
+# output
+# --------------------------------------------------------------------------- #
+
+def _md(value: object) -> str:
+    return str(value if value is not None else "").replace("|", "\\|").replace("\n", " ")
+
+
+def write_outputs(engagement: Path, data: dict, records: list[dict],
+                  suppressed: list[str], min_confidence: str) -> tuple[list[dict], Path, Path, Path]:
+    findings = engagement / "findings"
+    findings.mkdir(parents=True, exist_ok=True)
+    floor = CONF_ORDER[min_confidence]
+    records = [r for r in records if CONF_ORDER[r["confidence"]] >= floor]
+    records.sort(key=lambda r: (-CONF_ORDER[r["confidence"]], r["name"].lower()))
+
+    jsonl = findings / "sdk-inventory.jsonl"
+    with open(jsonl, "w", encoding="utf-8") as fh:
+        for record in records:
+            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+    manifest = parse_manifest(data["manifest"])
+    md = findings / "sdk-inventory.md"
+    lines = [
+        "# Third-party SDK inventory",
+        "",
+        f"- Input: `{data['target']}`",
+        f"- Input mode: **{data['input_mode']}**",
+        f"- Manifest: **{data['manifest_mode']}**",
+        f"- SDKs attributed: {len(records)} (min confidence: {min_confidence})",
+        f"- Permissions in manifest: {len(manifest['permissions'])}",
+        "",
+        "Attribution is a **candidate with evidence and confidence**, not a verdict. ",
+        "R8 can rename every package: indirect evidence (authority, soname, asset, ",
+        "domain) is capped at medium unless a strong artifact supports it. A low-",
+        "confidence attribution must not carry a CVE claim (see `references/finding-guide.md`).",
+        "",
+    ]
+    if data["warnings"] or suppressed:
+        lines.append("## Coverage notes")
+        lines.append("")
+        for warning in data["warnings"]:
+            lines.append(f"- {warning}")
+        if suppressed:
+            lines.append(f"- Generic parent SDKs suppressed by a more specific match: {', '.join(suppressed)}")
+        lines.append("")
+    if not records:
+        lines.append("No SDK matched the rule set. This does **not** prove the app has no third-party SDKs.")
+        lines.append("")
+    else:
+        lines.append("| id | SDK | vendor | category | confidence | version | evidence |")
+        lines.append("|---|---|---|---|---|---|---|")
+        for record in records:
+            evidence = ", ".join(f"{e['kind']}={e['value']}" for e in record["evidence"][:4])
+            lines.append(
+                f"| `{record['sdk_id']}` | {_md(record['name'])} | {_md(record['vendor'])} | "
+                f"{_md(record['category'])} | {record['confidence']} | "
+                f"{_md(record['version'] or 'indeterminate')} | {_md(evidence)} |"
+            )
+        lines.append("")
+        for record in records:
+            lines.append(f"## {record['name']} (`{record['sdk_id']}`)")
+            lines.append("")
+            lines.append(f"- Vendor: {record['vendor']} — category: {record['category']}")
+            lines.append(f"- Attribution confidence: **{record['confidence']}**")
+            lines.append(f"- Version: {record['version'] or 'indeterminate'}")
+            lines.append("- Evidence:")
+            for item in record["evidence"]:
+                location = item.get("path") or ""
+                if item.get("line"):
+                    location += f":{item['line']}"
+                lines.append(f"  - {item['kind']} `{item['value']}` {('— ' + location) if location else ''}".rstrip())
+            if record["components"]:
+                lines.append("- Components: " + ", ".join(
+                    f"{c['type']} `{c.get('name') or c.get('authorities')}`" for c in record["components"]
+                ))
+            if record["permissions"]:
+                lines.append("- Permissions (documented requirement): " + ", ".join(
+                    f"`{p['name']}`" for p in record["permissions"]
+                ))
+            if record["native_libs"]:
+                lines.append("- Native libs: " + ", ".join(f"`{p}`" for p in record["native_libs"]))
+            if record["assets"]:
+                lines.append("- Assets: " + ", ".join(f"`{p}`" for p in record["assets"]))
+            if record["endpoints"]:
+                lines.append("- Endpoint domains: " + ", ".join(record["endpoints"]))
+            lines.append("")
+    md.write_text("\n".join(lines), encoding="utf-8")
+
+    meta = findings / "sdk-inventory.meta.json"
+    meta.write_text(json.dumps({
+        "target": data["target"],
+        "input_mode": data["input_mode"],
+        "manifest_mode": data["manifest_mode"],
+        "sdk_count": len(records),
+        "by_confidence": dict(Counter(r["confidence"] for r in records)),
+        "by_category": dict(Counter(r["category"] or "unknown" for r in records)),
+        "suppressed_parents": suppressed,
+        "permissions": [p["name"] for p in manifest["permissions"]],
+        "warnings": data["warnings"],
+        "min_confidence": min_confidence,
+        "files_seen": len(data["paths"]),
+        "texts_scanned": len(data["texts"]),
+    }, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return records, jsonl, md, meta
+
+
+# --------------------------------------------------------------------------- #
+# self-test
+# --------------------------------------------------------------------------- #
+
+def run_self_test() -> int:
+    failures = 0
+
+    def check(label: str, condition: bool, detail: str = "") -> None:
+        nonlocal failures
+        print(f"self-test [{'ok' if condition else 'FAIL'}] {label}{(': ' + detail) if detail and not condition else ''}")
+        if not condition:
+            failures += 1
+
+    rules = load_rules()
+    check("rules load with unique ids and package roots",
+          bool(rules) and len({r['id'] for r in rules}) == len(rules)
+          and all(r['packages'] for r in rules))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "tree"
+        files = {
+            "AndroidManifest.xml": (
+                "<manifest>"
+                "<provider android:name=\"com.google.firebase.provider.FirebaseInitProvider\" "
+                "android:authorities=\"com.google.firebase.provider.FirebaseInitProvider\"/>"
+                "<service android:name=\"com.appsflyer.AppsFlyer\"/>"
+                "<uses-permission android:name=\"com.google.android.gms.permission.AD_ID\"/>"
+                "<uses-permission android:name=\"com.android.vending.BILLING\"/>"
+                "</manifest>"
+            ),
+            "smali/com/google/firebase/FirebaseApp.smali": "FirebaseApp\n",
+            "smali/com/appsflyer/AppsFlyerLib.smali": "AppsFlyerLib\n",
+            "smali/com/google/android/gms/ads/MobileAds.smali": "MobileAds\n",
+            "smali/com/google/android/gms/GoogleApiAvailability.smali": "GoogleApiAvailability\n",
+            "smali/com/example/Main.smali": "const-string v0, \"hello\"\n",
+            "META-INF/com.google.firebase_firebase-common.version": "21.1.0\n",
+            "assets/com.adjust.sdk/settings.json": "{\"url\":\"https://app.adjust.com/session\"}\n",
+            "lib/arm64-v8a/libadjust.so": "not an elf\n",
+            "assets/notes.txt": "plain app text\n",
+        }
+        for rel, content in files.items():
+            path = root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+
+        data = read_target(root)
+        records, suppressed = attribute(data, rules)
+        by_id = {r["sdk_id"]: r for r in records}
+        check("Firebase attributed from package + authority + version",
+              by_id.get("firebase", {}).get("confidence") == "high"
+              and by_id["firebase"]["version"] == "21.1.0",
+              str(by_id.get("firebase")))
+        check("merged-manifest component attributed to Firebase with evidence",
+              any(c["type"] == "provider" and "FirebaseInitProvider" in (c.get("name") or "")
+                  for c in by_id["firebase"]["components"]),
+              str(by_id["firebase"].get("components")))
+        check("documented permission attributed to the SDK that requires it",
+              any(p["name"] == "com.google.android.gms.permission.AD_ID"
+                  for p in by_id["admob"]["permissions"]),
+              str(by_id.get("admob", {}).get("permissions")))
+        check("AppsFlyer attributed from package, authority and component",
+              by_id.get("appsflyer", {}).get("confidence") == "high"
+              and any(c["type"] == "service" for c in by_id["appsflyer"]["components"]),
+              str(by_id.get("appsflyer")))
+        check("R8-style indirect evidence is capped below high",
+              by_id.get("adjust", {}).get("confidence") == "medium"
+              and by_id["adjust"]["version"] is None
+              and by_id["adjust"]["version_indeterminate"] is True
+              and any(e["kind"] == "soname" for e in by_id["adjust"]["evidence"]),
+              str(by_id.get("adjust")))
+        check("specific child suppresses the generic parent SDK",
+              "admob" in by_id and "play-services" not in by_id and "play-services" in suppressed,
+              f"ids={sorted(by_id)} suppressed={suppressed}")
+        check("app-owned package is not attributed to an SDK",
+              "com.example" not in json.dumps(records))
+
+        engagement = Path(tmp) / "engagement-sdk"
+        written, jsonl, md, meta = write_outputs(engagement, data, records, suppressed, "low")
+        check("write_outputs creates JSONL, markdown and metadata",
+              jsonl.is_file() and md.is_file() and meta.is_file() and written)
+        check("markdown records the manifest mode and confidence",
+              "Manifest: **decoded**" in md.read_text(encoding="utf-8")
+              and "confidence" in md.read_text(encoding="utf-8"))
+
+        # Raw archive: DEX descriptors + assets + libs work; binary manifest is degraded.
+        apk = Path(tmp) / "demo.apk"
+        with zipfile.ZipFile(apk, "w") as zf:
+            zf.writestr("classes.dex", b"dex\n\x00Lcom/appsflyer/AppsFlyerLib;\x00")
+            zf.writestr("assets/appsflyer/config.json", "{\"endpoint\":\"https://api2.appsflyer.com\"}")
+            zf.writestr("lib/arm64-v8a/libappsflyer.so", b"\x7fELF")
+            zf.writestr("AndroidManifest.xml", b"\x03\x00\x00\x00binary")
+        data = read_target(apk)
+        records, suppressed = attribute(data, rules)
+        by_id = {r["sdk_id"]: r for r in records}
+        check("raw archive detects an SDK from DEX/assets/libs",
+              by_id.get("appsflyer", {}).get("confidence") == "high"
+              and any(e["kind"] == "dex_package" for e in by_id["appsflyer"]["evidence"]),
+              str(by_id.get("appsflyer")))
+        check("binary manifest is warned, not silently treated as no components",
+              data["manifest_mode"] == "binary-unsupported" and data["warnings"])
+
+        # Clean fixture.
+        clean = Path(tmp) / "clean"
+        (clean / "smali" / "com" / "example").mkdir(parents=True)
+        (clean / "smali" / "com" / "example" / "Main.smali").write_text("hello\n", encoding="utf-8")
+        data = read_target(clean)
+        records, _ = attribute(data, rules)
+        check("clean fixture attributes no SDK", records == [], str(records))
+
+    print(f"\n{len(rules)} SDK rule(s) loaded; {'all checks passed' if not failures else f'{failures} check(s) failed'}")
+    return 1 if failures else 0
+
+
+# --------------------------------------------------------------------------- #
+# main
+# --------------------------------------------------------------------------- #
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("target", nargs="?", type=Path, help="APK/AAB/IPA or decompiled tree")
+    parser.add_argument("--engagement", type=Path, help="engagement-<slug>/ directory that receives findings/")
+    parser.add_argument("--min-confidence", choices=["low", "medium", "high"], default="low",
+                        help="drop attributions below this confidence (default: low)")
+    parser.add_argument("--self-test", action="store_true", help="run the fixture self-tests and exit")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    if args.self_test:
+        return run_self_test()
+    if args.target is None or args.engagement is None:
+        build_parser().print_help()
+        return 2
+    engagement = args.engagement.resolve()
+    if not (engagement / "scope.md").is_file():
+        print(
+            "warning: no scope.md in the engagement directory; the skill's Step 0 "
+            "authorization gate must run before this scan is used in an audit",
+            file=sys.stderr,
+        )
+    data = read_target(args.target)
+    records, suppressed = attribute(data, load_rules())
+    records, jsonl, md, meta = write_outputs(engagement, data, records, suppressed, args.min_confidence)
+    print(f"wrote {len(records)} SDK record(s) to {jsonl.relative_to(engagement.parent)}")
+    print(f"wrote {md}")
+    print(f"input mode: {data['input_mode']}  manifest: {data['manifest_mode']}  files: {len(data['paths'])}")
+    for warning in data["warnings"][:6]:
+        print(f"  warning: {warning}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

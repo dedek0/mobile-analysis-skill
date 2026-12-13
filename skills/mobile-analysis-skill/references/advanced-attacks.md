@@ -98,6 +98,8 @@ Resilience is defense-in-depth, not a replacement for server-side controls. Repo
 | ADV-109 | Kotlin Multiplatform/Compose: shared-module secrets, expect/actual platform differences |
 | ADV-110 | Privacy and compliance: data inventory vs declared (Play Data Safety, Apple Privacy Labels/PrivacyInfo.xcprivacy), consent before SDK init, ATT, children's data |
 
+When the `native-lib-recon` bundle is installed, ELF-01..22 in its `native-libs.md` operationalise the `.so` provenance/hardening line (inventory, hardening, JNI, native crypto, packers, fail-open anti-debug, trust-all TLS); `sdk-audit` owns per-SDK behaviour if installed.
+
 ## F. Logic and business-flow attacks
 Client-side trust (price, role, feature flags), race conditions (double-spend/redeem), deep-link-triggered actions, in-app purchase receipt forgery/replay, jailbreak-store bypass (Lucky Patcher-style), license checks, promo abuse, session fixation, concurrent sessions, offline-mode data tampering and sync conflicts, QR/NFC payload trust, biometrics enrollment changes (new fingerprint invalidating keys), device-binding/migration flows, account recovery.
 
