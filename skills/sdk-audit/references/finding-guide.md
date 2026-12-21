@@ -116,3 +116,9 @@ start with that prefix.
 - the declared policy text and where it came from;
 - what the hook could not see (stripped native, pinning, server-side);
 - a scoped, factual claim that survives a legal-language skeptic.
+
+
+## CycloneDX SBOM and optional OSV hook (issue #77)
+
+- `sdk_inventory.py --sbom <path>` writes CycloneDX 1.5 JSON with `components[]` (`bom-ref` = SDK id, name, version only when determined, supplier/vendor, `evidence.occurrences`, and `sdk-audit:*` properties for confidence/evidence/version_indeterminate).
+- `--osv --osv-mode offline|remote` is opt-in: only SDKs with a confirmed version and confidence >= medium are sent to `osv-scanner` (filtered SBOM). No-version and low-confidence SDKs are recorded as coverage notes in `findings/sdk-osv.json`; a missing/failing tool is `degraded`, not a failure or a CVE claim. Remote mode must be explicit; offline is the default.

@@ -29,6 +29,8 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import zipfile
@@ -639,6 +641,117 @@ def write_outputs(engagement: Path, data: dict, records: list[dict],
 # self-test
 # --------------------------------------------------------------------------- #
 
+def sbom_component(record: dict) -> dict:
+    component = {
+        "type": "library",
+        "bom-ref": record["sdk_id"],
+        "name": record["name"],
+        "supplier": {"name": record.get("vendor") or "unknown"},
+        "properties": [
+            {"name": "sdk-audit:confidence", "value": record.get("confidence") or "low"},
+            {"name": "sdk-audit:vendor", "value": record.get("vendor") or "unknown"},
+            {"name": "sdk-audit:version_indeterminate", "value": "true" if record.get("version") is None else "false"},
+            {"name": "sdk-audit:evidence", "value": json.dumps(record.get("evidence", []), ensure_ascii=False, sort_keys=True)},
+        ],
+    }
+    if record.get("version"):
+        component["version"] = record["version"]
+    locations = []
+    for item in record.get("evidence", []):
+        if item.get("path") and item["path"] not in locations:
+            locations.append(item["path"])
+    for path in record.get("native_libs", []) + record.get("assets", []):
+        if path not in locations:
+            locations.append(path)
+    if locations:
+        component["evidence"] = {"occurrences": [{"location": loc} for loc in locations[:10]]}
+    return component
+
+
+def write_sbom(path: Path, data: dict, records: list[dict]) -> dict:
+    """Emit CycloneDX 1.5 JSON for the attributed SDKs (issue #77)."""
+    target = Path(data["target"])
+    document = {
+        "bomFormat": "CycloneDX",
+        "specVersion": "1.5",
+        "version": 1,
+        "metadata": {
+            "tools": [{"name": "sdk_inventory.py", "vendor": "mobile-analysis-skill"}],
+            "component": {"type": "application", "name": target.name},
+        },
+        "components": [sbom_component(r) for r in sorted(records, key=lambda r: r["sdk_id"])],
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(document, indent=2, ensure_ascii=False, sort_keys=True) + "\n",
+                    encoding="utf-8")
+    return document
+
+
+def run_osv_hook(engagement: Path, records: list[dict], sbom_path: Path,
+                 mode: str = "offline", which=shutil.which, runner=subprocess.run) -> dict:
+    """Optional OSV hook: only confirmed-version, non-low-confidence components."""
+    eligible = []
+    notes = []
+    for record in sorted(records, key=lambda r: r["sdk_id"]):
+        if not record.get("version"):
+            notes.append(f"{record['sdk_id']} ({record['name']}): no version determined; not queried for CVEs")
+            continue
+        if record.get("confidence") == "low":
+            notes.append(f"{record['sdk_id']} ({record['name']}): low attribution confidence; not queried for CVEs")
+            continue
+        eligible.append(record)
+    result = {
+        "mode": mode,
+        "status": "pending",
+        "eligible_components": [f"{r['sdk_id']}:{r['name']}@{r['version']}" for r in eligible],
+        "coverage_notes": notes,
+        "claims": [],
+        "tool": "osv-scanner",
+    }
+    if not eligible:
+        result["status"] = "no-confirmed-version-components"
+    else:
+        binary = which("osv-scanner")
+        if not binary:
+            result["status"] = "degraded: osv-scanner not found"
+            result["reason"] = "optional osv-scanner is not installed; no CVE claim was made"
+        else:
+            with tempfile.TemporaryDirectory() as tmp:
+                filtered = {
+                    "bomFormat": "CycloneDX", "specVersion": "1.5", "version": 1,
+                    "components": [sbom_component(r) for r in eligible],
+                }
+                filtered_path = Path(tmp) / "confirmed-sdk.cdx.json"
+                filtered_path.write_text(json.dumps(filtered, indent=2, ensure_ascii=False),
+                                         encoding="utf-8")
+                command = [binary, "--sbom", str(filtered_path), "--format", "json"]
+                if mode == "offline":
+                    command.append("--offline")
+                try:
+                    proc = runner(command, capture_output=True, text=True, timeout=120)
+                except (OSError, subprocess.SubprocessError) as exc:
+                    result["status"] = "degraded: osv-scanner failed to run"
+                    result["reason"] = str(exc)
+                else:
+                    if proc.returncode != 0:
+                        result["status"] = f"degraded: osv-scanner exit {proc.returncode}"
+                        result["reason"] = (proc.stderr or proc.stdout or "").strip()[:400]
+                    else:
+                        result["status"] = "completed"
+                        try:
+                            parsed = json.loads(proc.stdout or "{}")
+                            if isinstance(parsed, dict):
+                                result["raw_summary_keys"] = sorted(parsed.keys())
+                        except json.JSONDecodeError:
+                            result["raw_stdout_bytes"] = len(proc.stdout or "")
+    out = engagement / "findings" / "sdk-osv.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True) + "\n",
+                   encoding="utf-8")
+    result["_path"] = str(out)
+    return result
+
+
 def run_self_test() -> int:
     failures = 0
 
@@ -738,6 +851,35 @@ def run_self_test() -> int:
 
         engagement = Path(tmp) / "engagement-sdk"
         written, jsonl, md, meta = write_outputs(engagement, data, records, suppressed, "low")
+        sbom_path = Path(tmp) / "out.cdx.json"
+        sbom = write_sbom(sbom_path, data, records)
+        comps = {c["bom-ref"]: c for c in sbom["components"]}
+        check("CycloneDX SBOM has valid shape, version, confidence/evidence and omits guessed version",
+              sbom["bomFormat"] == "CycloneDX" and sbom["specVersion"] == "1.5"
+              and comps["firebase"].get("version") == "21.1.0"
+              and any(p["name"] == "sdk-audit:confidence" for p in comps["firebase"]["properties"])
+              and "version" not in comps.get("adjust", {})
+              and comps.get("adjust", {}).get("properties"))
+        osv_missing = run_osv_hook(engagement, records, sbom_path, "offline",
+                                   which=lambda _name: None)
+        check("OSV hook degrades on missing tool and never queries unversioned/low-confidence SDKs",
+              osv_missing["status"].startswith("degraded: osv-scanner not found")
+              and any("adjust" in n for n in osv_missing["coverage_notes"])
+              and osv_missing["claims"] == [])
+        calls = []
+        def fake_runner(command, **kwargs):
+            calls.append(command)
+            class Proc:
+                returncode = 0
+                stdout = '{"results": []}'
+                stderr = ""
+            return Proc()
+        osv_ok = run_osv_hook(engagement, records, sbom_path, "offline",
+                              which=lambda _name: "/usr/bin/osv-scanner", runner=fake_runner)
+        check("OSV hook runs only with confirmed components and offline flag by default",
+              osv_ok["status"] == "completed" and calls and "--offline" in calls[0]
+              and any("firebase:" in e.lower() and "@21.1.0" in e for e in osv_ok["eligible_components"])
+              and not any("adjust:" in e.lower() for e in osv_ok["eligible_components"]))
         check("write_outputs creates JSONL, markdown and metadata",
               jsonl.is_file() and md.is_file() and meta.is_file() and written)
         check("markdown records the manifest mode and confidence",
@@ -783,6 +925,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--engagement", type=Path, help="engagement-<slug>/ directory that receives findings/")
     parser.add_argument("--min-confidence", choices=["low", "medium", "high"], default="low",
                         help="drop attributions below this confidence (default: low)")
+    parser.add_argument("--sbom", type=Path, help="write CycloneDX 1.5 JSON SBOM to this path")
+    parser.add_argument("--osv", action="store_true",
+                        help="run optional osv-scanner only on confirmed-version, non-low-confidence SDKs")
+    parser.add_argument("--osv-mode", choices=["offline", "remote"], default="offline",
+                        help="osv-scanner mode (offline default; remote must be explicit)")
     parser.add_argument("--self-test", action="store_true", help="run the fixture self-tests and exit")
     return parser
 
@@ -804,6 +951,17 @@ def main(argv: list[str] | None = None) -> int:
     data = read_target(args.target)
     records, suppressed = attribute(data, load_rules())
     records, jsonl, md, meta = write_outputs(engagement, data, records, suppressed, args.min_confidence)
+    if args.sbom:
+        sbom_path = args.sbom.resolve()
+        write_sbom(sbom_path, data, records)
+        print(f"wrote CycloneDX SBOM to {sbom_path}")
+    if args.osv:
+        sbom_path = args.sbom.resolve() if args.sbom else (engagement / "findings" / "sdk-inventory.cdx.json")
+        if not sbom_path.exists():
+            write_sbom(sbom_path, data, records)
+        osv_result = run_osv_hook(engagement, records, sbom_path, args.osv_mode)
+        print(f"osv hook: {osv_result['status']} (eligible={len(osv_result.get('eligible_components', []))}, "
+              f"notes={len(osv_result.get('coverage_notes', []))})")
     print(f"wrote {len(records)} SDK record(s) to {jsonl.relative_to(engagement.parent)}")
     print(f"wrote {md}")
     print(f"input mode: {data['input_mode']}  manifest: {data['manifest_mode']}  files: {len(data['paths'])}")
