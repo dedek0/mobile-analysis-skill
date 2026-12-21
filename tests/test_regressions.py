@@ -29,6 +29,7 @@ SELF_TESTS = [
     SCRIPTS / "make_evidence.py",
     SCRIPTS / "prompt_builder.py",
     SCRIPTS / "decompile_coverage.py",
+    SCRIPTS / "narrative_batch.py",
     SCRIPTS / "preflight.py",
     SCRIPTS / "check_report_parity.py",
     SCRIPTS / "taint_engine.py",
