@@ -152,6 +152,25 @@ def embedded_scope_decision(scope_text: str | None) -> list[str]:
     return values
 
 
+def load_decompile_coverage(engagement: Path) -> dict:
+    return load_json(engagement / "findings" / "decompile-coverage.json") or {}
+
+
+def decompiler_badge_for(entry: dict, coverage: dict) -> str | None:
+    skipped = coverage.get("skipped_by_class") if isinstance(coverage, dict) else None
+    if not isinstance(skipped, dict) or not skipped:
+        return None
+    serialized = json.dumps(entry, ensure_ascii=False)
+    affected = []
+    for fqn, count in sorted(skipped.items()):
+        simple = fqn.rsplit(".", 1)[-1]
+        if fqn in serialized or re.search(rf"\b{re.escape(simple)}\b", serialized):
+            affected.append(f"{fqn} ({count} skipped)")
+    if not affected:
+        return None
+    return "part of the cited path was not decompiled: " + ", ".join(affected)
+
+
 def build_finding(row: dict, engagement: Path, raw_record: dict) -> dict:
     fid = str(row.get("finding_id"))
     transcript_path = engagement / "exploitation" / f"{fid}.md"
@@ -188,7 +207,8 @@ def build_finding(row: dict, engagement: Path, raw_record: dict) -> dict:
     final_severity = row.get("final_severity")
     initial_severity = row.get("severity_initial")
     issues = cvss_consistency_issues(raw_record)
-    return {
+    decompile = load_decompile_coverage(engagement)
+    result = {
         "finding_id": fid,
         "title": row.get("title"),
         "platform": row.get("platform"),
@@ -218,7 +238,10 @@ def build_finding(row: dict, engagement: Path, raw_record: dict) -> dict:
             "skeptic_verdicts": verdicts,
             "fingerprint_changed": panel_fingerprint_changes(engagement, raw_record),
         },
+        "decompiler_badge": None,
     }
+    result["decompiler_badge"] = decompiler_badge_for(result, decompile)
+    return result
 
 
 def build_model(engagement: Path) -> dict:
@@ -423,6 +446,13 @@ def build_model(engagement: Path) -> dict:
             coverage_gaps.append("taint pre-pass produced zero traces (check for undecoded sources)")
     for gap in profile.get("tooling_gaps", []):
         coverage_gaps.append(f"tooling/undecoded source gap: {gap}")
+    decompile = load_decompile_coverage(engagement)
+    if decompile.get("skipped_methods"):
+        coverage_gaps.append(
+            f"decompiler skipped {decompile.get('skipped_methods')} method(s) "
+            f"({decompile.get('skipped_percent', 0)}%) across "
+            f"{decompile.get('classes_with_skipped', 0)} class(es); part of cited paths may be undecompiled"
+        )
 
     all_ids = set(raw_by_id) | {f["finding_id"] for f in findings}
     canonical_map = summary.get("canonicals", {})
@@ -524,6 +554,14 @@ def build_model(engagement: Path) -> dict:
         "attack_surface": profile["attack_surface"],
         "masvs_rows": masvs_rows,
         "coverage_gaps": sorted(set(coverage_gaps)),
+        "decompile_coverage": None if not decompile else {
+            "classes_total": decompile.get("classes_total"),
+            "classes_with_skipped": decompile.get("classes_with_skipped"),
+            "total_methods": decompile.get("total_methods"),
+            "skipped_methods": decompile.get("skipped_methods"),
+            "skipped_percent": decompile.get("skipped_percent"),
+            "top_affected_packages": decompile.get("top_affected_packages", []),
+        },
         "phases": phases,
         "self_check": {"ok": not self_problems, "problems": self_problems},
     }

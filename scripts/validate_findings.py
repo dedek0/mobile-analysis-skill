@@ -356,6 +356,19 @@ def _artifact_mentions_location(text: str, file_name: str, line: int) -> bool:
     return any(re.search(pattern, text) for pattern in patterns)
 
 
+def load_decompile_coverage(engagement_root: Path) -> dict[str, int]:
+    path = engagement_root / "findings" / "decompile-coverage.json"
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if not isinstance(data, dict) or not isinstance(data.get("skipped_by_class"), dict):
+        return {}
+    return {str(k): int(v) for k, v in data["skipped_by_class"].items()}
+
+
 def validate_record(
     record: dict,
     where: str,
@@ -510,6 +523,20 @@ def validate_record(
                                 f"evidence[{index}].detail cites `{file_name}:{line}` but artifact "
                                 f"`{artifact}` does not contain that location",
                             )
+
+    # Issue #83: warn when a finding cites a class whose methods jadx skipped.
+    coverage = load_decompile_coverage(engagement_root)
+    if coverage:
+        serialized = json.dumps(record, ensure_ascii=False)
+        for fqn, skipped in sorted(coverage.items()):
+            simple = fqn.rsplit(".", 1)[-1]
+            if fqn in serialized or re.search(rf"\b{re.escape(simple)}\b", serialized):
+                report.warn(
+                    where, "W-DECOMPILE",
+                    f"cited class `{fqn}` has {skipped} skipped method(s) in "
+                    "findings/decompile-coverage.json (part of the cited path was not "
+                    "decompiled); run the bounded smali/jadx fallback from target-profile.md",
+                )
 
     if status == "confirmed":
         transcript = engagement_root / "exploitation" / f"{finding_id}.md"
@@ -1016,6 +1043,30 @@ def run_self_test() -> int:
         ok = (fixed == 1 and entry["artifact"].startswith("findings/evidence/AND-SRC-001/")
               and artifact_path.exists() and manifest_path.exists() and not report.warnings)
         print(f"self-test [{'ok' if ok else 'FAIL'}] --fix-paths materializes source_ref excerpt + manifest via make_evidence")
+        if not ok:
+            failures += 1
+
+    # Issue #83: a finding citing a class with skipped methods gets W-DECOMPILE.
+    with tempfile.TemporaryDirectory() as tmp:
+        engagement = Path(tmp) / "engagement-decompile"
+        (engagement / "findings").mkdir(parents=True)
+        (engagement / "findings" / "decompile-coverage.json").write_text(json.dumps({
+            "total_methods": 10, "skipped_methods": 2,
+            "skipped_by_class": {"com.example.pay.PayActivity": 2},
+        }), encoding="utf-8")
+        record = {
+            "finding_id": "AND-DCP-001", "title": "t", "agent": "a", "platform": "android",
+            "ref_ids": ["CUSTOM"], "masvs": [], "cwe": "CWE-200",
+            "cvss_vector": "CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+            "category": "x", "attacker_model": "physical", "component": "com.example.pay.PayActivity",
+            "evidence": [{"type": "static", "detail": "PayActivity.java:10"}],
+            "severity_initial": "medium", "confidence_initial": "static-only",
+            "status": "candidate", "final_severity": None, "notes": "CUSTOM ref",
+        }
+        report = Report()
+        validate_record(record, "decompile", engagement, known_refs | {"CUSTOM"}, report)
+        ok = any("W-DECOMPILE" in w and "PayActivity" in w for w in report.warnings)
+        print(f"self-test [{'ok' if ok else 'FAIL'}] finding citing skipped class gets W-DECOMPILE warning")
         if not ok:
             failures += 1
 

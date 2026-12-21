@@ -466,6 +466,7 @@ mobile-analysis-skill/
 │   ├── decision_summary.py                # writes findings/decision-summary.json (+ distinct/merged counts) for the synthesizer
 │   ├── build_report_model.py              # deterministic findings/report-model.json (counts, transcripts, flags, freshness; issue #62)
 │   ├── make_evidence.py                   # deterministic source_ref excerpt + SHA-256 manifest (issue #65)
+│   ├── decompile_coverage.py              # jadx failure rate + affected packages (issue #83)
 │   ├── render_report.py                   # deterministic four-file report render from report-model.json (issue #64)
 │   ├── verify_report.py                   # verify rendered reports against report-model.json (counts, IDs, cards, CVSS; issue #66)
 │   ├── prompt_builder.py                  # absolute-path spawn prompt with assigned ID range (issue #71)
