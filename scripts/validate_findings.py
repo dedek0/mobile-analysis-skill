@@ -97,6 +97,7 @@ REQUIRED_FIELDS = [
     "final_severity",
 ]
 ATTACKER_MODELS = {"remote", "other-app", "physical", "local-root", "none"}
+ATTRIBUTION_KEYS = {"owner", "module", "package", "version", "source"}
 ID_PATTERN = re.compile(r"^(AND|IOS|BOTH)-([A-Z0-9]{2,6})-(\d{3})$")
 REF_ID_PATTERN = re.compile(r"\b([A-Z]{2,4}-\d{2,3})\b")
 REF_TABLE_ID_PATTERN = re.compile(r"^\|\s*([A-Z]{2,4}-\d{2,3})\s*\|", re.MULTILINE)
@@ -311,6 +312,29 @@ def validate_record(
 
     if record.get("attacker_model") not in ATTACKER_MODELS:
         report.warn(where, "E-ATTACKER", f"`attacker_model` `{record.get('attacker_model')}` is not valid")
+
+    # Issue #67: attribution is optional (old findings stay valid) but when present
+    # must carry the structured {owner, module, package, version, source} shape.
+    if "attribution" in record and record.get("attribution") is not None:
+        attribution = record.get("attribution")
+        if not isinstance(attribution, dict):
+            report.warn(where, "E-ATTRIB", "`attribution` must be an object")
+        else:
+            missing = sorted(ATTRIBUTION_KEYS - set(attribution))
+            if missing:
+                report.warn(where, "E-ATTRIB",
+                            f"`attribution` is missing field(s): {', '.join(missing)}")
+            for key in ("owner", "module", "source"):
+                if key in attribution and not (
+                    isinstance(attribution.get(key), str) and attribution.get(key).strip()
+                ):
+                    report.warn(where, "E-ATTRIB",
+                                f"`attribution.{key}` must be a non-empty string")
+            for key in ("package", "version"):
+                value = attribution.get(key)
+                if key in attribution and value is not None and not isinstance(value, str):
+                    report.warn(where, "E-ATTRIB",
+                                f"`attribution.{key}` must be a string or null")
 
     cwe = record.get("cwe")
     if not isinstance(cwe, str) or not CWE_PATTERN.fullmatch(cwe):
@@ -563,6 +587,54 @@ SELF_TEST_CASES = [
             "final_severity": "high",
         },
         {"E-CONFIRMED", "E-PANEL"},
+    ),
+    (
+        "candidate with structured embedded-module attribution",
+        {
+            "finding_id": "AND-MAN-003",
+            "title": "t",
+            "agent": "a",
+            "platform": "android",
+            "ref_ids": ["MAN-01"],
+            "masvs": [],
+            "cwe": "CWE-200",
+            "cvss_vector": "CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+            "category": "x",
+            "attacker_model": "physical",
+            "attribution": {
+                "owner": "partner-team", "module": "assets/mini/index.android.bundle",
+                "package": "com.partner.mini", "version": "1.2.0",
+                "source": "target-profile.md + preflight.json",
+            },
+            "evidence": [{"type": "static", "detail": "d"}],
+            "severity_initial": "medium",
+            "confidence_initial": "static-only",
+            "status": "candidate",
+            "final_severity": None,
+        },
+        set(),
+    ),
+    (
+        "candidate with malformed attribution",
+        {
+            "finding_id": "AND-MAN-004",
+            "title": "t",
+            "agent": "a",
+            "platform": "android",
+            "ref_ids": ["MAN-01"],
+            "masvs": [],
+            "cwe": "CWE-200",
+            "cvss_vector": "CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+            "category": "x",
+            "attacker_model": "physical",
+            "attribution": {"owner": "partner-team"},
+            "evidence": [{"type": "static", "detail": "d"}],
+            "severity_initial": "medium",
+            "confidence_initial": "static-only",
+            "status": "candidate",
+            "final_severity": None,
+        },
+        {"E-ATTRIB"},
     ),
 ]
 

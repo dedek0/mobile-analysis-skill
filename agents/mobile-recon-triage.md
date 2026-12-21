@@ -24,6 +24,7 @@ Before you unpack, hash, or read anything from the target artifact, read `engage
    - Permissions requested (Android `<uses-permission>`) and entitlements (iOS)
    - Network endpoints visible in strings (`grep -r 'https\?://'` over resources/strings; this is noisy, so list distinct hosts, not every URL)
    - Third-party SDKs visible in the dependency manifest / embedded frameworks / `.so`/`.dylib` names (analytics, ads, crash reporters, payment SDKs: these matter for ADV-88, ADV-101, ADV-110)
+   - **Embedded/secondary modules** (issue #67): feature modules in an AAB, secondary React Native/Hermes/JS bundles or embedded web roots under `assets/`, SDK apps packaged as `.apk` in assets, iOS app extensions/embedded bundles. Reconcile with the preflight `## Embedded modules (attribution — issue #67)` section; where possible record owner, module path, package id, version and how you determined each (or `unknown`).
    - `targetSdkVersion`/`minSdkVersion` (Android) or deployment target (iOS): several reference-doc checks are version-gated (MAN-12, PLS defaults)
 6. **Device availability and dynamic-testing preference**: check `adb devices` / `xcrun simctl list devices` / whether the user mentioned a connected device or emulator. Also read the `Dynamic testing:` line in `engagement-<slug>/scope.md`: if it says `none`, record that Phase 3 is **declined by the user** (never "no device available"); if it says `mcp` or `adb+mcp`, note the recorded MCP selection — or that the choice was deferred and against which `available:` list. State plainly in your output whether Phase 3 (dynamic confirmation) will have anything to work with, and by which route (adb, MCP, or neither).
 
@@ -44,6 +45,9 @@ Write `engagement-<slug>/target-profile.md`:
 ...
 ### Third-party SDKs
 ...
+### Embedded modules (attribution — issue #67)
+<!-- One entry per embedded/secondary module: owner, module/path, package, version, source. Reconcile with the preflight section; write "none detected" if none. -->
+- owner: ... · module: ... · package: ... · version: ... · source: ...
 ### Versions
 targetSdkVersion/minSdkVersion or iOS deployment target: ...
 ## Device/emulator availability for dynamic phase
