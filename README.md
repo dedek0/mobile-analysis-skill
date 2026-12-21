@@ -337,6 +337,8 @@ Two gates keep an engagement honest about what actually ran (issue #13):
 
 `skeptic-write` is the single validated writer for skeptic verdicts: it writes `.md` + `.json` atomically under an exclusive label lock, refuses an existing label unless `--force` is passed (keeping the old files as `*.bak`), and enforces the exact schema per verdict — `stands` omits `well_evidenced` with `closes_path: null` and non-empty `checked`; `refuted` carries a boolean `well_evidenced` and `closes_path` boolean|null per the rating rule. `check-panel`/`decide` normalize trivial mismatches (e.g. `stands` with `closes_path: false`) with a warning and still reject contradictory verdicts (e.g. `stands` with `closes_path: true`).
 
+`validate_findings.py` also lints CVSS consistency (issue #81): `E-CVSS-BAND` when the CVSS base band differs from `severity_initial`/`final_severity` by one band or more, and `E-CVSS-MODEL` when `attacker_model` contradicts the vector's AV/PR metrics (e.g. `local-root` with `AV:N`). `decision_summary.py` exposes those flags per row (`cvss_band`/`cvss_flags`) for the report; recorded severities are never changed.
+
 `decide` reads the structured verdicts in `exploitation/`:
 
 - `exploitation/<id>.prosecutor.json` — `{finding_id, proposed_severity, attacker_model, static_unambiguous}`

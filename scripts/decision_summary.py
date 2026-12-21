@@ -38,6 +38,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cvss31  # noqa: E402
 from orchestrate import parse_scope, read_phases  # noqa: E402  (single source of truth)
+from validate_findings import cvss_consistency_issues  # noqa: E402  (issue #81 flags)
 
 FIELDS = [
     "finding_id",
@@ -107,6 +108,13 @@ def build(engagement: Path) -> list[dict]:
             row["cvss_score"] = cvss31.base_score(vector) if vector else None
         except ValueError:
             row["cvss_score"] = None
+        row["cvss_band"] = (
+            cvss31.severity_band(row["cvss_score"]) if row["cvss_score"] is not None else None
+        )
+        row["cvss_flags"] = [
+            {"code": code, "message": message}
+            for code, message in cvss_consistency_issues(record)
+        ]
         row["transcript"] = (
             f"exploitation/{row['finding_id']}.md"
             if (engagement / "exploitation" / f"{row['finding_id']}.md").exists()
@@ -259,7 +267,10 @@ def run_self_test() -> int:
              "final_rating_reason": "merged into AND-AA-001 (same root cause)",
              "evidence": [], "notes": "merged"},
             {"finding_id": "AND-AA-003", "status": "potential", "severity_initial": "medium",
-             "final_severity": "low", "evidence": [{"type": "dynamic"}, {"type": "poc"}],
+             "final_severity": "low",
+             "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H",
+             "attacker_model": "remote",
+             "evidence": [{"type": "dynamic"}, {"type": "poc"}],
              "notes": "", "attribution": None},
             # Legacy record: no merged_into field, only the prose reason.
             {"finding_id": "AND-AA-004", "status": "informational", "severity_initial": "low",
@@ -290,6 +301,9 @@ def run_self_test() -> int:
             and by_id["AND-AA-001"]["attribution"] == {"owner": "first-party"}
             and by_id["AND-AA-005"]["severity_if_real"] == "medium"
             and by_id["AND-AA-005"]["counted_in_severity_counts"] is False
+            and by_id["AND-AA-003"]["cvss_band"] == "high"
+            and any(flag["code"] == "E-CVSS-BAND"
+                    for flag in by_id["AND-AA-003"]["cvss_flags"])
         )
         print(f"self-test [{'ok' if ok else 'FAIL'}] summary counts distinct, merged, legacy prose fallback and excludes false positives from severity counts")
         if not ok:

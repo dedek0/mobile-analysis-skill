@@ -98,6 +98,66 @@ REQUIRED_FIELDS = [
 ]
 ATTACKER_MODELS = {"remote", "other-app", "physical", "local-root", "none"}
 ATTRIBUTION_KEYS = {"owner", "module", "package", "version", "source"}
+# Issue #81: severity labels use info for the CVSS none band; the rest map 1:1.
+SEVERITY_BAND_RANK = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
+CVSS_BAND_RANK = {"none": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
+# Minimum attacker-model consistency with the CVSS base vector's AV/PR metrics.
+MODEL_METRIC_RULES = {
+    "remote": {"AV": {"N"}},
+    "other-app": {"AV": {"L"}, "PR": {"N", "L"}},
+    "physical": {"AV": {"P"}},
+    "local-root": {"AV": {"L"}, "PR": {"L", "H"}},
+}
+
+
+def cvss_consistency_issues(record: dict) -> list[tuple[str, str]]:
+    """Return (code, message) pairs for issue #81 CVSS/severity/model inconsistencies.
+
+    ``E-CVSS-BAND`` flags a CVSS base band differing by >= 1 band from the
+    severity (severity_initial, plus final_severity when it differs from it).
+    ``E-CVSS-MODEL`` flags an attacker_model contradicting AV/PR metrics.
+    These are warnings only; the panel's recorded severity is never changed.
+    """
+    vector = record.get("cvss_vector")
+    if not isinstance(vector, str):
+        return []
+    try:
+        parsed = cvss31.parse(vector)
+        score = cvss31.base_score(vector)
+    except ValueError:
+        return []
+    band = cvss31.severity_band(score)
+    issues: list[tuple[str, str]] = []
+
+    initial = record.get("severity_initial")
+    final = record.get("final_severity")
+    checks: list[tuple[str, object]] = [("severity_initial", initial)]
+    if final is not None and final != initial:
+        checks.append(("final_severity", final))
+    for field, value in checks:
+        if value not in SEVERITY_BAND_RANK:
+            continue
+        delta = abs(SEVERITY_BAND_RANK[value] - CVSS_BAND_RANK[band])
+        if delta >= 1:
+            issues.append((
+                "E-CVSS-BAND",
+                f"`cvss_vector` band `{band}` (score {score}) differs from `{field}` "
+                f"`{value}` by {delta} band(s)",
+            ))
+
+    attacker_model = record.get("attacker_model")
+    rules = MODEL_METRIC_RULES.get(str(attacker_model))
+    if rules:
+        for metric, allowed in rules.items():
+            actual = parsed.get(metric)
+            if actual is not None and actual not in allowed:
+                expected = "/".join(sorted(allowed))
+                issues.append((
+                    "E-CVSS-MODEL",
+                    f"`attacker_model` `{attacker_model}` contradicts `cvss_vector` "
+                    f"{metric}:{actual} (expected {metric}:{expected})",
+                ))
+    return issues
 ID_PATTERN = re.compile(r"^(AND|IOS|BOTH)-([A-Z0-9]{2,6})-(\d{3})$")
 REF_ID_PATTERN = re.compile(r"\b([A-Z]{2,4}-\d{2,3})\b")
 REF_TABLE_ID_PATTERN = re.compile(r"^\|\s*([A-Z]{2,4}-\d{2,3})\s*\|", re.MULTILINE)
@@ -348,6 +408,9 @@ def validate_record(
             cvss31.parse(vector)
         except ValueError as exc:
             report.warn(where, "E-CVSS", f"`cvss_vector` is invalid: {exc}")
+        else:
+            for code, message in cvss_consistency_issues(record):
+                report.warn(where, code, message)
 
     ref_ids = record.get("ref_ids") or []
     if not isinstance(ref_ids, list):
@@ -539,7 +602,7 @@ SELF_TEST_CASES = [
             "sink": "debugger attach",
             "attacker_model": "physical",
             "evidence": [{"type": "static", "detail": "d", "artifact": ""}],
-            "severity_initial": "high",
+            "severity_initial": "medium",
             "confidence_initial": "static-only",
             "status": "candidate",
             "final_severity": None,
@@ -837,6 +900,39 @@ def run_self_test() -> int:
         print(f"self-test [{'ok' if ok else 'FAIL'}] false-positive still requires final_severity (hypothetical) in the schema")
         if not ok:
             failures += 1
+
+    # Issue #81: CVSS band vs severity and attacker_model vs vector metrics.
+    high_vector = "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"  # 8.8 high
+    model_record = {
+        "finding_id": "AND-MAN-005", "title": "t", "agent": "a", "platform": "android",
+        "ref_ids": ["MAN-01"], "masvs": [], "cwe": "CWE-200",
+        "cvss_vector": high_vector, "category": "x", "attacker_model": "remote",
+        "evidence": [{"type": "static", "detail": "d"}],
+        "severity_initial": "low", "confidence_initial": "static-only",
+        "status": "candidate", "final_severity": None,
+    }
+    issues = cvss_consistency_issues(model_record)
+    band_issues = [msg for code, msg in issues if code == "E-CVSS-BAND"]
+    ok = len(band_issues) == 1 and "high" in band_issues[0] and "low" in band_issues[0]
+    print(f"self-test [{'ok' if ok else 'FAIL'}] CVSS high band vs low severity produces E-CVSS-BAND naming both values")
+    if not ok:
+        failures += 1
+
+    model_record["severity_initial"] = "high"  # consistent band
+    model_record["attacker_model"] = "local-root"
+    issues = cvss_consistency_issues(model_record)
+    model_issues = [msg for code, msg in issues if code == "E-CVSS-MODEL"]
+    ok = len(model_issues) == 1 and "local-root" in model_issues[0] and "AV:N" in model_issues[0]
+    print(f"self-test [{'ok' if ok else 'FAIL'}] attacker_model local-root with AV:N produces E-CVSS-MODEL")
+    if not ok:
+        failures += 1
+
+    consistent = dict(model_record, cvss_vector="CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H",
+                      attacker_model="local-root", severity_initial="high")
+    ok = cvss_consistency_issues(consistent) == []
+    print(f"self-test [{'ok' if ok else 'FAIL'}] consistent CVSS/severity/attacker_model produces no new warnings")
+    if not ok:
+        failures += 1
 
     return 1 if failures else 0
 
