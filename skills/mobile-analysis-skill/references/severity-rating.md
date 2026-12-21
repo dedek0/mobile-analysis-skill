@@ -20,6 +20,10 @@ Rate `critical | high | medium | low` using standard impact x likelihood judgmen
 
 Severity and confirmation status are independent axes. A `critical` finding can be `potential` (huge impact if true, but not yet proven reachable), and a `low` finding can be fully `confirmed`.
 
+## False positives have no finding severity (issue #84)
+
+A `false-positive` record keeps `final_severity` in the schema, but for a false positive that value is the **hypothetical severity** the issue would have had if it were real. The report model exposes it as `severity_if_real`, and false positives are excluded from every severity count, the severity distribution bar, the top-risk ranking and the remediation priority. They appear only in Appendix A with the defeating fact (and optionally the hypothetical severity). This applies to the report and `decision_summary.py` alike; the panel's recorded field is never silently rewritten.
+
 ## CVSS 3.1 is a reference, not the rating
 Every finding carries a `cvss_vector` (CVSS 3.1, see `finding-schema.md`). `scripts/cvss31.py` computes the base score from it, so the number is reproducible. The panel's `final_severity` stays the authoritative rating. The vector describes the attack and the impact; it never changes `status`. When the CVSS band (none/low/medium/high/critical) differs from `final_severity` by one band or more, the report states both values and gives the reason in a "Severity note". A gap usually means the vector or the panel's reasoning needs review, and the report must show it, not hide it.
 

@@ -12,6 +12,12 @@ fallback for engagements created before the field existed), and the summary comp
 `records_total`, `merged_count`, `distinct_count`, `distinct_counts` (excluding
 merged records) and `canonicals` so report consumers never parse `final_rating_reason`.
 
+Issue #84 (option B): a `false-positive` record keeps `final_severity` as the
+hypothetical severity it would have had if real (exposed as `severity_if_real` on
+the row). False positives are excluded from `distinct_counts.final_severity` and
+every severity count / distribution / top-risk ranking; they appear only in the
+report's Appendix A with their defeating fact.
+
 Usage:
     python3 scripts/decision_summary.py engagement-<slug>/
     python3 scripts/decision_summary.py engagement-<slug>/findings/
@@ -90,6 +96,12 @@ def build(engagement: Path) -> list[dict]:
         row["merged_into"] = derived_merged_into(record)
         row["evidence_count"] = len(record.get("evidence") or [])
         row["counted"] = row["merged_into"] is None
+        row["severity_if_real"] = (
+            row.get("final_severity") if row.get("status") == "false-positive" else None
+        )
+        row["counted_in_severity_counts"] = (
+            row["merged_into"] is None and row.get("status") != "false-positive"
+        )
         vector = row.get("cvss_vector")
         try:
             row["cvss_score"] = cvss31.base_score(vector) if vector else None
@@ -115,7 +127,13 @@ def summarize(rows: list[dict]) -> dict:
     for canonical in canonicals:
         canonicals[canonical].sort()
     status_counts = Counter(row.get("status") for row in distinct)
-    severity_counts = Counter(row.get("final_severity") or "unset" for row in distinct)
+    # Issue #84: false positives have no finding severity; their final_severity is
+    # only the hypothetical severity_if_real shown in Appendix A.
+    severity_counts = Counter(
+        row.get("final_severity") or "unset"
+        for row in distinct
+        if row.get("status") != "false-positive"
+    )
     return {
         "records_total": len(rows),
         "merged_count": len(rows) - len(distinct),
@@ -246,6 +264,9 @@ def run_self_test() -> int:
             {"finding_id": "AND-AA-004", "status": "informational", "severity_initial": "low",
              "final_severity": "low", "final_rating_reason": "merged into AND-AA-003 (old format)",
              "evidence": [], "notes": ""},
+            {"finding_id": "AND-AA-005", "status": "false-positive", "severity_initial": "medium",
+             "final_severity": "medium", "final_rating_reason": "well-evidenced refutation closed the path",
+             "evidence": [], "notes": ""},
         ]
         source = eng / "findings" / "findings.jsonl"
         source.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
@@ -257,16 +278,19 @@ def run_self_test() -> int:
             and by_id["AND-AA-004"]["merged_into"] == "AND-AA-003"
             and by_id["AND-AA-002"]["evidence_count"] == 0
             and by_id["AND-AA-003"]["evidence_count"] == 2
-            and summary["records_total"] == 4
+            and summary["records_total"] == 5
             and summary["merged_count"] == 2
-            and summary["distinct_count"] == 2
-            and summary["distinct_counts"]["status"] == {"confirmed": 1, "potential": 1}
+            and summary["distinct_count"] == 3
+            and summary["distinct_counts"]["status"] == {
+                "confirmed": 1, "false-positive": 1, "potential": 1}
             and summary["distinct_counts"]["final_severity"] == {"high": 1, "low": 1}
             and summary["canonicals"] == {
                 "AND-AA-001": ["AND-AA-002"], "AND-AA-003": ["AND-AA-004"]}
             and by_id["AND-AA-001"]["attribution"] == {"owner": "first-party"}
+            and by_id["AND-AA-005"]["severity_if_real"] == "medium"
+            and by_id["AND-AA-005"]["counted_in_severity_counts"] is False
         )
-        print(f"self-test [{'ok' if ok else 'FAIL'}] summary counts distinct, merged and legacy prose fallback")
+        print(f"self-test [{'ok' if ok else 'FAIL'}] summary counts distinct, merged, legacy prose fallback and excludes false positives from severity counts")
         if not ok:
             failures += 1
     return 1 if failures else 0

@@ -361,11 +361,11 @@
     <div class="counts">
       <!-- COUNT_TEMPLATE_START -->
       <div class="count"><strong>{{N}}</strong><span class="badge sev-{{sevclass}}">{{Severity}}</span></div>
-      <!-- COUNT_TEMPLATE_END: one tile per severity that has at least one finding. -->
+      <!-- COUNT_TEMPLATE_END: one tile per severity that has at least one finding. False positives are EXCLUDED from every severity count and tile (issue #84); their final_severity is only hypothetical severity_if_real in Appendix A. -->
     </div>
     <div class="distribution">
       <div class="dist-caption">{{L_SEVERITY_DISTRIBUTION}}</div>
-      <!-- DIST_TEMPLATE_START: one <span> per severity present, width = count/total as a percentage. -->
+      <!-- DIST_TEMPLATE_START: one <span> per severity present, width = count/total as a percentage. False positives are EXCLUDED from the distribution (issue #84). -->
       <div class="dist">
         <span class="sev-{{sevclass}}" style="width:{{PERCENT}}%" title="{{Severity}}: {{N}}"></span>
       </div>
@@ -553,8 +553,8 @@
     <thead><tr><th>{{H_FINDING}}</th><th>{{H_SUSPECTED}}</th><th>{{H_REFUTATION}}</th></tr></thead>
     <tbody>
       <!-- FP_ROW_TEMPLATE_START -->
-      <tr><td>{{finding_id}} {{TITLE}}</td><td>{{WHAT_WAS_SUSPECTED}}</td><td>{{DEFEATING_FACT_VERBATIM}}</td></tr>
-      <!-- FP_ROW_TEMPLATE_END: or a single row with {{NONE_IDENTIFIED}} -->
+      <tr><td>{{finding_id}} {{TITLE}}<br><span class="muted">{{L_SEVERITY_IF_REAL}}: {{SEVERITY_IF_REAL_OR_OMIT}}</span></td><td>{{WHAT_WAS_SUSPECTED}}</td><td>{{DEFEATING_FACT_VERBATIM}}</td></tr>
+      <!-- FP_ROW_TEMPLATE_END: or a single row with {{NONE_IDENTIFIED}}. False positives appear ONLY here (issue #84); they are excluded from findings summary, severity counts, distribution, top risks and plan. SEVERITY_IF_REAL comes from the false-positive record's final_severity and is purely hypothetical. -->
     </tbody>
   </table>
 </section>

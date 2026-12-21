@@ -24,7 +24,7 @@ Fill every section; write `{{NONE_IDENTIFIED}}` rather than deleting a heading.
 2-4 sentences, plain language, for a non-technical reader. Lead with the worst Confirmed finding if one exists, otherwise state the overall posture honestly ("no Confirmed findings; N Potential findings need follow-up"). Then give the count by severity and status, the top three risks by ID — ranked by `final_severity` **and** the panel outcome, never by `severity_initial` alone, never a false-positive/informational, never a finding the panel downgraded or refuted on a sub-claim — and the headline recommendation.
 
 Counts: {{COUNT_BY_SEVERITY_AND_STATUS}}
-<!-- Two separate series: severity (critical/high/medium/low/info; info is never folded into low) and status (confirmed/potential/informational/false-positive). Use the localized enum labels from report-i18n.md. -->
+<!-- Two separate series: severity (critical/high/medium/low/info; info is never folded into low) and status (confirmed/potential/informational/false-positive). Use the localized enum labels from report-i18n.md. False positives are excluded from the severity series entirely (issue #84); their final_severity is only the hypothetical severity_if_real shown in Appendix A. The status series still counts them under false-positive. -->
 
 **Top risks:** {{TOP_3_RISKS}}
 <!-- Rank by final_severity and the panel outcome, never severity_initial alone; exclude false-positive/informational and any finding whose final_rating_reason records a refuted sub-claim/downgrade. Same three IDs in both languages. -->
@@ -122,7 +122,7 @@ Rule 2 outranks rule 4, so a Potential High that exposes an account or sandbox i
 |---|---|---|
 {{FALSE_POSITIVE_ROWS}}
 
-Quote the skeptic's defeating fact verbatim where one exists.
+Quote the skeptic's defeating fact verbatim where one exists. False positives are listed only here: they are excluded from the findings summary, severity counts, severity distribution, top-risk ranking and remediation plan. Show the hypothetical severity (`severity_if_real`, from the `false-positive` record's `final_severity`) optionally in the Suspected cell with the `{{L_SEVERITY_IF_REAL}}` label; never count it as a finding severity (issue #84).
 
 ## {{S_APPX_B}}
 From `target-profile.md`: exported components, URL schemes and App/Universal Links, WebViews, network endpoints, permissions or entitlements, and third-party SDKs. Anything not determinable is written as "unknown", not "none".

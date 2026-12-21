@@ -340,7 +340,7 @@ Dois gates mantêm um engagement honesto sobre o que realmente rodou (issue #13)
 - `exploitation/<id>.prosecutor.json` — `{finding_id, proposed_severity, attacker_model, static_unambiguous}`
 - `exploitation/<id>.skeptic-<label>.json` — schema exato por veredito acima
 
-e aplica `severity-rating.md` mecanicamente (ex.: um `refuted` bem evidenciado vence uma maioria de `stands`; `critical`/`high` exige três passagens de céticos; ambiguidade nunca arredonda para `Confirmado`).
+e aplica `severity-rating.md` mecanicamente (ex.: um `refuted` bem evidenciado vence uma maioria de `stands`; `critical`/`high` exige três passagens de céticos; ambiguidade nunca arredonda para `Confirmado`). Falsos positivos mantêm `final_severity` apenas como `severity_if_real` hipotética (issue #84); o `decision_summary.py` os exclui das contagens/distribuição/ranking de severidade e o relatório os lista só no Apêndice A com o fato que os refutou.
 
 ### Motor de taint (`scripts/taint_engine.py`)
 

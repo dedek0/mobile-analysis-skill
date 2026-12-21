@@ -86,6 +86,7 @@ Rules:
 | `L_BACK_TO_TOP` | Back to findings summary | Voltar ao resumo dos achados |
 | `L_PLAN_ROW` | See the remediation plan | Ver o plano de remediação |
 | `L_SEVERITY_DISTRIBUTION` | Severity distribution | Distribuição por severidade |
+| `L_SEVERITY_IF_REAL` | Severity if real | Severidade se real |
 | `L_SEVERITY_NOTE` | Severity note | Nota sobre a severidade |
 | `L_WHY_NOT_CONFIRMED` | Why it is not Confirmed | Por que não está Confirmado |
 | `L_CANDIDATE_NOTE` | Not reviewed by the exploitation panel | Não revisado pelo painel adversarial |
@@ -98,7 +99,7 @@ Rules:
 
 ## Enum labels
 
-Severity and status are **separate series**: a severity count never includes an `informational` status count, and `info` is its own severity — never folded into `low`. In prose, including the HTML `<title>`, use the localized label from this table; keep the enum value (`critical`, `info`, ...) untranslated only in machine-readable facts where parity compares it.
+Severity and status are **separate series**: a severity count never includes an `informational` status count, and `info` is its own severity — never folded into `low`. **False positives are excluded from every severity count, tile, distribution bar, top-risk ranking and plan** (issue #84); their recorded `final_severity` is only the hypothetical `severity_if_real` shown in Appendix A, while the status series still counts them under `false-positive`. In prose, including the HTML `<title>`, use the localized label from this table; keep the enum value (`critical`, `info`, ...) untranslated only in machine-readable facts where parity compares it.
 
 | Value | EN | PT-BR |
 |---|---|---|
