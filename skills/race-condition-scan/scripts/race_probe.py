@@ -9,8 +9,10 @@ the Phase 4 panel decides.
 
 Guardrails, enforced in code:
 - dry-run by default; firing requires ``--confirm``;
-- the request host must be named on the engagement's ``- In scope:`` line and
-  must not appear on ``- Out of scope:``;
+- the request host must match a normalized host allow-list entry (structured
+  ``- In scope hosts:`` list preferred, free-text ``- In scope:`` parsed as
+  fallback; exact and ``*.example.com`` wildcards; IDN/port/trailing-dot safe)
+  and must not match ``- Out of scope:``;
 - bounded: concurrency <= 32, attempts <= 5, at most 64 requests per run;
 - hard stop on 429/403/503, no automatic retry;
 - response bodies are reduced to length + hash unless ``--include-bodies``.
@@ -214,33 +216,105 @@ def read_scope(engagement: Path) -> dict[str, str]:
         return {}
     fields: dict[str, str] = {}
     for line in scope_file.read_text(encoding="utf-8", errors="replace").splitlines():
-        match = re.match(r"^-\s+(In scope|Out of scope):\s*(.*)$", line.strip(), re.IGNORECASE)
+        match = re.match(
+            r"^-\s+(In scope hosts|Allowed hosts|Host allow-list|In scope|Out of scope):\s*(.*)$",
+            line.strip(), re.IGNORECASE)
         if match:
-            fields[match.group(1).lower()] = match.group(2).strip()
+            fields[match.group(1).strip().lower()] = match.group(2).strip()
         elif line.strip().startswith("- Target:"):
             fields["target"] = line.split(":", 1)[1].strip()
     return fields
 
 
-def _host_mentioned(text: str, host: str) -> bool:
-    return bool(re.search(rf"(?<![\w.-]){re.escape(host)}(?![\w.-])", text or "", re.IGNORECASE))
+def _normalize_host(host: str) -> str:
+    value = (host or "").strip().strip("[]").rstrip(".").lower()
+    if not value:
+        return ""
+    try:
+        return value.encode("idna").decode("ascii").lower()
+    except UnicodeError:
+        return value
 
 
-def scope_allows(scope: dict[str, str], url: str) -> tuple[bool, str]:
-    host = (urlparse(url).hostname or "").strip()
+def _normalize_pattern(pattern: str) -> str:
+    value = (pattern or "").strip().lower().rstrip(".")
+    if not value:
+        return ""
+    wildcard = value.startswith("*.")
+    raw = value[2:] if wildcard else value
+    raw = raw.split("/", 1)[0]
+    if ":" in raw and raw.count(":") == 1:
+        raw = raw.rsplit(":", 1)[0]
+    normalized = _normalize_host(raw)
+    if not normalized:
+        return ""
+    return f"*.{normalized}" if wildcard else normalized
+
+
+def _extract_host_patterns(value: object) -> list[str]:
+    text = " ".join(value) if isinstance(value, (list, tuple)) else str(value or "")
+    patterns: list[str] = []
+    for raw in re.findall(r"(?i)https?://[^\s,;)\]>]+", text):
+        try:
+            hostname = urlparse(raw).hostname or ""
+        except ValueError:
+            hostname = ""
+        normalized = _normalize_host(hostname)
+        if normalized:
+            patterns.append(normalized)
+    token_re = re.compile(
+        r"(?i)(?<![\w@.-])(?:\*\.)?(?:[a-z0-9\u00c0-\u024f](?:[a-z0-9\u00c0-\u024f-]*[a-z0-9\u00c0-\u024f])?\.)+"
+        r"[a-z\u00c0-\u024f]{2,63}\.?(?::\d+)?|(?<![\w.-])localhost(?::\d+)?|(?<![\w.-])(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?"
+    )
+    for match in token_re.finditer(text):
+        normalized = _normalize_pattern(match.group(0))
+        if normalized:
+            patterns.append(normalized)
+    out: list[str] = []
+    for pattern in patterns:
+        if pattern and pattern not in out:
+            out.append(pattern)
+    return out
+
+
+def _host_matches_pattern(host: str, pattern: str) -> bool:
+    if not host or not pattern:
+        return False
+    if pattern.startswith("*."):
+        suffix = pattern[2:]
+        return host.endswith("." + suffix) and host != suffix
+    return host == pattern
+
+
+def _scope_allow_patterns(scope: dict) -> list[str]:
+    for key in ("in scope hosts", "allowed hosts", "host allow-list"):
+        if key in scope and scope.get(key):
+            return _extract_host_patterns(scope[key])
+    return _extract_host_patterns(scope.get("in scope", ""))
+
+
+def scope_allows(scope: dict, url: str) -> tuple[bool, str]:
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return False, "the request URL is malformed"
+    if parsed.scheme not in {"http", "https"}:
+        return False, "the request URL must be an absolute http(s) URL with a host"
+    host = _normalize_host(parsed.hostname or "")
     if not host:
         return False, "the request URL has no host"
-    in_scope = scope.get("in scope", "")
-    out_scope = scope.get("out of scope", "")
-    if not _host_mentioned(in_scope, host):
+    out_patterns = _extract_host_patterns(scope.get("out of scope", ""))
+    if any(_host_matches_pattern(host, pattern) for pattern in out_patterns):
+        return False, f"host `{host}` matches `- Out of scope:`"
+    allow = _scope_allow_patterns(scope)
+    if not any(_host_matches_pattern(host, pattern) for pattern in allow):
         return False, (
-            f"host `{host}` is not named on the engagement's `- In scope:` line "
-            f"(found: {in_scope or '(missing)'}); record it with "
-            f"`orchestrate.py authorize ... --in-scope '<host and what is authorized>'`"
+            f"host `{host}` is not in the engagement host allow-list "
+            f"(found: {', '.join(allow) or '(missing)'}); record it with "
+            "`orchestrate.py authorize ... --in-scope '<host and what is authorized>'` "
+            "or add a structured `- In scope hosts: api.example.com, *.example.com` line"
         )
-    if _host_mentioned(out_scope, host):
-        return False, f"host `{host}` also appears on `- Out of scope:`"
-    return True, f"host `{host}` is listed in `- In scope:`"
+    return True, f"host `{host}` matches the allow-list"
 
 
 # --------------------------------------------------------------------------- #
@@ -560,6 +634,35 @@ def run_self_test() -> int:
             "http://api.example.com/delete",
         )
         check("scope gate refuses a host also listed out of scope", not refused)
+        # Issue #70 hardening matrix.
+        structured = {"in scope hosts": "api.example.com, *.example.com",
+                      "in scope": "do not touch evil.test", "out of scope": "admin.example.com"}
+        check("scope gate accepts exact host from structured allow-list",
+              scope_allows(structured, "https://API.EXAMPLE.COM.:8443/x")[0])
+        check("scope gate wildcard matches subdomain",
+              scope_allows(structured, "https://pay.example.com/x")[0])
+        check("scope gate wildcard does not match apex",
+              not scope_allows(structured, "https://example.com/x")[0])
+        check("scope gate refuses suffix spoofing",
+              not scope_allows(structured, "https://api.example.com.evil.test/x")[0])
+        check("scope gate ignores free-text mentions when structured list exists",
+              not scope_allows(structured, "https://evil.test/x")[0])
+        check("scope gate out-of-scope beats wildcard allow",
+              not scope_allows(structured, "https://admin.example.com/x")[0])
+        check("scope gate normalizes IDN/punycode",
+              scope_allows({"in scope hosts": "api.example.com"}, "https://api.example.com/x")[0]
+              and scope_allows({"in scope hosts": "bücher.example"}, "https://xn--bcher-kva.example/x")[0])
+        check("scope gate refuses port host not allow-listed",
+              not scope_allows({"in scope hosts": "api.example.com"},
+                               "https://api.example.com.evil.test:443/x")[0])
+        check("scope gate rejects URL-less or host-less targets",
+              not scope_allows({"in scope hosts": "api.example.com"}, "api.example.com/x")[0]
+              and not scope_allows({"in scope hosts": "api.example.com"}, "http:///x")[0])
+        check("free-text fallback extracts URLs/hosts and normalizes",
+              scope_allows({"in scope": "backend https://api.example.com:8443/v1"},
+                           "https://api.example.com/x")[0]
+              and scope_allows({"in scope": "staging *.example.com"},
+                               "https://pay.example.com/x")[0])
 
         with tempfile.TemporaryDirectory() as tmp:
             engagement = Path(tmp) / "engagement-probe"

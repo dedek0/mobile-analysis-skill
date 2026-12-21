@@ -105,11 +105,22 @@ to the 18-agent roster, no status values and no finding-ID prefix outside
    python3 "$SKILL_DIR/scripts/race_probe.py" --engagement engagement-<slug>/ \
        --request findings/captured/promo.curl --concurrency 5
    ```
-   It refuses to fire unless the host is on `- In scope:`; `--confirm` fires at
+   It refuses to fire unless the target host matches the engagement's normalized host allow-list; `--confirm` fires at
    most 64 requests, never retries, and hard-stops on 429/403/503. Use the
    user's own test account and data. For a local race, `--frida-template out.js
    --hook 'com.example.Promo#submit'` writes a logging template for
    `dynamic-runtime-verifier`; the probe never executes it.
+
+### Accepted `scope.md` host syntax (issue #70)
+
+Prefer a structured allow-list line in `scope.md`:
+
+```markdown
+- In scope hosts: api.example.com, *.example.com
+- Out of scope: admin.example.com, *.internal.example
+```
+
+Entries are hosts or `*.suffix` wildcards (wildcards match subdomains only, never the apex and never suffix spoofing like `api.example.com.evil.test`). Hostnames are lowercased, trailing dots stripped and IDN/punycode normalized before matching; ports/paths in URLs are ignored for host matching. `- Out of scope:` always wins over an allow-list entry. If no structured `In scope hosts:` / `Allowed hosts:` / `Host allow-list:` line exists, the probe parses hosts and URLs from the free-text `- In scope:` line as a fallback; mentions on any other line or a host-less/non-http(s) target are rejected.
    A plan is not evidence. A fired batch is `dynamic` evidence only after the
    **side effect** is checked (duplicate credit, extra order, double debit).
 7. **Phase 4 + 5, unchanged.** Dedup, prosecutor/skeptic panel, `decide`,
