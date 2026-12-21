@@ -1696,6 +1696,21 @@ def cmd_phase(args: argparse.Namespace) -> int:
                   "(orchestrate.py phase <engagement>/ panel --done --by orchestrator)",
                   file=sys.stderr)
             return 1
+    if args.phase == "report" and state == "done":
+        model_path = engagement / "findings" / "report-model.json"
+        if not model_path.exists():
+            print("error: refusing to record phase 'report' done: findings/report-model.json "
+                  "missing (run scripts/build_report_model.py and scripts/render_report.py, "
+                  "then scripts/verify_report.py)", file=sys.stderr)
+            return 1
+        from verify_report import verify as verify_report_against_model
+        report_problems = verify_report_against_model(engagement / "report", model_path)
+        if report_problems:
+            print("error: refusing to record phase 'report' done: the report does not match "
+                  "findings/report-model.json", file=sys.stderr)
+            for problem in report_problems:
+                print(f"  {problem}", file=sys.stderr)
+            return 1
     if args.phase == "recon-triage" and state == "done" and "mobile-recon-triage" not in by:
         print("warning: recon-triage recorded as done by someone other than the mobile-recon-triage "
               "agent; an orchestrator-authored target-profile is a coverage gap (issue #13)",
@@ -2285,18 +2300,45 @@ def run_self_test() -> int:
             failures += 1
 
         (eng / "report").mkdir()
-        (eng / "report" / "final-report.en.md").write_text("# report\n", encoding="utf-8")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc_no_model = cmd_phase(argparse.Namespace(
+                engagement=eng, phase="report", start=False, done=True, by="orchestrator"))
+        ok = rc_no_model != 0 and "report-model.json" in err.getvalue()
+        print(f"self-test [{'ok' if ok else 'FAIL'}] phase report --done is refused without report-model.json")
+        if not ok:
+            failures += 1
+
+        from render_report import render as render_report
+        fixture_model = {
+            "model_version": 1, "engagement": eng.name,
+            "freshness": {"input_sha256": {}, "latest_history_timestamp": None,
+                          "latest_decision_timestamp": None},
+            "scope": {"coverage": "full-audit", "dynamic_testing": "none",
+                      "targeted_concern": None, "embedded_module_scope": []},
+            "counts": {"records_total": 0, "merged_count": 0, "distinct_count": 0,
+                       "severity_counts": {"critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0},
+                       "status_counts": {"confirmed": 0, "potential": 0, "informational": 0,
+                                         "false-positive": 0, "candidate": 0, "under-review": 0}},
+            "canonicals": {}, "findings": [], "top_risks": [], "divergences": [],
+            "attribution": {"first_party": [], "embedded": [], "modules": [], "scope_decision": []},
+            "attack_surface": {}, "masvs_rows": [], "coverage_gaps": [], "phases": [],
+            "self_check": {"ok": True, "problems": []},
+        }
+        (eng / "findings" / "report-model.json").write_text(
+            json.dumps(fixture_model), encoding="utf-8")
+        render_report(eng)
         rc = cmd_validate(argparse.Namespace(engagement=eng, coverage=True))
         ok = rc != 0
         print(f"self-test [{'ok' if ok else 'FAIL'}] validate --coverage fails when report files exist but no report row")
         if not ok:
             failures += 1
 
-        cmd_phase(argparse.Namespace(engagement=eng, phase="report", start=False, done=True,
-                                     by="orchestrator"))
+        rc_report_phase = cmd_phase(argparse.Namespace(
+            engagement=eng, phase="report", start=False, done=True, by="orchestrator"))
         rc = cmd_validate(argparse.Namespace(engagement=eng, coverage=True))
-        ok = rc == 0
-        print(f"self-test [{'ok' if ok else 'FAIL'}] validate --coverage passes once the report row is recorded")
+        ok = rc_report_phase == 0 and rc == 0
+        print(f"self-test [{'ok' if ok else 'FAIL'}] validate --coverage passes once the report row is recorded (verified against model)")
         if not ok:
             failures += 1
 
