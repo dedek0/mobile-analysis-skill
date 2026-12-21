@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write findings/decision-summary.json: the decision fields of every finding, one object each.
+"""Write findings/decision-summary.json: decision fields plus distinct/merged counts.
 
 The report-synthesizer has no Bash and reads files with a line-length cap, so a long
 `findings.jsonl` record can hide the fields it needs for the report (status, final
@@ -7,17 +7,26 @@ severity, CVSS vector). This script reads the full JSONL with Python, keeps only
 fields the report needs, and writes them to a small JSON file the synthesizer can read
 in one piece. It never changes a verdict: it copies the values exactly as recorded.
 
+Issue #60: merged records carry a structural `merged_into` pointer (with a prose
+fallback for engagements created before the field existed), and the summary computes
+`records_total`, `merged_count`, `distinct_count`, `distinct_counts` (excluding
+merged records) and `canonicals` so report consumers never parse `final_rating_reason`.
+
 Usage:
     python3 scripts/decision_summary.py engagement-<slug>/
     python3 scripts/decision_summary.py engagement-<slug>/findings/
     python3 scripts/decision_summary.py engagement-<slug>/findings/findings.jsonl
+    python3 scripts/decision_summary.py --self-test
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
+import tempfile
+from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -39,7 +48,25 @@ FIELDS = [
     "confidence_initial",
     "agent",
     "component",
+    "merged_into",
+    "final_rating_reason",
+    "notes",
+    "attribution",
 ]
+
+# Defensive: findings.jsonl should already carry merged_into after the issue #60
+# change, but old engagements only have the prose reason. Derive the pointer.
+PROSE_FALLBACK_RE = re.compile(r"^merged into\s+((?:AND|IOS|BOTH)-[A-Z0-9]{2,6}-\d{3})(?:\b|$)")
+
+
+def derived_merged_into(record: dict) -> str | None:
+    """Return the canonical id from merged_into, or from the legacy prose reason."""
+    value = record.get("merged_into")
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    reason = str(record.get("final_rating_reason") or "").strip()
+    match = PROSE_FALLBACK_RE.match(reason)
+    return match.group(1) if match else None
 
 
 def resolve_engagement(arg: Path) -> Path:
@@ -60,6 +87,9 @@ def build(engagement: Path) -> list[dict]:
             continue
         record = json.loads(raw)
         row = {field: record.get(field) for field in FIELDS}
+        row["merged_into"] = derived_merged_into(record)
+        row["evidence_count"] = len(record.get("evidence") or [])
+        row["counted"] = row["merged_into"] is None
         vector = row.get("cvss_vector")
         try:
             row["cvss_score"] = cvss31.base_score(vector) if vector else None
@@ -72,6 +102,31 @@ def build(engagement: Path) -> list[dict]:
         )
         rows.append(row)
     return rows
+
+
+def summarize(rows: list[dict]) -> dict:
+    """Compute the issue #60 structural merge/distinct summary over decision rows."""
+    distinct = [row for row in rows if not row.get("merged_into")]
+    canonicals: dict[str, list[str]] = {}
+    for row in rows:
+        canonical = row.get("merged_into")
+        if canonical:
+            canonicals.setdefault(canonical, []).append(str(row.get("finding_id")))
+    for canonical in canonicals:
+        canonicals[canonical].sort()
+    status_counts = Counter(row.get("status") for row in distinct)
+    severity_counts = Counter(row.get("final_severity") or "unset" for row in distinct)
+    return {
+        "records_total": len(rows),
+        "merged_count": len(rows) - len(distinct),
+        "distinct_count": len(distinct),
+        "distinct_counts": {
+            "status": dict(sorted(status_counts.items())),
+            "final_severity": dict(sorted(severity_counts.items())),
+        },
+        "canonicals": dict(sorted(canonicals.items())),
+        "findings": rows,
+    }
 
 
 def phase_ledger(engagement: Path) -> dict[str, dict]:
@@ -134,10 +189,15 @@ def build_coverage_summary(engagement: Path, rows: list[dict]) -> dict:
     }
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("engagement", type=Path, help="engagement-<slug>/ directory")
-    args = parser.parse_args()
+    parser.add_argument("engagement", nargs="?", type=Path, help="engagement-<slug>/ directory")
+    parser.add_argument("--self-test", action="store_true", help="run the summary self-tests")
+    args = parser.parse_args(argv)
+    if args.self_test:
+        return run_self_test()
+    if args.engagement is None:
+        parser.error("pass an engagement directory or --self-test")
 
     engagement = resolve_engagement(args.engagement)
     source = engagement / "findings" / "findings.jsonl"
@@ -150,9 +210,12 @@ def main() -> int:
         return 1
 
     rows = build(engagement)
+    summary = summarize(rows)
     target = engagement / "findings" / "decision-summary.json"
-    target.write_text(json.dumps(rows, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(f"wrote {target.relative_to(engagement.parent)} ({len(rows)} finding(s))")
+    target.write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"wrote {target.relative_to(engagement.parent)} "
+          f"({summary['records_total']} record(s), {summary['distinct_count']} distinct, "
+          f"{summary['merged_count']} merged)")
 
     coverage = build_coverage_summary(engagement, rows)
     coverage_target = engagement / "findings" / "coverage-summary.json"
@@ -161,6 +224,52 @@ def main() -> int:
           f"(coverage={coverage['scope']['coverage']}, "
           f"required={len(coverage['required_specialists'])})")
     return 0
+
+
+def run_self_test() -> int:
+    failures = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        eng = Path(tmp) / "engagement-summary"
+        (eng / "findings").mkdir(parents=True)
+        records = [
+            {"finding_id": "AND-AA-001", "status": "confirmed", "severity_initial": "high",
+             "final_severity": "high", "merged_into": None, "evidence": [{"type": "static"}],
+             "notes": "n1", "attribution": {"owner": "first-party"}},
+            {"finding_id": "AND-AA-002", "status": "informational", "severity_initial": "medium",
+             "final_severity": "medium", "merged_into": "AND-AA-001",
+             "final_rating_reason": "merged into AND-AA-001 (same root cause)",
+             "evidence": [], "notes": "merged"},
+            {"finding_id": "AND-AA-003", "status": "potential", "severity_initial": "medium",
+             "final_severity": "low", "evidence": [{"type": "dynamic"}, {"type": "poc"}],
+             "notes": "", "attribution": None},
+            # Legacy record: no merged_into field, only the prose reason.
+            {"finding_id": "AND-AA-004", "status": "informational", "severity_initial": "low",
+             "final_severity": "low", "final_rating_reason": "merged into AND-AA-003 (old format)",
+             "evidence": [], "notes": ""},
+        ]
+        source = eng / "findings" / "findings.jsonl"
+        source.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
+        rows = build(eng)
+        by_id = {r["finding_id"]: r for r in rows}
+        summary = summarize(rows)
+        ok = (
+            by_id["AND-AA-002"]["merged_into"] == "AND-AA-001"
+            and by_id["AND-AA-004"]["merged_into"] == "AND-AA-003"
+            and by_id["AND-AA-002"]["evidence_count"] == 0
+            and by_id["AND-AA-003"]["evidence_count"] == 2
+            and summary["records_total"] == 4
+            and summary["merged_count"] == 2
+            and summary["distinct_count"] == 2
+            and summary["distinct_counts"]["status"] == {"confirmed": 1, "potential": 1}
+            and summary["distinct_counts"]["final_severity"] == {"high": 1, "low": 1}
+            and summary["canonicals"] == {
+                "AND-AA-001": ["AND-AA-002"], "AND-AA-003": ["AND-AA-004"]}
+            and by_id["AND-AA-001"]["attribution"] == {"owner": "first-party"}
+        )
+        print(f"self-test [{'ok' if ok else 'FAIL'}] summary counts distinct, merged and legacy prose fallback")
+        if not ok:
+            failures += 1
+    return 1 if failures else 0
 
 
 if __name__ == "__main__":
