@@ -27,7 +27,7 @@ It covers Android and iOS manifest/plist/entitlements, local storage and cryptog
 ## Pipeline at a glance
 
 <p align="center">
-  <img src="assets/pipeline.svg" alt="Pipeline at a glance: Step 0 authorization, Phase 1 recon, Phase 1b deterministic preflight, Phase 2 static specialists, optional Phase 3 dynamic confirmation, Phase 4 adversarial panel, Phase 5 report synthesis" width="1000" />
+  <img src="assets/pipeline.svg" alt="Pipeline at a glance: Step 0 authorization, Phase 1 recon, Phase 1b deterministic preflight, Phase 2 static specialists, optional Phase 3 dynamic confirmation, Phase 4 adversarial panel, Phase 5 deterministic report model/rendering (+ optional narratives)" width="1000" />
 </p>
 
 The blue marker is the human authorization gate; teal marks deterministic scripts and orange marks LLM agents. The full phase/owner table is under [Architecture](#architecture).
@@ -58,7 +58,8 @@ This is a hardened, restructured fork of [`harshdhamaniya/mobile-security-skill`
 - **Deterministic taint pre-pass** — `taint_engine.py` combines Semgrep, FlowDroid and a Hermes/React Native path. [Details](#architecture).
 - **Phase 1b preflight + framework playbooks** — stack fingerprint, REQUIRED/RECOMMENDED/N/A routing and per-stack read order. [Details](#requirements-install-before-running).
 - **Structured panel verdicts** — prosecutor/skeptic JSON aggregated by evidence primacy, not vote count. [Details](#why-the-adversarial-panel).
-- **Bilingual, parity-checked, navigable reports** — EN/PT-BR HTML + Markdown with per-finding anchors, severity hierarchy, open cards, explicit exploit steps and a parity gate. [Sample](#example-deliverable).
+- **Deterministic report pipeline** — `build_report_model.py` -> `render_report.py` -> `verify_report.py` + `check_report_parity.py`: EN/PT-BR HTML + Markdown with per-finding anchors, dashboard, filters, attribution split, divergences, coverage gaps, actionability cards, explicit exploit steps and model/parity gates. [Sample](#example-deliverable).
+- **Hardened panel & collection** — per-agent finding files + atomic `collect`, validated `skeptic-write`, panel gate in `decide`, `reopen`/`revise` with history and panel fingerprints, false-positive severity semantics, embedded-module attribution and decompiler-coverage tracking.
 - **Complementary RASP bypass scan** — a focused bundle for root/Frida/tamper/pinning bypass feasibility. [Details](#complementary-bundle-rasp-bypass-scan).
 - **Complementary race-condition scan** — deterministic concurrency candidates plus a bounded, opt-in concurrent replay. [Details](#complementary-bundle-race-condition-scan).
 - **Complementary native-lib recon** — ELF inventory, hardening, JNI/vendor fingerprint and targeted RE. [Details](#complementary-bundle-native-lib-recon).
@@ -159,9 +160,9 @@ See [`examples/rasp-bypass-scan-walkthrough.md`](examples/rasp-bypass-scan-walkt
 
 ### Complementary bundle: race-condition scan
 
-`skills/race-condition-scan/` turns the one line about race conditions in `advanced-attacks.md` Part F into a testable workflow. A deterministic pre-pass (`race_scan.py`, 17 rules) finds the shapes — missing idempotency on a mutating endpoint, unguarded submit handlers, non-atomic prefs/DB writes, token-refresh storms, offline-sync conflicts, file/provider TOCTOU, fail-open async security gates, biometric callback ordering — and `business-logic-auditor` turns them into **one finding per flow**, not one per grep hit.
+`skills/race-condition-scan/` turns the one line about race conditions in `advanced-attacks.md` Part F into a testable workflow. A deterministic pre-pass (`race_scan.py`, 21 rules incl. JS/TS RCE-18..21) finds the shapes — missing idempotency on a mutating endpoint, unguarded submit handlers, non-atomic prefs/DB writes, token-refresh storms, offline-sync conflicts, file/provider TOCTOU, fail-open async security gates, biometric callback ordering — and `business-logic-auditor` turns them into **one finding per flow**, not one per grep hit.
 
-It splits the class into three tiers: server-authoritative (`RCE-01..05`), client-local (`RCE-06..13`) and race-against-a-control (`RCE-14..17`). Tier 1 can only be confirmed by replaying the user's own traffic, so the bundle ships a bounded, dry-run-first probe:
+It splits the class into three tiers: server-authoritative (`RCE-01..05`), client-local (`RCE-06..13`, plus JS storage/submit rules `RCE-18/20/21`) and race-against-a-control (`RCE-14..17`, plus JS async gate `RCE-19`). React Native/Hermes decompiled JS can be supplied with `--js-target`; layer visibility (`react-native-hermes`, `flutter`, `il2cpp`, `native`) and invisible layers are recorded in `race-candidates.meta.json`. Tier 1 can only be confirmed by replaying the user's own traffic, so the bundle ships a bounded, dry-run-first probe:
 
 ```bash
 python3 scripts/install.py --target opencode --skill mobile-analysis-skill --skill race-condition-scan
@@ -171,18 +172,18 @@ python3 skills/race-condition-scan/scripts/race_scan.py <decompiled-dir|apk|ipa>
     --engagement engagement-<slug>/ --platform auto
 ```
 
-The probe **refuses to fire** unless the API host is on the engagement's `- In scope:` line (`orchestrate.py authorize ... --in-scope "staging API api.staging.example.com, own test account"`), caps the run at 64 requests and hard-stops on 429/403/503. Without that authorization the tier-1 finding stays `potential` with an exact replay plan. A 2xx is not a double-spend: the side effect has to repeat, and only the Phase 4 panel can mark it `confirmed`. Details: [`SKILL.md`](skills/race-condition-scan/SKILL.md), [`concurrency-race.md`](skills/race-condition-scan/references/concurrency-race.md) and [`finding-guide.md`](skills/race-condition-scan/references/finding-guide.md).
+The probe **refuses to fire** unless the API host matches the normalized engagement allow-list (prefer `- In scope hosts: api.example.com, *.example.com`; free-text `- In scope:` is a fallback and `- Out of scope:` always wins), caps the run at 64 requests and hard-stops on 429/403/503. Without that authorization the tier-1 finding stays `potential` with an exact replay plan. A 2xx is not a double-spend: the side effect has to repeat, and only the Phase 4 panel can mark it `confirmed`. Details: [`SKILL.md`](skills/race-condition-scan/SKILL.md), [`concurrency-race.md`](skills/race-condition-scan/references/concurrency-race.md) and [`finding-guide.md`](skills/race-condition-scan/references/finding-guide.md).
 
 ### Complementary bundle: native-lib recon
 
-`skills/native-lib-recon/` covers the artifact class the base pipeline only mentions in passing: the `.so`. It inventories every ELF library (soname, sha256, ABI, dedupe across ABIs), records hardening (NX, RELRO, BIND_NOW, canary, FORTIFY), the JNI/exported-symbol surface, prioritised strings (build paths, toolchain, versions, domains, licences) and vendor/stack fingerprints (Flutter, Unity IL2CPP, RN/Hermes, Xamarin, OpenSSL/BoringSSL, SQLCipher, FFmpeg, ads/attribution/payment SDKs, packers). A stdlib parser means the inventory works with no extra tooling.
+`skills/native-lib-recon/` covers the artifact class the base pipeline only mentions in passing: the `.so`. It inventories every ELF library and Mach-O/universal binary (soname, sha256, arch/ABI, dedupe across ABIs), records hardening (NX, RELRO, BIND_NOW, canary, FORTIFY; PIE/code-signature/encryption for Mach-O), load-order signals (relative/writable RPATH/RUNPATH, missing BIND_NOW/RELRO, unexpected DT_NEEDED), the JNI/exported-symbol surface with optional `--code-dir` call sites/registration, prioritised strings (build paths, toolchain, versions, domains, licences) and vendor/stack fingerprints (Flutter, Unity IL2CPP, RN/Hermes, Xamarin, OpenSSL/BoringSSL, SQLCipher, FFmpeg, ads/attribution/payment SDKs, packers). A stdlib parser means the inventory works with no extra tooling.
 
 ```bash
 python3 scripts/install.py --target opencode --skill mobile-analysis-skill --skill native-lib-recon
 python3 skills/native-lib-recon/scripts/elf_fingerprint.py --self-test
 python3 skills/native-lib-recon/scripts/ghidra_export.py --self-test
 python3 skills/native-lib-recon/scripts/elf_fingerprint.py <apk|aab|ipa|decompiled-dir> \
-    --engagement engagement-<slug>/ --min-confidence low
+    --engagement engagement-<slug>/ --min-confidence low [--code-dir <decompiled-dir>]
 ```
 
 Fingerprints and risk tags are **candidates with evidence**, never findings. The bundle's job is to answer "who wrote this, what surface does it add, and is reverse engineering worth it" before anyone spends time in Ghidra. Packed libraries (Jiagu, Bangcle, Legu, NetEase, SecurityGuard) are reported as blocked with the protector family; no unpacking. Selected-function decompilation is opt-in and bounded:
@@ -196,13 +197,13 @@ Missing Ghidra is recorded as degraded coverage, never as "no findings". Details
 
 ### Complementary bundle: SDK audit
 
-`skills/sdk-audit/` audits the third-party SDKs inside the app rather than the app alone. It builds a **composite attribution** per SDK — package roots and DEX descriptors, merged-manifest components and provider authorities, permissions, assets, native libs, `META-INF` versions and endpoint domains — emits a confidence plus the exact artifact, and caps indirect evidence (R8 renames packages) below high unless a strong artifact supports it. Then it assesses the five layers: integration, runtime behaviour, supply chain, privacy/compliance and attribution.
+`skills/sdk-audit/` audits the third-party SDKs inside the app rather than the app alone. It builds a **composite attribution** per SDK — package roots and DEX descriptors, merged-manifest components and provider authorities, permissions, assets, native libs, `META-INF` versions and endpoint domains — emits a confidence plus the exact artifact, and caps indirect evidence (R8 renames packages) below high unless a strong artifact supports it. It also records per-SDK static init surfaces (`init_surface`: providers/startup initializers/receivers/services/application, `runs_at_app_start`), parses Apple `PrivacyInfo.xcprivacy`, maps manifest permissions to compliance coverage notes, caps shared-infrastructure domains unless a second artifact supports them, and can emit a CycloneDX SBOM (`--sbom`) with an optional offline/remote OSV hook (`--osv`). Then it assesses the five layers: integration, runtime behaviour, supply chain, privacy/compliance and attribution.
 
 ```bash
 python3 scripts/install.py --target opencode --skill mobile-analysis-skill --skill sdk-audit
 python3 skills/sdk-audit/scripts/sdk_inventory.py --self-test
 python3 skills/sdk-audit/scripts/sdk_inventory.py <apk|aab|ipa|decompiled-dir> \
-    --engagement engagement-<slug>/ --min-confidence low
+    --engagement engagement-<slug>/ --min-confidence low [--sbom out.cdx.json] [--osv --osv-mode offline]
 ```
 
 The inventory is deterministic and stdlib-only. Behaviour (identifiers, location, contacts, installed apps, clipboard, endpoints) is attributed at runtime by `dynamic-runtime-verifier` using stack traces, including **consent/ATT ordering**; a non-firing hook is never treated as absence. Compliance output (Play Data Safety, Apple privacy manifest, TCF, ATT, LGPD/GDPR/COPPA) is a technical gap report, not legal advice, and a low-confidence attribution can never carry a CVE. Composes with `native-lib-recon` for the binary layer. Details: [`SKILL.md`](skills/sdk-audit/SKILL.md), [`sdk-audit.md`](skills/sdk-audit/references/sdk-audit.md), [`behaviour-playbook.md`](skills/sdk-audit/references/behaviour-playbook.md), [`compliance-playbook.md`](skills/sdk-audit/references/compliance-playbook.md) and [`finding-guide.md`](skills/sdk-audit/references/finding-guide.md).
@@ -281,7 +282,7 @@ This skill doesn't. Every finding that matters goes through `exploit-verifier-pr
 | **Phase 2** | Static specialists, parallel, routed by Phase 1b | the applicable subset of the 13 |
 | **Phase 3** | Dynamic confirmation (only if a device/MCP is available) | `dynamic-runtime-verifier` |
 | **Phase 4** | Adversarial exploitation panel | prosecutor + 2–3 skeptics, driven by `orchestrate.py` |
-| **Phase 5** | Report synthesis | `report-synthesizer` |
+| **Phase 5** | Deterministic report model + rendering, optional narrative batches | `build_report_model.py` + `render_report.py` (+ `report-synthesizer` narratives) |
 
 The LLM still spawns the subagents (only a live harness can do that). Everything that *can* be deterministic is pushed into scripts so it is reproducible and cannot be skipped by an inattentive orchestrator.
 
@@ -326,14 +327,16 @@ Specialists never append to the shared `findings.jsonl` concurrently: each write
 
 Preflight also detects embedded/secondary modules (AAB feature modules, secondary RN/Hermes/JS bundles, apps or web roots in `assets/`, iOS extensions) and writes them to `preflight.json` and `target-profile.md`. After recon the orchestrator asks the user whether findings in each module count as artifact findings or are reported separately, records the decision in `scope.md`, and findings carry the structured `attribution: {owner, module, package, version, source}` field (issue #67); the report groups and labels first-party vs embedded-module findings and states the scope decision.
 
+Decompiler failure coverage is recorded with `scripts/decompile_coverage.py <decompiled-src-dir> engagement-<slug>/`; cited classes with skipped methods get `W-DECOMPILE`, a report badge and a bounded jadx/smali fallback (issue #83).
+
 Complementary bundle pre-passes are recorded with `orchestrate.py phase <engagement> prepass:<bundle> --by scripts/<script>.py --meta <meta.json>`; `coverage-summary.json`/the report attestation show `input_mode`, counts and warnings, and `validate --coverage` flags missing or stale declared-bundle pre-passes (issue #68).
 
 Terminal findings are not locked forever: `reopen` moves one back to `under-review` (clearing `final_severity`/`final_rating_reason`) so a late skeptic or corrected premise can be re-decided, and `revise` changes `final_severity`/`final_rating_reason` with an explicit reason. Every transition (decide/shortcut/under-review/reopen/revise) is appended to `findings/history.jsonl`. `decide` stores a `panel_fingerprint` (sha256 + mtime of the prosecutor/skeptic JSON files); if any verdict file changes afterwards, `validate` fails and requires reopen + re-decision. `severity_initial` is never modified.
 
 Two gates keep an engagement honest about what actually ran (issue #13):
 
-- `phase` appends to `findings/phases.jsonl`, the coverage ledger. Record each phase as it finishes (`recon-triage --by mobile-recon-triage`, `preflight --by scripts/preflight.py`, `taint-prepass --by scripts/taint_engine.py`, one `specialists --by <agent-id>` entry per REQUIRED specialist, `dynamic --by dynamic-runtime-verifier`). `decide`/`shortcut` record `panel --by orchestrator` automatically only when every finding is terminal with a valid panel (or a recorded low/info shortcut) and `next` has nothing pending; `phase panel --done` refuses otherwise. `panel-status [--json]` inventories each finding as `pending`/`valid`/`invalid`/`shortcut`/`merged`. Record `report --by orchestrator` after the synthesizer returns.
-- `validate --coverage` fails a `full-audit` engagement whose ledger is missing Phase 1/1b/taint-prepass, any REQUIRED specialist from `preflight.json`'s routing table, the Phase 4 `panel` row, or (once report files exist) the Phase 5 `report` row — and also fails while any candidate is pending or any terminal panel is invalid. A missing `report` row is only a warning before the synthesizer has produced files. It also warns on orchestrator-authored findings, `--allow-missing` preflights and unrecorded dynamic phases. `decision_summary.py` renders the same ledger into `findings/coverage-summary.json`, which the report shows as a per-phase **coverage attestation** table (`done` / `missing` / `skipped-declined` / `degraded`), identical in both languages and checked by `check_report_parity.py`.
+- `phase` appends to `findings/phases.jsonl`, the coverage ledger. Record each phase as it finishes (`recon-triage --by mobile-recon-triage`, `preflight --by scripts/preflight.py`, `taint-prepass --by scripts/taint_engine.py`, one `specialists --by <agent-id>` entry per REQUIRED specialist, `dynamic --by dynamic-runtime-verifier`). `decide`/`shortcut` record `panel --by orchestrator` automatically only when every finding is terminal with a valid panel (or a recorded low/info shortcut) and `next` has nothing pending; `phase panel --done` refuses otherwise. `panel-status [--json]` inventories each finding as `pending`/`valid`/`invalid`/`shortcut`/`merged`. Record `report --by orchestrator` only after `render_report.py` + `verify_report.py` pass (the `phase report --done` gate refuses a report that does not match `report-model.json`).
+- `validate --coverage` fails a `full-audit` engagement whose ledger is missing Phase 1/1b/taint-prepass, any REQUIRED specialist from `preflight.json`'s routing table, the Phase 4 `panel` row, or (once report files exist) the Phase 5 `report` row — and also fails while any candidate is pending or any terminal panel is invalid. A missing `report` row is only a warning before the report is rendered. It also warns on orchestrator-authored findings, `--allow-missing` preflights and unrecorded dynamic phases. `decision_summary.py` renders the same ledger into `findings/coverage-summary.json`, which the report shows as a per-phase **coverage attestation** table (`done` / `missing` / `skipped-declined` / `degraded`), identical in both languages and checked by `check_report_parity.py`.
 
 `under-review` also auto-runs `dedup` when the ledger has no dedup entry, so the panel can never start on non-deduplicated findings.
 
@@ -378,13 +381,13 @@ It writes reproducible traces to `findings/taint.jsonl` (each with rule id, refe
 | [`resilience-anti-tamper-auditor`](agents/resilience-anti-tamper-auditor.md) | 2/3 | [`advanced-attacks.md`](skills/mobile-analysis-skill/references/advanced-attacks.md) Part C (ADV-60..72) |
 | [`network-backend-auditor`](agents/network-backend-auditor.md) | 2 | [`advanced-attacks.md`](skills/mobile-analysis-skill/references/advanced-attacks.md) Part D (ADV-80..90) |
 | [`supply-chain-framework-auditor`](agents/supply-chain-framework-auditor.md) | 2 | [`advanced-attacks.md`](skills/mobile-analysis-skill/references/advanced-attacks.md) Part E (ADV-100..110) |
-| [`business-logic-auditor`](agents/business-logic-auditor.md) | 2 | [`advanced-attacks.md`](skills/mobile-analysis-skill/references/advanced-attacks.md) Part F (+ bundle [`concurrency-race.md`](skills/race-condition-scan/references/concurrency-race.md) RCE-01..17 when installed) |
+| [`business-logic-auditor`](agents/business-logic-auditor.md) | 2 | [`advanced-attacks.md`](skills/mobile-analysis-skill/references/advanced-attacks.md) Part F (+ bundle [`concurrency-race.md`](skills/race-condition-scan/references/concurrency-race.md) RCE-01..21 when installed) |
 | [`dynamic-runtime-verifier`](agents/dynamic-runtime-verifier.md) | 3 | [`advanced-attacks.md`](skills/mobile-analysis-skill/references/advanced-attacks.md) Part G + every doc's dynamic-confirmation steps |
 | [`exploit-verifier-prosecutor`](agents/exploit-verifier-prosecutor.md) | 4 | [`severity-rating.md`](skills/mobile-analysis-skill/references/severity-rating.md) |
 | [`exploitability-skeptic`](agents/exploitability-skeptic.md) | 4 | [`severity-rating.md`](skills/mobile-analysis-skill/references/severity-rating.md) |
-| [`report-synthesizer`](agents/report-synthesizer.md) | 5 | [`report-template.md`](skills/mobile-analysis-skill/references/report-template.md) + [`report-template.html`](skills/mobile-analysis-skill/references/report-template.html) — anchored, severity-ranked, open cards with explicit exploit steps; [`report-i18n.md`](skills/mobile-analysis-skill/references/report-i18n.md) keeps EN/PT-BR in lockstep |
+| [`report-synthesizer`](agents/report-synthesizer.md) | 5 | Optional narrative writer (`report/narrative/<id>.json`) + render/parity orchestration; the deterministic renderer consumes [`report-model.json`](scripts/build_report_model.py) and the blocks/labels in [`report-template.md`](skills/mobile-analysis-skill/references/report-template.md), [`report-template.html`](skills/mobile-analysis-skill/references/report-template.html) and [`report-i18n.md`](skills/mobile-analysis-skill/references/report-i18n.md) |
 
-Every specialist agent gets `Read, Grep, Glob, Bash, Write`: enough to decompile, grep, and instrument, never blanket `Edit` on a target's source. The prosecutor, skeptic, and report-synthesizer are deliberately scoped to `Read`/`Grep`/`Glob`/`Write` only (no `Bash`). They adjudicate from evidence the specialists already gathered rather than generating new evidence unilaterally; if they need more, they say so and the orchestrator loops back to a specialist instead. The synthesizer's HTML deliverable is navigable and print-safe without a device or a network: per-finding anchors, cross-links, severity hierarchy and the panel's proven exploit steps all come from data the pipeline already recorded — no script, CDN or external font is involved.
+Every specialist agent gets `Read, Grep, Glob, Bash, Write`: enough to decompile, grep, and instrument, never blanket `Edit` on a target's source. The prosecutor, skeptic, and report-synthesizer are deliberately scoped to `Read`/`Grep`/`Glob`/`Write` only (no `Bash`). They adjudicate from evidence the specialists already gathered rather than generating new evidence unilaterally; if they need more, they say so and the orchestrator loops back to a specialist instead. The deterministic renderer's HTML deliverable is navigable, filterable and print-safe offline: per-finding anchors, cross-links, dashboard, severity hierarchy and the panel's proven exploit steps all come from data the pipeline already recorded. A small inline script only filters the findings table; the report remains usable with JavaScript disabled, and no CDN, external font or external script is involved.
 
 ## Repository layout
 
@@ -399,7 +402,7 @@ mobile-analysis-skill/
 │   └── marketplace.json                   # Claude Code marketplace entry
 ├── opencode.jsonc                         # opencode config: points at skills/
 ├── .opencode/agents/                      # 18 agents in opencode format (generated)
-├── .github/workflows/ci.yml               # 12 script self-tests + 5 installed-bundle verifications
+├── .github/workflows/ci.yml               # all script self-tests + tests/test_regressions.py + 5 installed-bundle verifications
 ├── agents/                                # 18 subagent definitions (canonical, Claude Code format)
 ├── assets/
 │   ├── hero.svg
@@ -419,7 +422,7 @@ mobile-analysis-skill/
 │   │       ├── framework-playbooks.md     # per-stack addenda: Hermes, Flutter, assets/www, IL2CPP
 │   │       ├── finding-schema.md          # the JSON shape every agent writes
 │   │       ├── severity-rating.md         # the adversarial confirmation decision rule
-│   │       ├── report-template.md / .html # report skeletons (EN + PT-BR; anchored, print-safe)
+│   │       ├── report-template.md / .html # report blocks/skeletons consumed by render_report.py (EN + PT-BR; anchored, print-safe)
 │   │       └── report-i18n.md             # EN / PT-BR labels, enum translations, glossary
 │   ├── rasp-bypass-scan/
 │       ├── SKILL.md                       # targeted RASP-bypass entry point
@@ -433,11 +436,11 @@ mobile-analysis-skill/
 │   ├── race-condition-scan/
 │       ├── SKILL.md                       # targeted concurrency/race entry point
 │       ├── references/
-│       │   ├── concurrency-race.md        # RCE-01..17 by tier -> confirmation -> refutation
+│       │   ├── concurrency-race.md        # RCE-01..21 by tier -> confirmation -> refutation
 │       │   └── finding-guide.md           # one finding per flow, IDs, severity, evidence
 │       └── scripts/
 │           ├── race_scan.py               # deterministic candidate pre-pass
-│           ├── race_scan_rules.json       # 17 concurrency rules
+│           ├── race_scan_rules.json       # 21 concurrency rules (incl. JS/TS RCE-18..21)
 │           └── race_probe.py              # bounded, dry-run-first concurrent replay
 │   ├── native-lib-recon/
 │       ├── SKILL.md                       # targeted native-library entry point
@@ -446,7 +449,7 @@ mobile-analysis-skill/
 │       │   ├── stack-playbooks.md         # Flutter/Unity/RN/Xamarin/C++/packed decision tree
 │       │   └── finding-guide.md           # one finding per library per problem class
 │       └── scripts/
-│           ├── elf_fingerprint.py         # stdlib ELF inventory/fingerprint pre-pass
+│           ├── elf_fingerprint.py         # stdlib ELF/Mach-O inventory, load-order/JNI call-site pre-pass
 │           ├── elf_rules.json             # 25 fingerprints + 9 risk signals
 │           └── ghidra_export.py           # opt-in selected-function Ghidra export
 │   └── sdk-audit/
@@ -465,7 +468,7 @@ mobile-analysis-skill/
 │   ├── taint_engine.py                    # Semgrep / FlowDroid / Hermes taint pre-pass
 │   ├── validate_findings.py               # findings.jsonl contract check (warns only)
 │   ├── cvss31.py                          # CVSS 3.1 base score from a finding's vector
-│   ├── decision_summary.py                # writes findings/decision-summary.json (+ distinct/merged counts) for the synthesizer
+│   ├── decision_summary.py                # writes findings/decision-summary.json (+ distinct/merged counts) for the report pipeline
 │   ├── build_report_model.py              # deterministic findings/report-model.json (counts, transcripts, flags, freshness; issue #62)
 │   ├── make_evidence.py                   # deterministic source_ref excerpt + SHA-256 manifest (issue #65)
 │   ├── decompile_coverage.py              # jadx failure rate + affected packages (issue #83)
@@ -480,8 +483,9 @@ mobile-analysis-skill/
 │   ├── sample-walkthrough.md              # one finding traced through the whole pipeline, narrated
 │   ├── prompts.md                         # copy-paste prompt library for every use case
 │   └── rasp-bypass-scan-walkthrough.md    # reproducible RASP-bypass validation run
-└── tests/                                 # local-only training APKs + checked-in test fixtures
+└── tests/                                 # local-only training APKs + checked-in fixtures + regression suite
     ├── apk/vulnbank3.apk                  # NOT committed (*.apk is gitignored); see Credits
+    ├── test_regressions.py                # offline regression suite for panel/report hardening
     └── fixtures/golden-report/            # EN/PT-BR golden report used by the parity self-test
 ```
 
@@ -497,12 +501,16 @@ python3 scripts/validate_findings.py engagement-<slug>/ --fix-paths  # normalize
 python3 scripts/validate_findings.py --self-test          # check the validator itself
 python3 scripts/orchestrate.py status engagement-<slug>/  # pipeline state
 python3 scripts/orchestrate.py validate engagement-<slug>/ # panel invariants
-python3 scripts/decision_summary.py engagement-<slug>/    # fact sheet for the synthesizer
+python3 scripts/decision_summary.py engagement-<slug>/    # decision/coverage summaries for the report
+python3 scripts/build_report_model.py engagement-<slug>/  # deterministic findings/report-model.json
+python3 scripts/render_report.py engagement-<slug>/       # four report files (EN/PT-BR MD+HTML)
+python3 scripts/verify_report.py engagement-<slug>/report/ --against-model engagement-<slug>/findings/report-model.json
 python3 scripts/check_report_parity.py engagement-<slug>/report/  # must print OK
+python3 scripts/decompile_coverage.py <decompiled-src-dir> engagement-<slug>/  # jadx failure-rate coverage
 python3 scripts/cvss31.py "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"  # 9.8 (critical)
 ```
 
-CI (`.github/workflows/ci.yml`) runs every runtime script's `--self-test` — validator, frontmatter lint + installer, orchestrator, preflight, report parity (including the checked-in golden fixture), taint engine, the RASP pre-pass, the race pre-pass + probe, the native ELF inventory + Ghidra exporter, and the SDK inventory — and then performs five installed-bundle verifications: the base bundle, base + RASP, base + race-condition-scan, base + native-lib-recon, and base + sdk-audit. Real engagements are gitignored and are not checked in CI.
+CI (`.github/workflows/ci.yml`) runs every runtime script's `--self-test` — validator, frontmatter lint + installer, orchestrator, decision summary, report model/render/verify/parity, evidence helper, prompt builder, narrative batches, decompile coverage, preflight, taint engine, the RASP pre-pass, the race pre-pass + probe, the native ELF/Mach-O inventory + Ghidra exporter, and the SDK inventory — plus `tests/test_regressions.py`, and then performs five installed-bundle verifications: the base bundle, base + RASP, base + race-condition-scan, base + native-lib-recon, and base + sdk-audit. Real engagements are gitignored and are not checked in CI.
 
 ## Usage
 
@@ -546,14 +554,15 @@ A checked-in golden fixture shows the actual report output without running an au
 - [English Markdown](tests/fixtures/golden-report/final-report.en.md) · [Portuguese Markdown](tests/fixtures/golden-report/final-report.pt-BR.md)
 - [What the fixture pins](tests/fixtures/golden-report/README.md)
 
-The HTML is fully self-contained: download it and open it locally; no server, network or JavaScript is needed. It is also what makes the report printable/PDF-safe.
+The HTML is fully self-contained and opens locally with no server or network. A small inline script only filters the findings table; everything is readable and printable without JavaScript. It is also what makes the report printable/PDF-safe.
 
 **Output** (in `engagement-<slug>/`):
 
 - `scope.md`, `preflight.json`, `target-profile.md` — authorization/coverage record, stack/tool routing, attack-surface map.
-- `findings/findings.jsonl`, `findings/by-agent/<agent-id>.jsonl`, `findings/taint.jsonl` — merged findings (from per-agent files), per-specialist outputs and deterministic taint/Hermes traces.
+- `findings/findings.jsonl`, `findings/by-agent/<agent-id>.jsonl`, `findings/taint.jsonl`, `findings/history.jsonl` — merged findings (from per-agent files), per-specialist outputs, taint/Hermes traces and decision history.
+- `findings/decision-summary.json`, `findings/coverage-summary.json`, `findings/report-model.json`, `findings/decompile-coverage.json` — deterministic decision/coverage/report-model summaries and decompiler failure coverage.
 - `exploitation/<id>.md` + `*.prosecutor.json` / `*.skeptic-*.json` — panel transcript and machine-readable verdicts.
-- `report/final-report.{en,pt-BR}.{html,md}` — the deliverable. The HTML is navigable: `#f-<finding_id>` anchors, cross-links from the summary/top-3/plan/coverage table, severity-colored cards, open Confirmed/Potential cards with explicit preconditions and exploit steps, CWE + CVSS 3.1 per finding, zero JavaScript.
+- `report/final-report.{en,pt-BR}.{html,md}` + optional `report/narrative/*.json` — the deliverable. The HTML is navigable and filterable: dashboard, `#f-<finding_id>` anchors, cross-links from the summary/top-3/plan/coverage table, attribution split, divergences, coverage gaps, severity-colored cards, open Confirmed/Potential cards with locations, panel votes, explicit exploit steps, fix/retest criteria and CWE + CVSS 3.1 per finding. Only a small inline filter script is used; no external JS is loaded.
 
 `engagement-*/` is gitignored — never commit one.
 

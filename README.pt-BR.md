@@ -27,7 +27,7 @@ Cobre manifest/plist/entitlements de Android e iOS, armazenamento local e cripto
 ## Pipeline em resumo
 
 <p align="center">
-  <img src="assets/pipeline.svg" alt="Pipeline em resumo: Step 0 autorização, Fase 1 recon, Fase 1b preflight determinístico, Fase 2 especialistas estáticos, Fase 3 confirmação dinâmica opcional, Fase 4 painel adversarial, Fase 5 síntese do relatório" width="1000" />
+  <img src="assets/pipeline.svg" alt="Pipeline em resumo: Step 0 autorização, Fase 1 recon, Fase 1b preflight determinístico, Fase 2 especialistas estáticos, Fase 3 confirmação dinâmica opcional, Fase 4 painel adversarial, Fase 5 modelo/render determinístico do relatório (+ narrativas opcionais)" width="1000" />
 </p>
 
 O marcador azul é o portão humano de autorização; o verde-água marca scripts determinísticos e o laranja marca agentes LLM. A tabela completa de fases/responsáveis está em [Arquitetura](#arquitetura).
@@ -58,7 +58,8 @@ Este é um fork endurecido e reestruturado de [`harshdhamaniya/mobile-security-s
 - **Pré-passo de taint determinístico** — `taint_engine.py` combina Semgrep, FlowDroid e um caminho Hermes/React Native. [Detalhes](#arquitetura).
 - **Preflight da Fase 1b + playbooks de framework** — fingerprint de stack, roteamento REQUIRED/RECOMMENDED/N/A e ordem de leitura por stack. [Detalhes](#requisitos-instale-antes-de-rodar).
 - **Vereditos estruturados do painel** — JSON do promotor/céticos agregado por primazia de evidência, não por contagem de votos. [Detalhes](#por-que-o-painel-adversarial).
-- **Relatórios bilíngues, com paridade e navegáveis** — HTML + Markdown em EN/PT-BR com âncoras por achado, hierarquia de severidade, cards abertos, passos de exploração explícitos e gate de paridade. [Exemplo](#exemplo-de-entregável).
+- **Pipeline determinístico de relatório** — `build_report_model.py` -> `render_report.py` -> `verify_report.py` + `check_report_parity.py`: HTML + Markdown em EN/PT-BR com âncoras por achado, dashboard, filtros, separação por atribuição, divergências, lacunas de cobertura, cards acionáveis, passos de exploração explícitos e gates de modelo/paridade. [Exemplo](#exemplo-de-entregável).
+- **Painel e coleta endurecidos** — arquivos de achado por agente + `collect` atômico, `skeptic-write` validado, gate do painel no `decide`, `reopen`/`revise` com histórico e fingerprint do painel, semântica de severidade para falsos positivos, atribuição de módulos embarcados e cobertura de falha do decompilador.
 - **Bundle complementar de scan de bypass de RASP** — um bundle focado em viabilidade de bypass de root/Frida/tamper/pinning. [Detalhes](#bundle-complementar-scan-de-bypass-de-rasp).
 - **Bundle complementar de scan de condições de corrida** — candidatos determinísticos de concorrência mais um replay concorrente limitado e opt-in. [Detalhes](#bundle-complementar-scan-de-condições-de-corrida).
 - **Bundle complementar de recon de bibliotecas nativas** — inventário ELF, hardening, JNI/fingerprint de vendor e RE direcionado. [Detalhes](#bundle-complementar-recon-de-bibliotecas-nativas).
@@ -159,9 +160,9 @@ Veja [`examples/rasp-bypass-scan-walkthrough.md`](examples/rasp-bypass-scan-walk
 
 ### Bundle complementar: scan de condições de corrida
 
-`skills/race-condition-scan/` transforma a única linha sobre race conditions em `advanced-attacks.md` Parte F em um fluxo testável. Um pré-passo determinístico (`race_scan.py`, 17 regras) encontra os formatos — endpoint mutante sem idempotência, handler de submit sem guarda, escrita não atômica em prefs/DB, tempestade de refresh de token, conflito de sync offline, TOCTOU de arquivo/provider, gate de segurança assíncrono que falha aberto, ordem do callback biométrico — e o `business-logic-auditor` produz **um achado por fluxo**, não um por grep.
+`skills/race-condition-scan/` transforma a única linha sobre race conditions em `advanced-attacks.md` Parte F em um fluxo testável. Um pré-passo determinístico (`race_scan.py`, 21 regras incl. JS/TS RCE-18..21) encontra os formatos — endpoint mutante sem idempotência, handler de submit sem guarda, escrita não atômica em prefs/DB, tempestade de refresh de token, conflito de sync offline, TOCTOU de arquivo/provider, gate de segurança assíncrono que falha aberto, ordem do callback biométrico — e o `business-logic-auditor` produz **um achado por fluxo**, não um por grep.
 
-O bundle divide a classe em três camadas: autoritativa no servidor (`RCE-01..05`), local no cliente (`RCE-06..13`) e corrida contra um controle (`RCE-14..17`). A camada 1 só pode ser confirmada reenviando o tráfego do próprio usuário, então o bundle traz um probe limitado e dry-run por padrão:
+O bundle divide a classe em três camadas: autoritativa no servidor (`RCE-01..05`), local no cliente (`RCE-06..13`, mais regras JS de storage/submit `RCE-18/20/21`) e corrida contra um controle (`RCE-14..17`, mais gate assíncrono JS `RCE-19`). JS decompilado de React Native/Hermes pode ser passado com `--js-target`; visibilidade das camadas (`react-native-hermes`, `flutter`, `il2cpp`, `native`) e camadas invisíveis são registradas em `race-candidates.meta.json`. A camada 1 só pode ser confirmada reenviando o tráfego do próprio usuário, então o bundle traz um probe limitado e dry-run por padrão:
 
 ```bash
 python3 scripts/install.py --target opencode --skill mobile-analysis-skill --skill race-condition-scan
@@ -171,18 +172,18 @@ python3 skills/race-condition-scan/scripts/race_scan.py <decompiled-dir|apk|ipa>
     --engagement engagement-<slug>/ --platform auto
 ```
 
-O probe **se recusa a disparar** se o host da API não estiver na linha `- In scope:` do engagement (`orchestrate.py authorize ... --in-scope "staging API api.staging.example.com, conta de teste própria"`), limita a execução a 64 requisições e para de imediato em 429/403/503. Sem essa autorização, o achado da camada 1 continua `potential` com um plano de replay exato. Um 2xx não é double-spend: o efeito colateral precisa se repetir, e só o painel da Fase 4 pode marcá-lo como `confirmed`. Detalhes: [`SKILL.md`](skills/race-condition-scan/SKILL.md), [`concurrency-race.md`](skills/race-condition-scan/references/concurrency-race.md) e [`finding-guide.md`](skills/race-condition-scan/references/finding-guide.md).
+O probe **se recusa a disparar** se o host da API não casar com a allow-list normalizada do engagement (prefira `- In scope hosts: api.example.com, *.example.com`; `- In scope:` em texto livre é fallback e `- Out of scope:` sempre prevalece), limita a execução a 64 requisições e para de imediato em 429/403/503. Sem essa autorização, o achado da camada 1 continua `potential` com um plano de replay exato. Um 2xx não é double-spend: o efeito colateral precisa se repetir, e só o painel da Fase 4 pode marcá-lo como `confirmed`. Detalhes: [`SKILL.md`](skills/race-condition-scan/SKILL.md), [`concurrency-race.md`](skills/race-condition-scan/references/concurrency-race.md) e [`finding-guide.md`](skills/race-condition-scan/references/finding-guide.md).
 
 ### Bundle complementar: recon de bibliotecas nativas
 
-`skills/native-lib-recon/` cobre a classe de artefato que o pipeline base só menciona de passagem: o `.so`. Ele inventaria cada biblioteca ELF (soname, sha256, ABI, dedupe entre ABIs), registra hardening (NX, RELRO, BIND_NOW, canary, FORTIFY), a superfície JNI/símbolos exportados, strings priorizadas (build paths, toolchain, versões, domínios, licenças) e fingerprints de vendor/stack (Flutter, Unity IL2CPP, RN/Hermes, Xamarin, OpenSSL/BoringSSL, SQLCipher, FFmpeg, SDKs de ads/atribuição/pagamento, packers). O parser é stdlib, então o inventário funciona sem ferramenta extra.
+`skills/native-lib-recon/` cobre a classe de artefato que o pipeline base só menciona de passagem: o `.so`. Ele inventaria cada biblioteca ELF e binário Mach-O/universal (soname, sha256, arch/ABI, dedupe entre ABIs), registra hardening (NX, RELRO, BIND_NOW, canary, FORTIFY; PIE/code-signature/encriptação para Mach-O), sinais de load-order (RPATH/RUNPATH relativo/gravável, BIND_NOW/RELRO ausente, DT_NEEDED inesperado), a superfície JNI/símbolos exportados com call sites/registro opcionais via `--code-dir`, strings priorizadas (build paths, toolchain, versões, domínios, licenças) e fingerprints de vendor/stack (Flutter, Unity IL2CPP, RN/Hermes, Xamarin, OpenSSL/BoringSSL, SQLCipher, FFmpeg, SDKs de ads/atribuição/pagamento, packers). O parser é stdlib, então o inventário funciona sem ferramenta extra.
 
 ```bash
 python3 scripts/install.py --target opencode --skill mobile-analysis-skill --skill native-lib-recon
 python3 skills/native-lib-recon/scripts/elf_fingerprint.py --self-test
 python3 skills/native-lib-recon/scripts/ghidra_export.py --self-test
 python3 skills/native-lib-recon/scripts/elf_fingerprint.py <apk|aab|ipa|decompiled-dir> \
-    --engagement engagement-<slug>/ --min-confidence low
+    --engagement engagement-<slug>/ --min-confidence low [--code-dir <decompiled-dir>]
 ```
 
 Fingerprints e risk tags são **candidatos com evidência**, nunca achados. O papel do bundle é responder "quem escreveu isto, que superfície ele adiciona e vale a pena fazer engenharia reversa" antes de alguém gastar tempo no Ghidra. Bibliotecas empacotadas (Jiagu, Bangcle, Legu, NetEase, SecurityGuard) são reportadas como bloqueadas com a família do protetor; nada de unpacking. A descompilação de funções selecionadas é opt-in e limitada:
@@ -196,13 +197,13 @@ Ghidra ausente é registrado como cobertura degradada, nunca como "nenhum achado
 
 ### Bundle complementar: auditoria de SDKs
 
-`skills/sdk-audit/` audita os SDKs de terceiros dentro do app, não apenas o app. Ele monta uma **atribuição composta** por SDK — package roots e descritores DEX, componentes do manifesto mesclado e provider authorities, permissões, assets, libs nativas, versões em `META-INF` e domínios de endpoint — com confiança e o artefato exato, e limita evidência indireta (R8 renomeia pacotes) a no máximo medium sem um artefato forte. Depois avalia as cinco camadas: integração, comportamento em runtime, supply chain, privacidade/compliance e atribuição.
+`skills/sdk-audit/` audita os SDKs de terceiros dentro do app, não apenas o app. Ele monta uma **atribuição composta** por SDK — package roots e descritores DEX, componentes do manifesto mesclado e provider authorities, permissões, assets, libs nativas, versões em `META-INF` e domínios de endpoint — com confiança e o artefato exato, e limita evidência indireta (R8 renomeia pacotes) a no máximo medium sem um artefato forte. Também registra superfícies estáticas de init por SDK (`init_surface`: providers/initializers/receivers/services/application, `runs_at_app_start`), faz parse de `PrivacyInfo.xcprivacy`, mapeia permissões do manifest para notas de compliance, limita domínios de infraestrutura compartilhada sem segundo artefato e pode emitir SBOM CycloneDX (`--sbom`) com hook OSV opcional offline/remote (`--osv`). Depois avalia as cinco camadas: integração, comportamento em runtime, supply chain, privacidade/compliance e atribuição.
 
 ```bash
 python3 scripts/install.py --target opencode --skill mobile-analysis-skill --skill sdk-audit
 python3 skills/sdk-audit/scripts/sdk_inventory.py --self-test
 python3 skills/sdk-audit/scripts/sdk_inventory.py <apk|aab|ipa|decompiled-dir> \
-    --engagement engagement-<slug>/ --min-confidence low
+    --engagement engagement-<slug>/ --min-confidence low [--sbom out.cdx.json] [--osv --osv-mode offline]
 ```
 
 O inventário é determinístico e stdlib-only. Comportamento (identificadores, localização, contatos, apps instalados, clipboard, endpoints) é atribuído em runtime pelo `dynamic-runtime-verifier` com stack traces, incluindo a **ordem consentimento/ATT**; um hook que não dispara nunca é tratado como ausência. A saída de compliance (Play Data Safety, privacy manifest da Apple, TCF, ATT, LGPD/GDPR/COPPA) é um relatório técnico de lacunas, não aconselhamento jurídico, e uma atribuição de baixa confiança nunca pode carregar CVE. Compõe com o `native-lib-recon` para a camada binária. Detalhes: [`SKILL.md`](skills/sdk-audit/SKILL.md), [`sdk-audit.md`](skills/sdk-audit/references/sdk-audit.md), [`behaviour-playbook.md`](skills/sdk-audit/references/behaviour-playbook.md), [`compliance-playbook.md`](skills/sdk-audit/references/compliance-playbook.md) e [`finding-guide.md`](skills/sdk-audit/references/finding-guide.md).
@@ -281,7 +282,7 @@ Esta skill não. Todo achado que importa passa pelo `exploit-verifier-prosecutor
 | **Fase 2** | Especialistas estáticos, em paralelo, roteados pela Fase 1b | o subconjunto aplicável dos 13 |
 | **Fase 3** | Confirmação dinâmica (só se houver dispositivo/MCP disponível) | `dynamic-runtime-verifier` |
 | **Fase 4** | Painel adversarial de exploração | promotor + 2–3 céticos, conduzidos por `orchestrate.py` |
-| **Fase 5** | Síntese do relatório | `report-synthesizer` |
+| **Fase 5** | Modelo + render determinísticos do relatório, lotes de narrativa opcionais | `build_report_model.py` + `render_report.py` (+ narrativas do `report-synthesizer`) |
 
 O LLM ainda cria os subagentes (só um harness vivo consegue fazer isso). Tudo o que *pode* ser determinístico é empurrado para scripts, para ser reproduzível e não poder ser pulado por um orquestrador desatento.
 
@@ -326,12 +327,16 @@ Especialistas nunca acrescentam ao `findings.jsonl` compartilhado em paralelo: c
 
 O preflight também detecta módulos embarcados/secundários (módulos de feature do AAB, bundles RN/Hermes/JS secundários, apps ou raízes web em `assets/`, extensões iOS) e os grava em `preflight.json` e `target-profile.md`. Depois do recon o orquestrador pergunta ao usuário se achados de cada módulo contam como achados do artefato ou são reportados separadamente, registra a decisão em `scope.md`, e os achados carregam o campo estruturado `attribution: {owner, module, package, version, source}` (issue #67); o relatório agrupa e rotula achados first-party vs de módulo embarcado e declara a decisão de escopo.
 
+A cobertura de falha do decompilador é registrada com `scripts/decompile_coverage.py <decompiled-src-dir> engagement-<slug>/`; classes citadas com métodos pulados recebem `W-DECOMPILE`, badge no relatório e fallback limitado jadx/smali (issue #83).
+
+Pre-passes de bundles complementares são registrados com `orchestrate.py phase <engagement> prepass:<bundle> --by scripts/<script>.py --meta <meta.json>`; `coverage-summary.json`/a atestação do relatório mostram `input_mode`, contagens e warnings, e `validate --coverage` acusa pre-passes ausentes ou obsoletos de bundles declarados (issue #68).
+
 Achados terminais não ficam travados para sempre: `reopen` move um de volta para `under-review` (limpando `final_severity`/`final_rating_reason`) para permitir nova decisão com um cético tardio ou premissa corrigida, e `revise` altera `final_severity`/`final_rating_reason` com motivo explícito. Toda transição (decide/shortcut/under-review/reopen/revise) é acrescentada a `findings/history.jsonl`. O `decide` guarda um `panel_fingerprint` (sha256 + mtime dos JSONs de promotor/céticos); se algum arquivo de veredito mudar depois, `validate` falha e exige reopen + nova decisão. `severity_initial` nunca é modificado.
 
 Dois gates mantêm um engagement honesto sobre o que realmente rodou (issue #13):
 
-- `phase` acrescenta a `findings/phases.jsonl`, o ledger de cobertura. Registre cada fase ao terminar (`recon-triage --by mobile-recon-triage`, `preflight --by scripts/preflight.py`, `taint-prepass --by scripts/taint_engine.py`, uma entrada `specialists --by <agent-id>` por especialista REQUIRED, `dynamic --by dynamic-runtime-verifier`). O `decide`/`shortcut` registra `panel --by orchestrator` automaticamente só quando todo achado está terminal com painel válido (ou shortcut low/info registrado) e `next` não tem nada pendente; `phase panel --done` recusa caso contrário. `panel-status [--json]` inventaria cada achado como `pending`/`valid`/`invalid`/`shortcut`/`merged`. Registre `report --by orchestrator` depois que o sintetizador retornar.
-- `validate --coverage` falha um engagement `full-audit` cujo ledger não tenha Fase 1/1b/taint-prepass, qualquer especialista REQUIRED da tabela de roteamento de `preflight.json`, a linha `panel` da Fase 4, ou (quando já existem arquivos de relatório) a linha `report` da Fase 5 — e também falha enquanto houver candidato pendente ou painel terminal inválido. Uma linha `report` ausente é apenas um aviso antes de o sintetizador produzir os arquivos. Também avisa sobre achados escritos pelo orquestrador, preflights `--allow-missing` e fases dinâmicas não registradas. `decision_summary.py` renderiza o mesmo ledger em `findings/coverage-summary.json`, que o relatório mostra como uma tabela de **atestação de cobertura** por fase (`done` / `missing` / `skipped-declined` / `degraded`), idêntica nos dois idiomas e verificada por `check_report_parity.py`.
+- `phase` acrescenta a `findings/phases.jsonl`, o ledger de cobertura. Registre cada fase ao terminar (`recon-triage --by mobile-recon-triage`, `preflight --by scripts/preflight.py`, `taint-prepass --by scripts/taint_engine.py`, uma entrada `specialists --by <agent-id>` por especialista REQUIRED, `dynamic --by dynamic-runtime-verifier`). O `decide`/`shortcut` registra `panel --by orchestrator` automaticamente só quando todo achado está terminal com painel válido (ou shortcut low/info registrado) e `next` não tem nada pendente; `phase panel --done` recusa caso contrário. `panel-status [--json]` inventaria cada achado como `pending`/`valid`/`invalid`/`shortcut`/`merged`. Registre `report --by orchestrator` só depois que `render_report.py` + `verify_report.py` passarem (o gate de `phase report --done` recusa relatório que não casa com `report-model.json`).
+- `validate --coverage` falha um engagement `full-audit` cujo ledger não tenha Fase 1/1b/taint-prepass, qualquer especialista REQUIRED da tabela de roteamento de `preflight.json`, a linha `panel` da Fase 4, ou (quando já existem arquivos de relatório) a linha `report` da Fase 5 — e também falha enquanto houver candidato pendente ou painel terminal inválido. Uma linha `report` ausente é apenas um aviso antes de o relatório ser renderizado. Também avisa sobre achados escritos pelo orquestrador, preflights `--allow-missing` e fases dinâmicas não registradas. `decision_summary.py` renderiza o mesmo ledger em `findings/coverage-summary.json`, que o relatório mostra como uma tabela de **atestação de cobertura** por fase (`done` / `missing` / `skipped-declined` / `degraded`), idêntica nos dois idiomas e verificada por `check_report_parity.py`.
 
 `under-review` também roda `dedup` automaticamente quando o ledger não tem entrada de dedup, então o painel nunca começa com achados não deduplicados.
 
@@ -376,13 +381,13 @@ Ele escreve traces reproduzíveis em `findings/taint.jsonl` (cada um com id de r
 | [`resilience-anti-tamper-auditor`](agents/resilience-anti-tamper-auditor.md) | 2/3 | [`advanced-attacks.md`](skills/mobile-analysis-skill/references/advanced-attacks.md) Parte C (ADV-60..72) |
 | [`network-backend-auditor`](agents/network-backend-auditor.md) | 2 | [`advanced-attacks.md`](skills/mobile-analysis-skill/references/advanced-attacks.md) Parte D (ADV-80..90) |
 | [`supply-chain-framework-auditor`](agents/supply-chain-framework-auditor.md) | 2 | [`advanced-attacks.md`](skills/mobile-analysis-skill/references/advanced-attacks.md) Parte E (ADV-100..110) |
-| [`business-logic-auditor`](agents/business-logic-auditor.md) | 2 | [`advanced-attacks.md`](skills/mobile-analysis-skill/references/advanced-attacks.md) Parte F (+ [`concurrency-race.md`](skills/race-condition-scan/references/concurrency-race.md) RCE-01..17 do bundle, quando instalado) |
+| [`business-logic-auditor`](agents/business-logic-auditor.md) | 2 | [`advanced-attacks.md`](skills/mobile-analysis-skill/references/advanced-attacks.md) Parte F (+ [`concurrency-race.md`](skills/race-condition-scan/references/concurrency-race.md) RCE-01..21 do bundle, quando instalado) |
 | [`dynamic-runtime-verifier`](agents/dynamic-runtime-verifier.md) | 3 | [`advanced-attacks.md`](skills/mobile-analysis-skill/references/advanced-attacks.md) Parte G + passos de confirmação dinâmica de cada documento |
 | [`exploit-verifier-prosecutor`](agents/exploit-verifier-prosecutor.md) | 4 | [`severity-rating.md`](skills/mobile-analysis-skill/references/severity-rating.md) |
 | [`exploitability-skeptic`](agents/exploitability-skeptic.md) | 4 | [`severity-rating.md`](skills/mobile-analysis-skill/references/severity-rating.md) |
-| [`report-synthesizer`](agents/report-synthesizer.md) | 5 | [`report-template.md`](skills/mobile-analysis-skill/references/report-template.md) + [`report-template.html`](skills/mobile-analysis-skill/references/report-template.html) — âncoras, ranking por severidade, cards abertos com passos de exploração explícitos; [`report-i18n.md`](skills/mobile-analysis-skill/references/report-i18n.md) mantém EN/PT-BR em lockstep |
+| [`report-synthesizer`](agents/report-synthesizer.md) | 5 | Escritor opcional de narrativas (`report/narrative/<id>.json`) + orquestração de render/paridade; o renderer determinístico consome [`report-model.json`](scripts/build_report_model.py) e os blocos/labels em [`report-template.md`](skills/mobile-analysis-skill/references/report-template.md), [`report-template.html`](skills/mobile-analysis-skill/references/report-template.html) e [`report-i18n.md`](skills/mobile-analysis-skill/references/report-i18n.md) |
 
-Todo agente especialista recebe `Read, Grep, Glob, Bash, Write`: o suficiente para decompilar, fazer grep e instrumentar, nunca `Edit` irrestrito no código do alvo. O promotor, os céticos e o sintetizador de relatório são deliberadamente limitados a `Read`/`Grep`/`Glob`/`Write` apenas (sem `Bash`). Eles julgam a partir de evidências que os especialistas já reuniram em vez de gerar novas evidências unilateralmente; se precisarem de mais, dizem isso e o orquestrador volta a um especialista. O entregável HTML do sintetizador é navegável e seguro para impressão sem dispositivo ou rede: âncoras por achado, cross-links, hierarquia de severidade e os passos de exploração provados pelo painel vêm todos de dados que o pipeline já registrou — nenhum script, CDN ou fonte externa está envolvido.
+Todo agente especialista recebe `Read, Grep, Glob, Bash, Write`: o suficiente para decompilar, fazer grep e instrumentar, nunca `Edit` irrestrito no código do alvo. O promotor, os céticos e o sintetizador de relatório são deliberadamente limitados a `Read`/`Grep`/`Glob`/`Write` apenas (sem `Bash`). Eles julgam a partir de evidências que os especialistas já reuniram em vez de gerar novas evidências unilateralmente; se precisarem de mais, dizem isso e o orquestrador volta a um especialista. O entregável HTML do renderer determinístico é navegável, filtrável e seguro para impressão offline: âncoras por achado, cross-links, dashboard, hierarquia de severidade e os passos de exploração provados pelo painel vêm todos de dados que o pipeline já registrou. Um pequeno script inline apenas filtra a tabela de achados; o relatório continua usável com JavaScript desabilitado, e nenhum CDN, fonte externa ou script externo é carregado.
 
 ## Layout do repositório
 
@@ -397,7 +402,7 @@ mobile-analysis-skill/
 │   └── marketplace.json                   # Claude Code marketplace entry
 ├── opencode.jsonc                         # opencode config: points at skills/
 ├── .opencode/agents/                      # 18 agents in opencode format (generated)
-├── .github/workflows/ci.yml               # 12 script self-tests + 5 installed-bundle verifications
+├── .github/workflows/ci.yml               # todos os self-tests + tests/test_regressions.py + 5 verificações de bundle instalado
 ├── agents/                                # 18 subagent definitions (canonical, Claude Code format)
 ├── assets/
 │   ├── hero.svg
@@ -417,7 +422,7 @@ mobile-analysis-skill/
 │   │       ├── framework-playbooks.md     # per-stack addenda: Hermes, Flutter, assets/www, IL2CPP
 │   │       ├── finding-schema.md          # the JSON shape every agent writes
 │   │       ├── severity-rating.md         # the adversarial confirmation decision rule
-│   │       ├── report-template.md / .html # report skeletons (EN + PT-BR; anchored, print-safe)
+│   │       ├── report-template.md / .html # blocos/skeletons consumidos por render_report.py (EN + PT-BR; âncoras, print-safe)
 │   │       └── report-i18n.md             # EN / PT-BR labels, enum translations, glossary
 │   ├── rasp-bypass-scan/
 │       ├── SKILL.md                       # targeted RASP-bypass entry point
@@ -431,11 +436,11 @@ mobile-analysis-skill/
 │   ├── race-condition-scan/
 │       ├── SKILL.md                       # targeted concurrency/race entry point
 │       ├── references/
-│       │   ├── concurrency-race.md        # RCE-01..17 by tier -> confirmation -> refutation
+│       │   ├── concurrency-race.md        # RCE-01..21 por tier -> confirmação -> refutação
 │       │   └── finding-guide.md           # one finding per flow, IDs, severity, evidence
 │       └── scripts/
 │           ├── race_scan.py               # deterministic candidate pre-pass
-│           ├── race_scan_rules.json       # 17 concurrency rules
+│           ├── race_scan_rules.json       # 21 regras de concorrência (incl. JS/TS RCE-18..21)
 │           └── race_probe.py              # bounded, dry-run-first concurrent replay
 │   ├── native-lib-recon/
 │       ├── SKILL.md                       # targeted native-library entry point
@@ -444,7 +449,7 @@ mobile-analysis-skill/
 │       │   ├── stack-playbooks.md         # Flutter/Unity/RN/Xamarin/C++/packed decision tree
 │       │   └── finding-guide.md           # one finding per library per problem class
 │       └── scripts/
-│           ├── elf_fingerprint.py         # stdlib ELF inventory/fingerprint pre-pass
+│           ├── elf_fingerprint.py         # inventário stdlib ELF/Mach-O, load-order e call-sites JNI
 │           ├── elf_rules.json             # 25 fingerprints + 9 risk signals
 │           └── ghidra_export.py           # opt-in selected-function Ghidra export
 │   └── sdk-audit/
@@ -463,7 +468,7 @@ mobile-analysis-skill/
 │   ├── taint_engine.py                    # Semgrep / FlowDroid / Hermes taint pre-pass
 │   ├── validate_findings.py               # findings.jsonl contract check (warns only)
 │   ├── cvss31.py                          # CVSS 3.1 base score from a finding's vector
-│   ├── decision_summary.py                # writes findings/decision-summary.json (+ distinct/merged counts) for the synthesizer
+│   ├── decision_summary.py                # writes findings/decision-summary.json (+ distinct/merged counts) for the report pipeline
 │   ├── build_report_model.py              # findings/report-model.json determinístico (contagens, transcripts, flags, frescor; issue #62)
 │   ├── make_evidence.py                   # excerpt determinístico de source_ref + manifesto SHA-256 (issue #65)
 │   ├── decompile_coverage.py              # taxa de falha do jadx + pacotes afetados (issue #83)
@@ -478,9 +483,10 @@ mobile-analysis-skill/
 │   ├── sample-walkthrough.md              # one finding traced through the whole pipeline, narrated
 │   ├── prompts.md                         # copy-paste prompt library for every use case
 │   └── rasp-bypass-scan-walkthrough.md    # reproducible RASP-bypass validation run
-└── tests/                                 # local-only training APKs + checked-in test fixtures
-    ├── apk/vulnbank3.apk                  # NOT committed (*.apk is gitignored); see Credits
-    └── fixtures/golden-report/            # EN/PT-BR golden report used by the parity self-test
+└── tests/                                 # APKs locais de treinamento + fixtures + suíte de regressão
+    ├── apk/vulnbank3.apk                  # NÃO commitado (*.apk é gitignored); veja Créditos
+    ├── test_regressions.py                # suíte offline de regressão do hardening de painel/relatório
+    └── fixtures/golden-report/            # relatório golden EN/PT-BR usado pelo self-test de paridade
 ```
 
 `agents/*.md` é a única fonte de verdade para os 18 especialistas. `.opencode/agents/*.md` é gerado a partir dele por `scripts/sync_opencode_agents.py` (rode depois de editar um agente; `--check` falha se as cópias geradas divergirem). Nunca edite as cópias geradas à mão. Detalhes para contribuidores estão em [`CONTRIBUTING.md`](CONTRIBUTING.md).
@@ -495,12 +501,16 @@ python3 scripts/validate_findings.py engagement-<slug>/ --fix-paths  # normalize
 python3 scripts/validate_findings.py --self-test          # check the validator itself
 python3 scripts/orchestrate.py status engagement-<slug>/  # pipeline state
 python3 scripts/orchestrate.py validate engagement-<slug>/ # panel invariants
-python3 scripts/decision_summary.py engagement-<slug>/    # fact sheet for the synthesizer
-python3 scripts/check_report_parity.py engagement-<slug>/report/  # must print OK
+python3 scripts/decision_summary.py engagement-<slug>/    # resumos de decisão/cobertura para o relatório
+python3 scripts/build_report_model.py engagement-<slug>/  # findings/report-model.json determinístico
+python3 scripts/render_report.py engagement-<slug>/       # quatro arquivos de relatório (EN/PT-BR MD+HTML)
+python3 scripts/verify_report.py engagement-<slug>/report/ --against-model engagement-<slug>/findings/report-model.json
+python3 scripts/check_report_parity.py engagement-<slug>/report/  # precisa imprimir OK
+python3 scripts/decompile_coverage.py <decompiled-src-dir> engagement-<slug>/  # cobertura de falha do jadx
 python3 scripts/cvss31.py "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"  # 9.8 (critical)
 ```
 
-O CI (`.github/workflows/ci.yml`) roda o `--self-test` de cada script de runtime — validador, lint de frontmatter + instalador, orquestrador, preflight, paridade de relatório (incluindo a fixture golden versionada), motor de taint, o pré-passo de RASP, o pré-passo de corrida + probe, o inventário ELF + exportador Ghidra e o inventário de SDKs — e depois faz cinco verificações de bundle instalado: o bundle base, base + RASP, base + race-condition-scan, base + native-lib-recon e base + sdk-audit. Engagements reais são gitignored e não entram no CI.
+O CI (`.github/workflows/ci.yml`) roda o `--self-test` de cada script de runtime — validador, lint de frontmatter + instalador, orquestrador, decision summary, report model/render/verify/parity, helper de evidência, prompt builder, lotes de narrativa, decompile coverage, preflight, motor de taint, o pré-passo de RASP, o pré-passo de corrida + probe, o inventário ELF/Mach-O + exportador Ghidra e o inventário de SDKs — mais `tests/test_regressions.py`, e depois faz cinco verificações de bundle instalado: o bundle base, base + RASP, base + race-condition-scan, base + native-lib-recon e base + sdk-audit. Engagements reais são gitignored e não entram no CI.
 
 ## Uso
 
@@ -544,14 +554,15 @@ Uma fixture golden versionada mostra a saída real do relatório sem rodar uma a
 - [Markdown em inglês](tests/fixtures/golden-report/final-report.en.md) · [Markdown em português](tests/fixtures/golden-report/final-report.pt-BR.md)
 - [O que a fixture fixa](tests/fixtures/golden-report/README.md)
 
-O HTML é totalmente autocontido: baixe e abra localmente; nenhum servidor, rede ou JavaScript é necessário. É também o que torna o relatório imprimível/seguro para PDF.
+O HTML é totalmente autocontido e abre localmente sem servidor nem rede. Um pequeno script inline apenas filtra a tabela de achados; tudo é legível e imprimível sem JavaScript. É também o que torna o relatório imprimível/seguro para PDF.
 
 **Saída** (em `engagement-<slug>/`):
 
 - `scope.md`, `preflight.json`, `target-profile.md` — registro de autorização/cobertura, roteamento de stack/ferramentas, mapa da superfície de ataque.
-- `findings/findings.jsonl`, `findings/by-agent/<agent-id>.jsonl`, `findings/taint.jsonl` — achados mesclados (a partir dos arquivos por agente), saídas por especialista e traces determinísticos de taint/Hermes.
+- `findings/findings.jsonl`, `findings/by-agent/<agent-id>.jsonl`, `findings/taint.jsonl`, `findings/history.jsonl` — achados mesclados (a partir dos arquivos por agente), saídas por especialista, traces de taint/Hermes e histórico de decisões.
+- `findings/decision-summary.json`, `findings/coverage-summary.json`, `findings/report-model.json`, `findings/decompile-coverage.json` — resumos determinísticos de decisão/cobertura/modelo de relatório e cobertura de falha do decompilador.
 - `exploitation/<id>.md` + `*.prosecutor.json` / `*.skeptic-*.json` — transcrição do painel e vereditos legíveis por máquina.
-- `report/final-report.{en,pt-BR}.{html,md}` — o entregável. O HTML é navegável: âncoras `#f-<finding_id>`, cross-links do resumo/top-3/plano/tabela de cobertura, cards coloridos por severidade, cards Confirmado/Potencial abertos com pré-condições e passos de exploração explícitos, CWE + CVSS 3.1 por achado, zero JavaScript.
+- `report/final-report.{en,pt-BR}.{html,md}` + opcionais `report/narrative/*.json` — o entregável. O HTML é navegável e filtrável: dashboard, âncoras `#f-<finding_id>`, cross-links do resumo/top-3/plano/tabela de cobertura, separação por atribuição, divergências, lacunas de cobertura, cards coloridos por severidade, cards Confirmado/Potencial abertos com localizações, votos do painel, passos de exploração explícitos, critérios de fix/reteste e CWE + CVSS 3.1 por achado. Só um pequeno script inline de filtro é usado; nenhum JS externo é carregado.
 
 `engagement-*/` é gitignored — nunca commite um.
 
