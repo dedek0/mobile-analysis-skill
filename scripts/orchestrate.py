@@ -34,18 +34,26 @@ Prosecutor writes ``exploitation/<id>.prosecutor.json``::
     {"finding_id": "AND-MAN-001", "proposed_severity": "high",
      "attacker_model": "physical", "static_unambiguous": false}
 
-Each skeptic writes ``exploitation/<id>.skeptic-<label>.json``::
+Skeptics return one verdict per invocation; the orchestrating session writes it
+with ``skeptic-write`` (validated, atomic, exclusive lock on the label) to
+``exploitation/<id>.skeptic-<label>.json``. Exact schema per verdict (issue #59):
 
-    {"finding_id": "AND-MAN-001", "label": "1",
-     "verdict": "stands", "well_evidenced": true, "closes_path": null,
+    stands:
+    {"finding_id": "AND-MAN-001", "label": "1", "verdict": "stands",
+     "closes_path": null,
      "checked": ["re-read PayActivity.kt ...", "checked targetSdk 33 ..."],
      "reason": "no defeating fact found"}
 
-``verdict`` is ``"refuted"`` or ``"stands"``. ``well_evidenced`` means the
-verdict cites a specific fact (code line / platform default / control) that
-genuinely breaks a step the prosecutor did not already address. ``closes_path``
-is meaningful only for a well-evidenced ``refuted`` (does it fully close the
-path, or only raise doubt?); it is ``null`` for ``stands``.
+    refuted:
+    {"finding_id": "AND-MAN-001", "label": "2", "verdict": "refuted",
+     "well_evidenced": true, "closes_path": true,
+     "checked": ["..."], "reason": "sanitizer is exact-match"}
+
+``stands`` omits ``well_evidenced`` and requires a non-empty ``checked`` list;
+``closes_path`` must be ``null``. ``refuted`` carries a boolean
+``well_evidenced`` (a specific fact that breaks a step the prosecutor did not
+address) and ``closes_path`` is a boolean only when well-evidenced (true fully
+closes the path, false only raises real doubt), otherwise ``null``.
 """
 
 from __future__ import annotations
@@ -55,6 +63,7 @@ import contextlib
 import io
 import json
 import re
+import shutil
 import sys
 import tempfile
 from datetime import date
@@ -627,12 +636,104 @@ def cmd_next(args: argparse.Namespace) -> int:
     return 0
 
 
+def _skeptic_label_from_path(path: Path, finding_id: str) -> str:
+    prefix = f"{finding_id}.skeptic-"
+    if path.name.startswith(prefix) and path.name.endswith(".json"):
+        return path.name[len(prefix):-len(".json")]
+    return path.stem.rsplit("-", 1)[-1]
+
+
+def normalize_skeptic_verdict(
+    path: Path, finding_id: str, data: object
+) -> tuple[dict | None, list[str], list[str]]:
+    """Validate and normalize a parsed skeptic verdict (issue #59).
+
+    Returns ``(normalized, problems, warnings)``. Trivial schema slips are
+    normalized with a warning (for example ``closes_path: false`` on ``stands``,
+    or the legacy ``well_evidenced`` key on ``stands``); genuinely contradictory
+    verdicts are still rejected.
+    """
+    problems: list[str] = []
+    warnings: list[str] = []
+    if not isinstance(data, dict):
+        return None, [f"{path}: expected a JSON object"], []
+
+    out = dict(data)
+    expected_label = _skeptic_label_from_path(path, finding_id)
+    label = out.get("label")
+    if label is None:
+        warnings.append(
+            f"{path}: missing label; normalized from filename to {expected_label!r}")
+        out["label"] = expected_label
+    elif not isinstance(label, str) or not label.strip():
+        problems.append(f"{path}: label must be a non-empty string")
+    elif label != expected_label:
+        problems.append(
+            f"{path}: label {label!r} does not match filename label {expected_label!r}")
+
+    if out.get("finding_id") != finding_id:
+        problems.append(
+            f"{path}: finding_id is {out.get('finding_id')!r}, expected {finding_id!r}")
+
+    verdict = out.get("verdict")
+    if verdict not in ("stands", "refuted"):
+        problems.append(f"{path}: verdict {verdict!r} is not 'stands' or 'refuted'")
+
+    well = out.get("well_evidenced")
+    closes = out.get("closes_path")
+    if "well_evidenced" in out and well is not None and not isinstance(well, bool):
+        problems.append(f"{path}: well_evidenced must be a boolean")
+    if closes is not None and not isinstance(closes, bool):
+        problems.append(f"{path}: closes_path must be true, false or null")
+
+    if verdict == "stands":
+        if "well_evidenced" in out and (well is None or isinstance(well, bool)):
+            warnings.append(
+                f"{path}: a 'stands' verdict must omit well_evidenced; normalized by ignoring it")
+            out.pop("well_evidenced", None)
+        if closes is True:
+            problems.append(f"{path}: a 'stands' verdict cannot claim closes_path=true")
+        elif closes is False and isinstance(closes, bool):
+            warnings.append(
+                f"{path}: a 'stands' verdict must leave closes_path null; normalized false -> null")
+            out["closes_path"] = None
+        elif closes is None:
+            out.setdefault("closes_path", None)
+        checked = out.get("checked")
+        if not isinstance(checked, list) or not any(
+            isinstance(item, str) and item.strip() for item in checked
+        ):
+            problems.append(f"{path}: a 'stands' verdict requires a non-empty checked list")
+    elif verdict == "refuted":
+        if "well_evidenced" not in out or well is None:
+            warnings.append(
+                f"{path}: refuted verdict missing well_evidenced; normalized to false")
+            out["well_evidenced"] = False
+            well = False
+        if closes is True and well is not True:
+            problems.append(
+                f"{path}: closes_path=true is only meaningful on a well-evidenced 'refuted' verdict")
+        elif closes is False and well is not True:
+            warnings.append(
+                f"{path}: closes_path on a non-well-evidenced 'refuted' verdict; "
+                "normalized false -> null")
+            out["closes_path"] = None
+        elif closes is None:
+            out.setdefault("closes_path", None)
+        checked = out.get("checked")
+        if checked is not None and not isinstance(checked, list):
+            problems.append(f"{path}: checked must be a list")
+
+    return out, problems, warnings
+
+
 def validate_panel(
     engagement: Path,
     finding_id: str,
     record: dict,
     *,
     minimum: int | None = None,
+    normalized_out: list[dict] | None = None,
 ) -> tuple[list[str], object, int, int]:
     """Validate a finding's prosecutor/skeptic files (shared by check-panel and decide).
 
@@ -675,6 +776,7 @@ def validate_panel(
         required = max(required, minimum)
 
     valid = 0
+    seen_labels: set[str] = set()
     for path in skeptic_jsons(engagement, finding_id):
         before = len(problems)
         try:
@@ -682,32 +784,24 @@ def validate_panel(
         except json.JSONDecodeError as exc:
             problems.append(f"{path}: invalid JSON: {exc.msg}")
             continue
-        if not isinstance(data, dict):
-            problems.append(f"{path}: expected a JSON object")
-            continue
-        if data.get("finding_id") != finding_id:
-            problems.append(f"{path}: finding_id is {data.get('finding_id')!r}, expected {finding_id!r}")
-        verdict = data.get("verdict")
-        if verdict not in ("stands", "refuted"):
-            problems.append(f"{path}: verdict {verdict!r} is not 'stands' or 'refuted'")
-        well = data.get("well_evidenced")
-        closes = data.get("closes_path")
-        if well is not None and not isinstance(well, bool):
-            problems.append(f"{path}: well_evidenced must be a boolean")
-        if closes is not None and not isinstance(closes, bool):
-            problems.append(f"{path}: closes_path must be true, false or null")
-        if verdict == "stands":
-            if well is True:
-                problems.append(f"{path}: a 'stands' verdict must not set well_evidenced")
-            if closes is not None:
-                problems.append(f"{path}: a 'stands' verdict must leave closes_path null")
-        elif verdict == "refuted" and closes is not None and well is not True:
-            problems.append(
-                f"{path}: closes_path is only meaningful on a well-evidenced 'refuted' verdict"
-            )
-        if len(problems) == before:
+        normalized, verdict_problems, warnings = normalize_skeptic_verdict(
+            path, finding_id, data)
+        for warning in warnings:
+            print(f"warning: {warning}", file=sys.stderr)
+        problems.extend(verdict_problems)
+        if normalized is not None:
+            label = normalized.get("label")
+            if isinstance(label, str) and label in seen_labels:
+                problems.append(f"{path}: duplicate skeptic label {label!r}")
+            elif isinstance(label, str):
+                seen_labels.add(label)
+        if len(problems) == before and normalized is not None:
             valid += 1
+            if normalized_out is not None:
+                normalized_out.append(normalized)
 
+    if len(skeptic_jsons(engagement, finding_id)) == 0:
+        problems.append("no skeptic verdict files found (run the skeptics first)")
     if valid < required:
         problems.append(f"needs {required} valid skeptic pass(es); only {valid} valid present")
     return problems, proposed, valid, required
@@ -749,6 +843,115 @@ def cmd_check_panel(args: argparse.Namespace) -> int:
         return 1
 
     print(f"{fid}: panel ok ({valid} valid, required {required}, proposed {proposed})")
+    return 0
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
+    with open(fd, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    Path(tmp).replace(path)
+
+
+def cmd_skeptic_write(args: argparse.Namespace) -> int:
+    """Single validated writer for a skeptic verdict (.md + .json) (issue #59)."""
+    engagement = args.engagement.resolve()
+    ensure_authorized(engagement, "write a skeptic verdict")
+    fid = args.finding_id
+    label = args.label.strip()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", label):
+        raise SystemExit(
+            "error: --label must start with a letter/digit and contain only letters, digits, '.', '_' or '-'")
+    verdict = args.verdict
+    reason = (args.reason or "").strip()
+    if not reason:
+        raise SystemExit("error: --reason must be non-empty")
+    checked = [item.strip() for item in (args.checked or []) if item.strip()]
+
+    records, warnings = load_findings(engagement)
+    for w in warnings:
+        if "findings/findings.jsonl not found" in w:
+            continue
+        print(f"warning: {w}", file=sys.stderr)
+    if not any(r.get("finding_id") == fid for r in records):
+        raise SystemExit(f"error: finding {fid} not found in findings.jsonl")
+
+    if verdict == "stands":
+        if args.well_evidenced:
+            raise SystemExit("error: a 'stands' verdict must omit --well-evidenced")
+        if args.closes_path is not None:
+            raise SystemExit("error: a 'stands' verdict must leave closes_path null (omit --closes-path)")
+        if not checked:
+            raise SystemExit("error: a 'stands' verdict requires at least one --checked item")
+        data = {
+            "finding_id": fid,
+            "label": label,
+            "verdict": "stands",
+            "closes_path": None,
+            "checked": checked,
+            "reason": reason,
+        }
+    else:
+        well = bool(args.well_evidenced)
+        closes = None if args.closes_path is None else args.closes_path == "true"
+        if closes is not None and not well:
+            raise SystemExit(
+                "error: --closes-path is only meaningful with --well-evidenced on a 'refuted' verdict")
+        data = {
+            "finding_id": fid,
+            "label": label,
+            "verdict": "refuted",
+            "well_evidenced": well,
+            "closes_path": closes,
+            "checked": checked,
+            "reason": reason,
+        }
+
+    if fcntl is None:
+        raise SystemExit("error: skeptic-write needs file locking (fcntl), unavailable on this platform")
+    exploitation = engagement / "exploitation"
+    exploitation.mkdir(parents=True, exist_ok=True)
+    json_path = exploitation / f"{fid}.skeptic-{label}.json"
+    md_path = exploitation / f"{fid}.skeptic-{label}.md"
+
+    checked_lines = "\n".join(f"- {item}" for item in checked) if checked else "- (none)"
+    defeating = reason if verdict == "refuted" else "not applicable (verdict stands)"
+    if verdict == "stands":
+        stand_checks = checked_lines
+    else:
+        stand_checks = "- not applicable (verdict refuted)"
+    md_lines = [
+        f"## Skeptic verdict (instance: {label})",
+        f"**Verdict:** {verdict}",
+        f"**Reasoning:** {reason}",
+        f"**If refuted, the specific defeating fact:** {defeating}",
+        "**If stands, what you checked and could not knock down:**",
+        stand_checks,
+    ]
+    if verdict == "refuted" and checked:
+        md_lines += ["", "**Checks performed:**", checked_lines]
+    md_text = "\n".join(md_lines) + "\n"
+
+    with open(exploitation / ".skeptic-write.lock", "w") as lock:
+        if fcntl is not None:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        existing = [p for p in (json_path, md_path) if p.exists()]
+        if existing and not args.force:
+            raise SystemExit(
+                f"error: skeptic label {label!r} already exists for {fid} ({json_path.name}); "
+                "use a fresh label (e.g. skeptic-a2) or pass --force to overwrite")
+        overwrote = bool(existing and args.force)
+        if overwrote:
+            for path in existing:
+                shutil.copy2(path, path.with_name(path.name + ".bak"))
+        _atomic_write_text(json_path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+        _atomic_write_text(md_path, md_text)
+
+    print(f"wrote {json_path}")
+    print(f"wrote {md_path}")
+    if overwrote:
+        print(f"note: overwrote existing label {label!r}; previous files saved as *.bak")
     return 0
 
 
@@ -826,7 +1029,9 @@ def _decide(records: list[dict], engagement: Path, fid: str, severity_override: 
 
     # Issue #58: decide shares the check-panel validation gate. No terminal
     # status is written from an incomplete or malformed panel.
-    problems, proposed, valid, required = validate_panel(engagement, fid, rec)
+    normalized: list[dict] = []
+    problems, proposed, valid, required = validate_panel(
+        engagement, fid, rec, normalized_out=normalized)
     if problems:
         raise SystemExit("error: " + _panel_invalid_message(
             fid, proposed, valid, required, problems))
@@ -835,17 +1040,7 @@ def _decide(records: list[dict], engagement: Path, fid: str, severity_override: 
     proposed = prosecutor.get("proposed_severity") or rec.get("severity_initial")
     gate = required_skeptics(proposed)
 
-    verdicts = []
-    for p in skeptic_jsons(engagement, fid):
-        v = read_json(p, strict=True)
-        if v:
-            v.setdefault("label", p.stem.rsplit("-", 1)[-1])
-            verdicts.append(v)
-    verdicts.sort(key=lambda v: v.get("label", ""))
-
-    if not verdicts:
-        raise SystemExit(f"error: no skeptic verdict files for {fid} (run the skeptics first)")
-
+    verdicts = sorted(normalized, key=lambda v: v.get("label", ""))
     n = len(verdicts)
     refuted_well = [v for v in verdicts if v.get("verdict") == "refuted" and v.get("well_evidenced")]
     stands_checked = [v for v in verdicts if v.get("verdict") == "stands" and v.get("checked")]
@@ -1586,13 +1781,14 @@ def run_self_test() -> int:
 
         def write_skeptic(label: str, **overrides) -> None:
             data = {"finding_id": fid, "label": label, "verdict": "stands",
-                    "well_evidenced": False, "closes_path": None, "checked": ["x"]}
+                    "closes_path": None, "checked": ["x"]}
             data.update(overrides)
             (eng / "exploitation" / f"{fid}.skeptic-{label}.json").write_text(
                 json.dumps(data), encoding="utf-8")
 
-        def check_panel(minimum=None) -> int:
-            with contextlib.redirect_stdout(io.StringIO()):
+        def check_panel(minimum=None, stderr_out=None) -> int:
+            with contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(stderr_out or io.StringIO()):
                 return cmd_check_panel(argparse.Namespace(
                     engagement=eng, finding_id=fid, min=minimum))
 
@@ -1621,14 +1817,24 @@ def run_self_test() -> int:
             failures += 1
 
         write_skeptic("b", well_evidenced=True)
-        ok = check_panel() != 0
-        print(f"self-test [{'ok' if ok else 'FAIL'}] check-panel rejects stands + well_evidenced")
+        stderr_buf = io.StringIO()
+        ok = check_panel(stderr_out=stderr_buf) == 0 \
+            and "must omit well_evidenced" in stderr_buf.getvalue()
+        print(f"self-test [{'ok' if ok else 'FAIL'}] check-panel normalizes stands + well_evidenced with a warning")
+        if not ok:
+            failures += 1
+
+        write_skeptic("b", closes_path=False)
+        stderr_buf = io.StringIO()
+        ok = check_panel(stderr_out=stderr_buf) == 0 \
+            and "normalized false -> null" in stderr_buf.getvalue()
+        print(f"self-test [{'ok' if ok else 'FAIL'}] check-panel normalizes closes_path=false on stands with a warning")
         if not ok:
             failures += 1
 
         write_skeptic("b", closes_path=True)
         ok = check_panel() != 0
-        print(f"self-test [{'ok' if ok else 'FAIL'}] check-panel rejects closes_path on a stands verdict")
+        print(f"self-test [{'ok' if ok else 'FAIL'}] check-panel rejects closes_path=true on a stands verdict")
         if not ok:
             failures += 1
 
@@ -1641,6 +1847,79 @@ def run_self_test() -> int:
         write_skeptic("b", verdict="refuted", well_evidenced=True, closes_path=True)
         ok = check_panel() == 0
         print(f"self-test [{'ok' if ok else 'FAIL'}] check-panel accepts a well-evidenced refuted closing the path")
+        if not ok:
+            failures += 1
+
+    # Issue #59: skeptic-write is the single validated writer with a label lock.
+    with tempfile.TemporaryDirectory() as tmp:
+        eng = Path(tmp) / "engagement-skeptic-write"
+        (eng / "findings").mkdir(parents=True)
+        (eng / "exploitation").mkdir(parents=True)
+        scope_path(eng).write_text(
+            "# Scope\n- Authorization: own-app\n- Coverage: full-audit\n"
+            "- Target: com.example.app\n- Dynamic testing: none\n", encoding="utf-8")
+        fid = "AND-SKW-001"
+        save_findings(eng, [{
+            "finding_id": fid, "status": "under-review", "severity_initial": "medium",
+            "evidence": [{"type": "dynamic"}],
+        }])
+
+        def sw(**overrides):
+            values = dict(
+                engagement=eng, finding_id=fid, label="a", verdict="stands",
+                reason="checked the sanitizer at line 42", checked=["line 42", "targetSdk 33"],
+                well_evidenced=False, closes_path=None, force=False,
+            )
+            values.update(overrides)
+            with contextlib.redirect_stdout(io.StringIO()):
+                return cmd_skeptic_write(argparse.Namespace(**values))
+
+        rc = sw()
+        json_path = eng / "exploitation" / f"{fid}.skeptic-a.json"
+        md_path = eng / "exploitation" / f"{fid}.skeptic-a.md"
+        data = json.loads(json_path.read_text(encoding="utf-8"))
+        ok = (rc == 0 and md_path.exists()
+              and data.get("verdict") == "stands"
+              and "well_evidenced" not in data
+              and data.get("closes_path") is None
+              and data.get("checked") == ["line 42", "targetSdk 33"])
+        print(f"self-test [{'ok' if ok else 'FAIL'}] skeptic-write writes exact stands schema (.md + .json)")
+        if not ok:
+            failures += 1
+
+        try:
+            sw(reason="different reason")
+            refused = False
+        except SystemExit:
+            refused = True
+        unchanged = json.loads(json_path.read_text(encoding="utf-8")).get("reason") == \
+            "checked the sanitizer at line 42"
+        ok = refused and unchanged
+        print(f"self-test [{'ok' if ok else 'FAIL'}] skeptic-write refuses to overwrite an existing label without --force")
+        if not ok:
+            failures += 1
+
+        rc = sw(reason="corrected reason", force=True)
+        replaced = json.loads(json_path.read_text(encoding="utf-8")).get("reason") == "corrected reason"
+        bak_ok = (eng / "exploitation" / f"{fid}.skeptic-a.json.bak").exists() \
+            and (eng / "exploitation" / f"{fid}.skeptic-a.md.bak").exists()
+        ok = rc == 0 and replaced and bak_ok
+        print(f"self-test [{'ok' if ok else 'FAIL'}] skeptic-write --force overwrites and keeps *.bak")
+        if not ok:
+            failures += 1
+
+        try:
+            sw(label="b", verdict="stands", well_evidenced=True)
+            rejected = False
+        except SystemExit:
+            rejected = True
+        try:
+            sw(label="c", verdict="refuted", well_evidenced=False, closes_path="true")
+            rejected2 = False
+        except SystemExit:
+            rejected2 = True
+        ok = rejected and rejected2
+        print(f"self-test [{'ok' if ok else 'FAIL'}] skeptic-write rejects contradictory verdict combinations")
         if not ok:
             failures += 1
 
@@ -1756,7 +2035,7 @@ def run_self_test() -> int:
         for label in ("a", "b"):
             (eng / "exploitation" / f"{fid_bad}.skeptic-{label}.json").write_text(json.dumps({
                 "finding_id": fid_bad, "label": label, "verdict": "stands",
-                "well_evidenced": True, "closes_path": None, "checked": ["x"],
+                "closes_path": True, "checked": ["x"],
             }), encoding="utf-8")
         try:
             with contextlib.redirect_stdout(io.StringIO()), \
@@ -1881,6 +2160,23 @@ def build_parser() -> argparse.ArgumentParser:
                     help="raise the required number of valid skeptic verdicts (never lowers the "
                          "severity-rating minimum)")
     sp.set_defaults(func=cmd_check_panel)
+
+    sp = sub.add_parser("skeptic-write",
+                        help="validate and atomically write one skeptic verdict (.md + .json) under a label lock")
+    engagement_arg(sp)
+    sp.add_argument("finding_id")
+    sp.add_argument("--label", required=True, help="unique short label (e.g. 1, a, a2)")
+    sp.add_argument("--verdict", required=True, choices=["stands", "refuted"])
+    sp.add_argument("--reason", required=True, help="one-line reason / defeating fact")
+    sp.add_argument("--checked", action="append", default=[], metavar="TEXT",
+                    help="specific thing checked (repeatable; required for stands)")
+    sp.add_argument("--well-evidenced", action="store_true",
+                    help="refuted verdict cites a specific defeating fact (not valid for stands)")
+    sp.add_argument("--closes-path", choices=["true", "false"], default=None,
+                    help="refuted + well-evidenced only: true fully closes the path, false raises doubt")
+    sp.add_argument("--force", action="store_true",
+                    help="overwrite an existing label, keeping the previous files as *.bak")
+    sp.set_defaults(func=cmd_skeptic_write)
 
     sp = sub.add_parser("claim", help="atomically reserve finding ids for a <PLATFORM>-<DOMAIN> prefix")
     engagement_arg(sp)

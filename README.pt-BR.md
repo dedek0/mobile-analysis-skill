@@ -289,7 +289,7 @@ O LLM ainda cria os subagentes (só um harness vivo consegue fazer isso). Tudo o
 
 ```bash
 python3 scripts/orchestrate.py authorize engagement-<slug>/ --basis own-app --target <app> --detail "<the user's words>" --dynamic none
-python3 scripts/orchestrate.py status|phase|claim|dedup|merge|shortcut|under-review|next|check-panel|decide|consolidate|validate ...
+python3 scripts/orchestrate.py status|phase|claim|dedup|merge|shortcut|under-review|next|skeptic-write|check-panel|decide|consolidate|validate ...
 python3 scripts/orchestrate.py --self-test
 ```
 
@@ -306,6 +306,7 @@ python3 scripts/orchestrate.py merge       engagement-<slug>/ <canonical-id> <du
 python3 scripts/orchestrate.py shortcut    engagement-<slug>/ <low-id>... --reason "<why>"  # low/info straight to informational
 python3 scripts/orchestrate.py under-review engagement-<slug>/ <finding_id>  # candidate -> under-review (auto-runs dedup)
 python3 scripts/orchestrate.py next        engagement-<slug>/ --ids           # deterministic panel queue
+python3 scripts/orchestrate.py skeptic-write engagement-<slug>/ <finding_id> --label <L> --verdict stands|refuted --reason "<...>" --checked "<...>" [--well-evidenced] [--closes-path true|false] [--force]  # escritor validado e atômico de veredito
 python3 scripts/orchestrate.py check-panel engagement-<slug>/ <finding_id> [--min N]  # validate verdict files before decide
 python3 scripts/orchestrate.py decide      engagement-<slug>/ <finding_id>    # apply the decision rule (mesmo portão do painel; recusa painel inválido/incompleto)
 python3 scripts/orchestrate.py consolidate engagement-<slug>/ <finding_id>   # prosecutor + skeptics + decision
@@ -315,7 +316,7 @@ python3 scripts/orchestrate.py --self-test                                    # 
 
 </details>
 
-`authorize` grava o registro do Step 0 (`scope.md`, incluindo `Coverage: full-audit | targeted-check`); os comandos mutantes (`claim`, `dedup`, `merge`, `shortcut`, `under-review`, `decide`, `consolidate`, `phase`) se recusam a rodar sem um registro válido — `status`, `next` e `check-panel` são somente leitura e isentos — e `validate` conta um registro ausente ou inválido como problema.
+`authorize` grava o registro do Step 0 (`scope.md`, incluindo `Coverage: full-audit | targeted-check`); os comandos mutantes (`claim`, `dedup`, `merge`, `shortcut`, `under-review`, `skeptic-write`, `decide`, `consolidate`, `phase`) se recusam a rodar sem um registro válido — `status`, `next` e `check-panel` são somente leitura e isentos — e `validate` conta um registro ausente ou inválido como problema.
 
 Dois gates mantêm um engagement honesto sobre o que realmente rodou (issue #13):
 
@@ -324,10 +325,12 @@ Dois gates mantêm um engagement honesto sobre o que realmente rodou (issue #13)
 
 `under-review` também roda `dedup` automaticamente quando o ledger não tem entrada de dedup, então o painel nunca começa com achados não deduplicados.
 
-`decide` lê os vereditos estruturados que os agentes escreveram:
+`skeptic-write` é o escritor único e validado dos vereditos de cético: grava `.md` + `.json` atomicamente sob um lock exclusivo de label, recusa um label existente a menos que `--force` seja passado (guardando os arquivos antigos como `*.bak`) e impõe o schema exato por veredito — `stands` omite `well_evidenced`, com `closes_path: null` e `checked` não vazio; `refuted` traz `well_evidenced` booleano e `closes_path` booleano|null conforme a regra de avaliação. `check-panel`/`decide` normalizam diferenças triviais (ex.: `stands` com `closes_path: false`) com aviso e ainda rejeitam vereditos contraditórios (ex.: `stands` com `closes_path: true`).
 
-- `exploitation/<id>.prosecutor.json` — `{proposed_severity, attacker_model, static_unambiguous}`
-- `exploitation/<id>.skeptic-<label>.json` — `{verdict, well_evidenced, closes_path, checked, reason}`
+`decide` lê os vereditos estruturados em `exploitation/`:
+
+- `exploitation/<id>.prosecutor.json` — `{finding_id, proposed_severity, attacker_model, static_unambiguous}`
+- `exploitation/<id>.skeptic-<label>.json` — schema exato por veredito acima
 
 e aplica `severity-rating.md` mecanicamente (ex.: um `refuted` bem evidenciado vence uma maioria de `stands`; `critical`/`high` exige três passagens de céticos; ambiguidade nunca arredonda para `Confirmado`).
 
