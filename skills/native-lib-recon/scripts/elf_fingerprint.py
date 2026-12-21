@@ -238,7 +238,9 @@ def parse_elf(data: bytes) -> dict:
 
     soname = (dyn_values(DT_SONAME) or [""])[0]
     needed = [v for v in dyn_values(DT_NEEDED) if v]
-    runpath = dyn_values(DT_RPATH) + dyn_values(DT_RUNPATH)
+    rpath = dyn_values(DT_RPATH)
+    runpath_only = dyn_values(DT_RUNPATH)
+    runpath = rpath + runpath_only
 
     strings = _strings(data)
     joined = "\n".join(strings[:MAX_STRINGS])
@@ -262,7 +264,9 @@ def parse_elf(data: bytes) -> dict:
         "build_id": build_id,
         "soname": soname,
         "needed": sorted(set(needed)),
-        "runpath": sorted(set(runpath)),
+        "rpath": sorted(set(rpath)),
+        "runpath": sorted(set(runpath_only)),
+        "runpath_all": sorted(set(runpath)),
         "exported_symbols": len(exported),
         "exported_sample": exported[:30],
         "jni_entrypoints": jni[:20],
@@ -446,6 +450,63 @@ def iter_libraries(target: Path) -> tuple[list[tuple[str, bytes]], str, list[str
     raise SystemExit(f"error: unsupported target (want .so/.apk/.aab/.ipa or a directory): {target}")
 
 
+SYSTEM_LIBS = {
+    "libc.so", "libm.so", "libdl.so", "liblog.so", "libandroid.so", "libstdc++.so",
+    "libc++_shared.so", "libc++.so", "libz.so", "libEGL.so", "libGLESv2.so",
+    "libGLESv3.so", "libOpenSLES.so", "libmediandk.so", "libjnigraphics.so",
+    "libsqlite.so", "libnativewindow.so", "libvulkan.so", "libaaudio.so",
+    "libcamera2ndk.so", "libneuralnetworks.so", "libsync.so", "libbsd.so",
+    "libutils.so", "libcutils.so", "libhardware.so", "libhidlbase.so",
+    "libbinder.so", "libui.so", "libgui.so", "libinput.so", "libcrypto.so",
+    "libssl.so", "libharfbuzz_ng.so", "libpng.so", "libjpeg.so", "libexpat.so",
+}
+WRITABLE_PREFIXES = ("/data/local", "/data/tmp", "/sdcard", "/storage", "/mnt",
+                     "/tmp", "/var/tmp", "/data/data")
+
+
+def load_order_signals(elf: dict, known_libs: set[str] | None = None) -> list[dict]:
+    """Structured load-order / dynamic-linker risk candidates (issue #75)."""
+    known_libs = known_libs or set()
+    signals: list[dict] = []
+
+    def add(signal_id: str, dt_tag: str, value: str, confidence: str, hint: str) -> None:
+        signals.append({
+            "id": signal_id,
+            "tag": "load-order",
+            "confidence": confidence,
+            "dt_tag": dt_tag,
+            "value": value,
+            "evidence": [{"dt_tag": dt_tag, "value": value}],
+            "hint": hint,
+        })
+
+    for dt_tag, values in (("DT_RPATH", elf.get("rpath", [])),
+                           ("DT_RUNPATH", elf.get("runpath", []))):
+        for value in values:
+            relative = not str(value).startswith("/")
+            writable = any(str(value).startswith(prefix) for prefix in WRITABLE_PREFIXES)
+            if relative:
+                add("relative-runpath", dt_tag, value, "medium",
+                    "Relative RPATH/RUNPATH can resolve libraries from a writable cwd; "
+                    "verify the loader namespace and load order on device (ELF-04).")
+            if writable:
+                add("writable-runpath", dt_tag, value, "medium",
+                    "RPATH/RUNPATH points at a writable/user-controlled location; "
+                    "attempt library planting only on an authorized test build (ELF-04).")
+    if not elf.get("relro"):
+        add("missing-relro", "PT_GNU_RELRO", "absent", "low",
+            "No PT_GNU_RELRO segment; pair with a memory-corruption path before reporting (ELF-02).")
+    if not elf.get("bind_now"):
+        add("missing-bind-now", "DT_FLAGS/DF_BIND_NOW", "absent", "low",
+            "Lazy binding (no BIND_NOW); hardening candidate only unless a GOT overwrite path exists (ELF-02).")
+    for needed in elf.get("needed", []):
+        if "/" in needed or (needed not in SYSTEM_LIBS and needed not in known_libs):
+            add("unexpected-needed", "DT_NEEDED", needed, "low",
+                "Dependency outside the platform/app lib directories or absent from the inventory; "
+                "verify it ships in the artifact and its loader namespace (ELF-04/15/19).")
+    return signals
+
+
 def inventory(target: Path, rules: dict) -> dict:
     libs, input_mode, warnings = iter_libraries(target)
     parsed: list[dict] = []
@@ -493,7 +554,23 @@ def inventory(target: Path, rules: dict) -> dict:
         entry["jni_entrypoints"] = elf["jni_entrypoints"]
         entry["has_jni_onload"] = elf["has_jni_onload"]
         entry["exported_symbols"] = elf["exported_symbols"]
+        known_libs = {r.get("soname") for r in records if r.get("soname")}
+        known_libs |= {Path(p).name for r in records for p in r.get("paths", [])}
+        # Include the current record in the known set.
+        known_libs.add(entry["soname"])
+        known_libs |= {Path(p).name for p in entry.get("paths", [])}
+        entry["load_order"] = {
+            "rpath": elf.get("rpath", []),
+            "runpath": elf.get("runpath", []),
+            "needed": elf.get("needed", []),
+            "namespace_isolation": "unknown",
+            "signals": load_order_signals(elf, known_libs),
+        }
         entry["warnings"] = []
+        if entry["load_order"]["signals"]:
+            entry["warnings"].append(
+                "load-order/hardening candidates present (see load_order.signals); "
+                "namespace isolation is not statically detectable from ELF alone")
         if not elf["has_sections"]:
             entry["warnings"].append("no section headers: hardening/symbols partially degraded")
         if not elf["soname"]:
@@ -561,6 +638,12 @@ def write_outputs(engagement: Path, result: dict, min_confidence: str) -> tuple[
         for warning in result["warnings"]:
             lines.append(f"- {warning}")
         lines.append("")
+    if any((r.get("load_order") or {}).get("signals") for r in records):
+        lines.append("## Load-order coverage notes")
+        lines.append("")
+        lines.append("- Load-order/hardening signals are candidates with DT evidence, not findings; "
+                     "namespace isolation is not detectable from ELF alone and needs device/loader verification.")
+        lines.append("")
     if not records:
         lines.append("No ELF libraries were found or parsed. This does not prove the app has no native code.")
         lines.append("")
@@ -570,7 +653,8 @@ def write_outputs(engagement: Path, result: dict, min_confidence: str) -> tuple[
         for record in records:
             elf = record["elf"]
             stacks = ", ".join(f"{f['name']} ({f['confidence']})" for f in record["fingerprints"][:3]) or "unknown"
-            risks = ", ".join(r["id"] for r in record["risk_tags"][:4]) or "—"
+            load_order_ids = [s["id"] for s in (record.get("load_order") or {}).get("signals", [])]
+            risks = ", ".join(([r["id"] for r in record["risk_tags"]] + load_order_ids)[:4]) or "—"
             lines.append(
                 f"| {record['library_id']} | `{record['soname']}` | {', '.join(record['abis'])} | "
                 f"{record['size']} | {_fmt_bool(elf['nx'])} | {elf['relro']} | "
@@ -598,11 +682,14 @@ def write_outputs(engagement: Path, result: dict, min_confidence: str) -> tuple[
                     evidence = ", ".join(f"{e['kind']}={e['value']}" for e in fp["evidence"])
                     lines.append(f"  - **{fp['name']}** ({fp['vendor'] or 'unknown vendor'}, "
                                  f"{fp['confidence']}): {evidence}. {fp['hint']}")
-            if record["risk_tags"]:
+            if record["risk_tags"] or (record.get("load_order") or {}).get("signals"):
                 lines.append("- Risk tags:")
                 for risk in record["risk_tags"]:
                     lines.append(f"  - **{risk['label']}** ({risk['confidence']}): "
                                  f"{', '.join(risk['evidence'])}. {risk['hint']}")
+                for signal in (record.get("load_order") or {}).get("signals", []):
+                    lines.append(f"  - **{signal['id']}** ({signal['confidence']}, "
+                                 f"{signal['dt_tag']}={signal['value']}): {signal['hint']}")
             strings = record["strings"]
             if any(strings.values()):
                 lines.append("- Prioritised strings:")
@@ -624,6 +711,8 @@ def write_outputs(engagement: Path, result: dict, min_confidence: str) -> tuple[
         "min_confidence": min_confidence,
         "warnings": result["warnings"],
         "skipped": result["skipped"],
+        "load_order_signal_count": sum(
+            len((r.get("load_order") or {}).get("signals", [])) for r in records),
     }, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return records, jsonl, md, meta
 
@@ -632,7 +721,10 @@ def write_outputs(engagement: Path, result: dict, min_confidence: str) -> tuple[
 # self-test
 # --------------------------------------------------------------------------- #
 
-def _build_elf64() -> bytes:
+def _build_elf64(runpath: str = "/home/builder/ndk/toolchains/llvm",
+                 tiny_runpath: str | None = None,
+                 bind_now: bool = True, relro: bool = True,
+                 needed_name: str = "libc.so") -> bytes:
     """Build a small but structurally valid ELF64 shared object for the self-test."""
     ident = b"\x7fELF" + bytes([2, 1, 1, 0]) + b"\x00" * 8
     ehsize, phentsize, shentsize = 64, 56, 64
@@ -646,12 +738,13 @@ def _build_elf64() -> bytes:
         return offset
 
     soname_off = add_name("libdemo.so")
-    needed_off = add_name("libc.so")
+    needed_off = add_name(needed_name)
     jni_off = add_name("JNI_OnLoad")
     java_off = add_name("Java_com_example_Native_do")
     canary_off = add_name("__stack_chk_fail")
     fortify_off = add_name("__memcpy_chk")
-    runpath_off = add_name("/home/builder/ndk/toolchains/llvm")
+    runpath_off = add_name(runpath)
+    tiny_runpath_off = add_name(tiny_runpath) if tiny_runpath else None
     ssl_off = add_name("SSL_CTX_set_verify")
 
     def sym(name_off: int, shndx: int) -> bytes:
@@ -662,10 +755,13 @@ def _build_elf64() -> bytes:
         + sym(jni_off, 4) + sym(java_off, 4) + sym(canary_off, 4)
         + sym(fortify_off, 4) + sym(ssl_off, 0)
     )
-    dynamic = b"".join(struct.pack("<QQ", tag, value) for tag, value in (
-        (DT_NEEDED, needed_off), (DT_SONAME, soname_off), (DT_FLAGS, DF_BIND_NOW),
-        (DT_RUNPATH, runpath_off), (0, 0),
-    ))
+    dynamic_tags = [(DT_NEEDED, needed_off), (DT_SONAME, soname_off),
+                    (DT_FLAGS, DF_BIND_NOW if bind_now else 0)]
+    if tiny_runpath_off is not None:
+        dynamic_tags.append((DT_RPATH, tiny_runpath_off))
+    dynamic_tags.append((DT_RUNPATH, runpath_off))
+    dynamic_tags.append((0, 0))
+    dynamic = b"".join(struct.pack("<QQ", tag, value) for tag, value in dynamic_tags)
     rodata = (
         b"/home/builder/ndk/toolchains/llvm/clang\0"
         b"Android (12400000, +pgo) clang version 17.0.2\0"
@@ -712,8 +808,8 @@ def _build_elf64() -> bytes:
 
     phdrs = b"".join([
         struct.pack("<IIQQQQQQ", PT_GNU_STACK, 6, 0, 0, 0, 0, 0, 0x10),
-        struct.pack("<IIQQQQQQ", PT_GNU_RELRO, 4, rodata_off, rodata_off, rodata_off,
-                    len(rodata), len(rodata), 1),
+        struct.pack("<IIQQQQQQ", PT_GNU_RELRO if relro else 0, 4, rodata_off, rodata_off,
+                    rodata_off, len(rodata), len(rodata), 1),
     ])
 
     def sh(name: str, sh_type: int, flags: int, addr: int, offset: int, size: int,
@@ -814,7 +910,18 @@ def run_self_test() -> int:
         payload = json.loads(jsonl.read_text(encoding="utf-8").splitlines()[0])
         check("inventory record names the library and its evidence",
               payload["soname"] == "libdemo.so" and payload["fingerprints"]
-              and payload["risk_tags"] and payload["sha256"])
+              and payload["risk_tags"] and payload["sha256"]
+              and "signals" in payload.get("load_order", {}))
+
+        risky_raw = _build_elf64(runpath="../lib", tiny_runpath="../rpath",
+                                 bind_now=False, relro=False, needed_name="libvendor.so")
+        risky_elf = parse_elf(risky_raw)
+        order_signals = load_order_signals(risky_elf, {"libdemo.so"})
+        order_ids = {s["id"] for s in order_signals}
+        check("relative RPATH/RUNPATH and missing hardening produce load_order signals with DT evidence",
+              {"relative-runpath", "missing-bind-now", "missing-relro", "unexpected-needed"} <= order_ids
+              and all(s.get("dt_tag") and s.get("value") and s.get("evidence") for s in order_signals),
+              str(sorted(order_ids)))
 
     print(f"\n{len(rules['fingerprints'])} fingerprint(s), {len(rules['risk_signals'])} risk signal(s); "
           f"{'all checks passed' if not failures else f'{failures} check(s) failed'}")
