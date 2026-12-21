@@ -62,7 +62,7 @@ Don't assume a spawned agent can find its own reference doc by a bare relative p
 
 ## Locating the toolkit scripts (do this before Phase 1)
 
-The helper scripts (`orchestrate.py`, `taint_engine.py`, `validate_findings.py`, `cvss31.py`, `decision_summary.py`, `build_report_model.py`, `check_report_parity.py`) and the `rules/` tree ship **next to this SKILL.md**. The installer copies them into `<skill dir>/scripts/` and `<skill dir>/rules/`, so resolve the toolkit root once, at the start, and use the absolute path for every script command below:
+The helper scripts (`orchestrate.py`, `taint_engine.py`, `validate_findings.py`, `make_evidence.py`, `cvss31.py`, `decision_summary.py`, `build_report_model.py`, `check_report_parity.py`) and the `rules/` tree ship **next to this SKILL.md**. The installer copies them into `<skill dir>/scripts/` and `<skill dir>/rules/`, so resolve the toolkit root once, at the start, and use the absolute path for every script command below:
 
 1. `SKILL_DIR` = the absolute directory containing this `SKILL.md`.
 2. If `SKILL_DIR/scripts/orchestrate.py` exists, `TOOLKIT_DIR = SKILL_DIR` (normal installed bundle, global or project-scoped).

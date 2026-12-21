@@ -88,6 +88,7 @@ Before opening a PR, run the same checks CI runs:
 
 ```bash
 python3 scripts/validate_findings.py --self-test
+python3 scripts/make_evidence.py --self-test
 python3 scripts/install.py --lint --all-skills
 python3 scripts/install.py --self-test
 python3 scripts/orchestrate.py --self-test

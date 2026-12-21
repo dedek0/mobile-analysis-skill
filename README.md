@@ -465,6 +465,7 @@ mobile-analysis-skill/
 │   ├── cvss31.py                          # CVSS 3.1 base score from a finding's vector
 │   ├── decision_summary.py                # writes findings/decision-summary.json (+ distinct/merged counts) for the synthesizer
 │   ├── build_report_model.py              # deterministic findings/report-model.json (counts, transcripts, flags, freshness; issue #62)
+│   ├── make_evidence.py                   # deterministic source_ref excerpt + SHA-256 manifest (issue #65)
 │   ├── check_report_parity.py             # EN vs PT-BR report parity check
 │   ├── install.py                         # install the toolkit into claude / opencode
 │   └── sync_opencode_agents.py            # regenerate .opencode/agents/ from agents/
