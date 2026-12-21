@@ -275,11 +275,12 @@ def render_markdown(model: dict, ctx: dict, lang: str) -> str:
                  f"({t(L, 'L_WINDOW', lang)}: {scope.get('date') or NEUTRAL[lang]['not_recorded']})")
     lines.append("")
     lines.append(f"## {t(L, 'S_EXEC', lang)}")
-    confirmed = int(ctx["status_counts"].get("confirmed", 0))
-    potential = int(ctx["status_counts"].get("potential", 0))
-    lines.append(f"{confirmed} Confirmed · {potential} Potential · "
-                 f"{int(ctx['status_counts'].get('informational', 0))} Informational · "
-                 f"{int(ctx['status_counts'].get('false-positive', 0))} False Positive")
+    status_parts = [
+        f"{int(ctx['status_counts'].get(s, 0))} {enum_label(E, 'status', s, lang)}"
+        for s in ("confirmed", "potential", "informational", "false-positive",
+                  "candidate", "under-review")
+    ]
+    lines.append(" · ".join(status_parts))
     sev_parts = [f"{enum_label(E, 'severity', s, lang)} {ctx['severity_counts'][s]}"
                  for s in SEVERITY_ORDER if ctx["severity_counts"][s]]
     lines.append("")
@@ -480,10 +481,12 @@ def render_html(model: dict, ctx: dict, lang: str) -> str:
                  for s in SEVERITY_ORDER if ctx["severity_counts"][s]]
     parts.append(f"<section id=\"exec-summary\"><h2>{esc(t(L, 'S_EXEC', lang))}</h2>")
     parts.append("<div class=\"card\">")
-    parts.append(f"<p>{int(ctx['status_counts'].get('confirmed', 0))} Confirmed · "
-                 f"{int(ctx['status_counts'].get('potential', 0))} Potential · "
-                 f"{int(ctx['status_counts'].get('informational', 0))} Informational · "
-                 f"{int(ctx['status_counts'].get('false-positive', 0))} False Positive</p>")
+    status_parts_html = [
+        f"{int(ctx['status_counts'].get(s, 0))} {esc(enum_label(E, 'status', s, lang))}"
+        for s in ("confirmed", "potential", "informational", "false-positive",
+                  "candidate", "under-review")
+    ]
+    parts.append(f"<p>{' · '.join(status_parts_html)}</p>")
     parts.append(f"<p><strong>{esc(t(L, 'L_SEVERITY_DISTRIBUTION', lang))}:</strong> "
                  f"{esc(', '.join(sev_parts) or t(L, 'NONE_IDENTIFIED', lang))}</p>")
     risk_links = ", ".join(f'<a href="#f-{esc(fid)}">{esc(fid)}</a>' for fid in ctx["top_risks"]) \
