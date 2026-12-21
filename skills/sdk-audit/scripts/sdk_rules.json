@@ -7,13 +7,31 @@
       "name": "Firebase",
       "vendor": "Google",
       "category": "platform/analytics",
-      "packages": ["com.google.firebase"],
-      "classes": ["FirebaseApp", "FirebaseAnalytics", "FirebaseMessagingService"],
-      "authorities": ["com.google.firebase"],
-      "sonames": ["libfirebase"],
-      "assets": ["firebase"],
-      "domains": ["firebaseio.com", "firebase.google.com", "googleapis.com"],
-      "meta_inf": ["firebase"],
+      "packages": [
+        "com.google.firebase"
+      ],
+      "classes": [
+        "FirebaseApp",
+        "FirebaseAnalytics",
+        "FirebaseMessagingService"
+      ],
+      "authorities": [
+        "com.google.firebase"
+      ],
+      "sonames": [
+        "libfirebase"
+      ],
+      "assets": [
+        "firebase"
+      ],
+      "domains": [
+        "firebaseio.com",
+        "firebase.google.com",
+        "googleapis.com"
+      ],
+      "meta_inf": [
+        "firebase"
+      ],
       "version_hint": "META-INF/*firebase*.version"
     },
     {
@@ -21,13 +39,24 @@
       "name": "Google Play Services",
       "vendor": "Google",
       "category": "platform",
-      "packages": ["com.google.android.gms"],
-      "classes": ["GoogleApiAvailability", "GoogleSignIn"],
-      "authorities": ["com.google.android.gms"],
+      "packages": [
+        "com.google.android.gms"
+      ],
+      "classes": [
+        "GoogleApiAvailability",
+        "GoogleSignIn"
+      ],
+      "authorities": [
+        "com.google.android.gms"
+      ],
       "sonames": [],
       "assets": [],
-      "domains": ["googleapis.com"],
-      "meta_inf": ["com.google.android.gms"],
+      "domains": [
+        "googleapis.com"
+      ],
+      "meta_inf": [
+        "com.google.android.gms"
+      ],
       "version_hint": "META-INF/com.google.android.gms_*.version"
     },
     {
@@ -36,13 +65,24 @@
       "vendor": "Google",
       "category": "ads",
       "parent": "play-services",
-      "packages": ["com.google.android.gms.ads"],
-      "classes": ["MobileAds", "AdRequest", "RewardedAd"],
+      "packages": [
+        "com.google.android.gms.ads"
+      ],
+      "classes": [
+        "MobileAds",
+        "AdRequest",
+        "RewardedAd"
+      ],
       "authorities": [],
       "sonames": [],
       "assets": [],
-      "domains": ["googleads.g.doubleclick.net", "pagead2.googlesyndication.com"],
-      "permissions": ["com.google.android.gms.permission.AD_ID"]
+      "domains": [
+        "googleads.g.doubleclick.net",
+        "pagead2.googlesyndication.com"
+      ],
+      "permissions": [
+        "com.google.android.gms.permission.AD_ID"
+      ]
     },
     {
       "id": "crashlytics",
@@ -50,301 +90,589 @@
       "vendor": "Google",
       "category": "crash-reporting",
       "parent": "firebase",
-      "packages": ["com.google.firebase.crashlytics"],
-      "classes": ["FirebaseCrashlytics"],
-      "authorities": ["com.google.firebase.crashlytics"],
-      "sonames": ["libcrashlytics"],
-      "domains": ["crashlytics.com"]
+      "packages": [
+        "com.google.firebase.crashlytics"
+      ],
+      "classes": [
+        "FirebaseCrashlytics"
+      ],
+      "authorities": [
+        "com.google.firebase.crashlytics"
+      ],
+      "sonames": [
+        "libcrashlytics"
+      ],
+      "domains": [
+        "crashlytics.com"
+      ]
     },
     {
       "id": "facebook",
       "name": "Meta/Facebook SDK",
       "vendor": "Meta",
       "category": "social/analytics",
-      "packages": ["com.facebook"],
-      "classes": ["FacebookSdk", "AppEventsLogger", "FacebookActivity"],
-      "authorities": ["com.facebook.appevents", "com.facebook.internal"],
+      "packages": [
+        "com.facebook"
+      ],
+      "classes": [
+        "FacebookSdk",
+        "AppEventsLogger",
+        "FacebookActivity"
+      ],
+      "authorities": [
+        "com.facebook.appevents",
+        "com.facebook.internal"
+      ],
       "sonames": [],
-      "assets": ["fb_"],
-      "domains": ["facebook.com", "fbcdn.net"],
-      "meta_inf": ["com.facebook"]
+      "assets": [
+        "fb_"
+      ],
+      "domains": [
+        "facebook.com",
+        "fbcdn.net"
+      ],
+      "meta_inf": [
+        "com.facebook"
+      ]
     },
     {
       "id": "appsflyer",
       "name": "AppsFlyer",
       "vendor": "AppsFlyer",
       "category": "attribution",
-      "packages": ["com.appsflyer"],
-      "classes": ["AppsFlyerLib", "AppsFlyerConversionListener"],
-      "authorities": ["com.appsflyer"],
-      "sonames": ["libappsflyer"],
-      "assets": ["appsflyer"],
-      "domains": ["appsflyer.com", "appsflyersdk.com"],
-      "permissions": ["com.google.android.gms.permission.AD_ID"]
+      "packages": [
+        "com.appsflyer"
+      ],
+      "classes": [
+        "AppsFlyerLib",
+        "AppsFlyerConversionListener"
+      ],
+      "authorities": [
+        "com.appsflyer"
+      ],
+      "sonames": [
+        "libappsflyer"
+      ],
+      "assets": [
+        "appsflyer"
+      ],
+      "domains": [
+        "appsflyer.com",
+        "appsflyersdk.com"
+      ],
+      "permissions": [
+        "com.google.android.gms.permission.AD_ID"
+      ]
     },
     {
       "id": "adjust",
       "name": "Adjust",
       "vendor": "Adjust",
       "category": "attribution",
-      "packages": ["com.adjust.sdk"],
-      "classes": ["AdjustConfig", "AdjustEvent"],
-      "authorities": ["com.adjust"],
-      "sonames": ["libadjust"],
-      "assets": ["adjust"],
-      "domains": ["adjust.com", "adjust.world"]
+      "packages": [
+        "com.adjust.sdk"
+      ],
+      "classes": [
+        "AdjustConfig",
+        "AdjustEvent"
+      ],
+      "authorities": [
+        "com.adjust"
+      ],
+      "sonames": [
+        "libadjust"
+      ],
+      "assets": [
+        "adjust"
+      ],
+      "domains": [
+        "adjust.com",
+        "adjust.world"
+      ]
     },
     {
       "id": "branch",
       "name": "Branch",
       "vendor": "Branch Metrics",
       "category": "attribution/deeplink",
-      "packages": ["io.branch"],
-      "classes": ["BranchUniversalObject", "BranchIo"],
-      "authorities": ["io.branch"],
-      "sonames": ["libbranch"],
-      "assets": ["branch"],
-      "domains": ["branch.io", "app.link"]
+      "packages": [
+        "io.branch"
+      ],
+      "classes": [
+        "BranchUniversalObject",
+        "BranchIo"
+      ],
+      "authorities": [
+        "io.branch"
+      ],
+      "sonames": [
+        "libbranch"
+      ],
+      "assets": [
+        "branch"
+      ],
+      "domains": [
+        "branch.io",
+        "app.link"
+      ]
     },
     {
       "id": "onesignal",
       "name": "OneSignal",
       "vendor": "OneSignal",
       "category": "push",
-      "packages": ["com.onesignal"],
-      "classes": ["OneSignal", "OSNotification"],
-      "authorities": ["com.onesignal"],
+      "packages": [
+        "com.onesignal"
+      ],
+      "classes": [
+        "OneSignal",
+        "OSNotification"
+      ],
+      "authorities": [
+        "com.onesignal"
+      ],
       "sonames": [],
-      "assets": ["onesignal"],
-      "domains": ["onesignal.com", "os.tc"]
+      "assets": [
+        "onesignal"
+      ],
+      "domains": [
+        "onesignal.com",
+        "os.tc"
+      ]
     },
     {
       "id": "braze",
       "name": "Braze",
       "vendor": "Braze",
       "category": "engagement",
-      "packages": ["com.braze"],
-      "classes": ["Braze", "Appboy"],
-      "authorities": ["com.braze", "com.appboy"],
+      "packages": [
+        "com.braze"
+      ],
+      "classes": [
+        "Braze",
+        "Appboy"
+      ],
+      "authorities": [
+        "com.braze",
+        "com.appboy"
+      ],
       "sonames": [],
-      "assets": ["braze", "appboy"],
-      "domains": ["braze.com", "appboy.com"]
+      "assets": [
+        "braze",
+        "appboy"
+      ],
+      "domains": [
+        "braze.com",
+        "appboy.com"
+      ]
     },
     {
       "id": "segment",
       "name": "Segment",
       "vendor": "Twilio Segment",
       "category": "analytics",
-      "packages": ["com.segment.analytics"],
-      "classes": ["Analytics", "AnalyticsContext"],
+      "packages": [
+        "com.segment.analytics"
+      ],
+      "classes": [
+        "Analytics",
+        "AnalyticsContext"
+      ],
       "authorities": [],
       "sonames": [],
       "assets": [],
-      "domains": ["segment.io", "segment.com"]
+      "domains": [
+        "segment.io",
+        "segment.com"
+      ]
     },
     {
       "id": "amplitude",
       "name": "Amplitude",
       "vendor": "Amplitude",
       "category": "analytics",
-      "packages": ["com.amplitude"],
-      "classes": ["AmplitudeClient", "Amplitude"],
+      "packages": [
+        "com.amplitude"
+      ],
+      "classes": [
+        "AmplitudeClient",
+        "Amplitude"
+      ],
       "authorities": [],
       "sonames": [],
       "assets": [],
-      "domains": ["amplitude.com", "api.amplitude.com"]
+      "domains": [
+        "amplitude.com",
+        "api.amplitude.com"
+      ]
     },
     {
       "id": "mixpanel",
       "name": "Mixpanel",
       "vendor": "Mixpanel",
       "category": "analytics",
-      "packages": ["com.mixpanel"],
-      "classes": ["MixpanelAPI"],
+      "packages": [
+        "com.mixpanel"
+      ],
+      "classes": [
+        "MixpanelAPI"
+      ],
       "authorities": [],
       "sonames": [],
       "assets": [],
-      "domains": ["mixpanel.com", "api.mixpanel.com"]
+      "domains": [
+        "mixpanel.com",
+        "api.mixpanel.com"
+      ]
     },
     {
       "id": "sentry",
       "name": "Sentry",
       "vendor": "Sentry",
       "category": "crash-reporting",
-      "packages": ["io.sentry"],
-      "classes": ["Sentry", "SentryAndroid"],
+      "packages": [
+        "io.sentry"
+      ],
+      "classes": [
+        "Sentry",
+        "SentryAndroid"
+      ],
       "authorities": [],
-      "sonames": ["libsentry"],
+      "sonames": [
+        "libsentry"
+      ],
       "assets": [],
-      "domains": ["sentry.io", "ingest.sentry.io"]
+      "domains": [
+        "sentry.io",
+        "ingest.sentry.io"
+      ]
     },
     {
       "id": "datadog",
       "name": "Datadog",
       "vendor": "Datadog",
       "category": "monitoring",
-      "packages": ["com.datadog"],
-      "classes": ["Datadog", "Rum"],
+      "packages": [
+        "com.datadog"
+      ],
+      "classes": [
+        "Datadog",
+        "Rum"
+      ],
       "authorities": [],
-      "sonames": ["libdatadog"],
+      "sonames": [
+        "libdatadog"
+      ],
       "assets": [],
-      "domains": ["datadoghq.com", "datadoghq.eu"]
+      "domains": [
+        "datadoghq.com",
+        "datadoghq.eu"
+      ]
     },
     {
       "id": "newrelic",
       "name": "New Relic",
       "vendor": "New Relic",
       "category": "monitoring",
-      "packages": ["com.newrelic"],
-      "classes": ["NewRelic", "NewRelicAgent"],
+      "packages": [
+        "com.newrelic"
+      ],
+      "classes": [
+        "NewRelic",
+        "NewRelicAgent"
+      ],
       "authorities": [],
       "sonames": [],
       "assets": [],
-      "domains": ["newrelic.com", "nr-data.net"]
+      "domains": [
+        "newrelic.com",
+        "nr-data.net"
+      ]
     },
     {
       "id": "unity-ads",
       "name": "Unity Ads",
       "vendor": "Unity Technologies",
       "category": "ads",
-      "packages": ["com.unity3d.ads", "com.unity3d.services"],
-      "classes": ["UnityAds", "UnityAdsInitializationListener"],
+      "packages": [
+        "com.unity3d.ads",
+        "com.unity3d.services"
+      ],
+      "classes": [
+        "UnityAds",
+        "UnityAdsInitializationListener"
+      ],
       "authorities": [],
-      "sonames": ["libunityads"],
-      "assets": ["unityads"],
-      "domains": ["unityads.unity3d.com", "unity3d.com"]
+      "sonames": [
+        "libunityads"
+      ],
+      "assets": [
+        "unityads"
+      ],
+      "domains": [
+        "unityads.unity3d.com",
+        "unity3d.com"
+      ]
     },
     {
       "id": "applovin",
       "name": "AppLovin",
       "vendor": "AppLovin",
       "category": "ads",
-      "packages": ["com.applovin"],
-      "classes": ["AppLovinSdk", "MaxAd"],
+      "packages": [
+        "com.applovin"
+      ],
+      "classes": [
+        "AppLovinSdk",
+        "MaxAd"
+      ],
       "authorities": [],
-      "sonames": ["libapplovin"],
-      "assets": ["applovin"],
-      "domains": ["applovin.com", "applvn.com"]
+      "sonames": [
+        "libapplovin"
+      ],
+      "assets": [
+        "applovin"
+      ],
+      "domains": [
+        "applovin.com",
+        "applvn.com"
+      ]
     },
     {
       "id": "ironsource",
       "name": "ironSource",
       "vendor": "ironSource",
       "category": "ads",
-      "packages": ["com.ironsource", "com.supersonic"],
-      "classes": ["IronSource", "IronSourceAdInfo"],
+      "packages": [
+        "com.ironsource",
+        "com.supersonic"
+      ],
+      "classes": [
+        "IronSource",
+        "IronSourceAdInfo"
+      ],
       "authorities": [],
-      "sonames": ["libironsource"],
-      "assets": ["ironsource", "supersonic"],
-      "domains": ["ironsrc.com", "supersonicads.com"]
+      "sonames": [
+        "libironsource"
+      ],
+      "assets": [
+        "ironsource",
+        "supersonic"
+      ],
+      "domains": [
+        "ironsrc.com",
+        "supersonicads.com"
+      ]
     },
     {
       "id": "vungle",
       "name": "Vungle",
       "vendor": "Vungle",
       "category": "ads",
-      "packages": ["com.vungle"],
-      "classes": ["VungleAds", "VungleAd"],
+      "packages": [
+        "com.vungle"
+      ],
+      "classes": [
+        "VungleAds",
+        "VungleAd"
+      ],
       "authorities": [],
-      "sonames": ["libvungle"],
-      "assets": ["vungle"],
-      "domains": ["vungle.com"]
+      "sonames": [
+        "libvungle"
+      ],
+      "assets": [
+        "vungle"
+      ],
+      "domains": [
+        "vungle.com"
+      ]
     },
     {
       "id": "chartboost",
       "name": "Chartboost",
       "vendor": "Chartboost",
       "category": "ads",
-      "packages": ["com.chartboost"],
-      "classes": ["Chartboost", "CHBInterstitial"],
+      "packages": [
+        "com.chartboost"
+      ],
+      "classes": [
+        "Chartboost",
+        "CHBInterstitial"
+      ],
       "authorities": [],
-      "sonames": ["libchartboost"],
-      "assets": ["chartboost"],
-      "domains": ["chartboost.com"]
+      "sonames": [
+        "libchartboost"
+      ],
+      "assets": [
+        "chartboost"
+      ],
+      "domains": [
+        "chartboost.com"
+      ]
     },
     {
       "id": "tapjoy",
       "name": "Tapjoy",
       "vendor": "Tapjoy",
       "category": "ads",
-      "packages": ["com.tapjoy"],
-      "classes": ["Tapjoy", "TJPlacement"],
+      "packages": [
+        "com.tapjoy"
+      ],
+      "classes": [
+        "Tapjoy",
+        "TJPlacement"
+      ],
       "authorities": [],
-      "sonames": ["libtapjoy"],
-      "assets": ["tapjoy"],
-      "domains": ["tapjoy.com", "tapjoyads.com"]
+      "sonames": [
+        "libtapjoy"
+      ],
+      "assets": [
+        "tapjoy"
+      ],
+      "domains": [
+        "tapjoy.com",
+        "tapjoyads.com"
+      ]
     },
     {
       "id": "tiktok",
       "name": "TikTok SDK",
       "vendor": "ByteDance",
       "category": "social/attribution",
-      "packages": ["com.bytedance", "com.tiktok"],
-      "classes": ["TikTokBusinessSdk", "TikTokAppEvent"],
+      "packages": [
+        "com.bytedance",
+        "com.tiktok"
+      ],
+      "classes": [
+        "TikTokBusinessSdk",
+        "TikTokAppEvent"
+      ],
       "authorities": [],
       "sonames": [],
-      "assets": ["tiktok"],
-      "domains": ["tiktok.com", "bytedance.com", "tiktokv.com"]
+      "assets": [
+        "tiktok"
+      ],
+      "domains": [
+        "tiktok.com",
+        "bytedance.com",
+        "tiktokv.com"
+      ]
     },
     {
       "id": "huawei-hms",
       "name": "Huawei HMS",
       "vendor": "Huawei",
       "category": "platform",
-      "packages": ["com.huawei.hms", "com.huawei.agconnect"],
-      "classes": ["HmsInstanceId", "HuaweiIdAuthManager"],
-      "authorities": ["com.huawei.hms"],
-      "sonames": ["libhms"],
-      "assets": ["hms"],
-      "domains": ["huawei.com", "hicloud.com"]
+      "packages": [
+        "com.huawei.hms",
+        "com.huawei.agconnect"
+      ],
+      "classes": [
+        "HmsInstanceId",
+        "HuaweiIdAuthManager"
+      ],
+      "authorities": [
+        "com.huawei.hms"
+      ],
+      "sonames": [
+        "libhms"
+      ],
+      "assets": [
+        "hms"
+      ],
+      "domains": [
+        "huawei.com",
+        "hicloud.com"
+      ]
     },
     {
       "id": "stripe",
       "name": "Stripe",
       "vendor": "Stripe",
       "category": "payments",
-      "packages": ["com.stripe"],
-      "classes": ["Stripe", "PaymentSheet", "CardInputWidget"],
+      "packages": [
+        "com.stripe"
+      ],
+      "classes": [
+        "Stripe",
+        "PaymentSheet",
+        "CardInputWidget"
+      ],
       "authorities": [],
       "sonames": [],
-      "assets": ["stripe"],
-      "domains": ["stripe.com", "stripe.network"]
+      "assets": [
+        "stripe"
+      ],
+      "domains": [
+        "stripe.com",
+        "stripe.network"
+      ]
     },
     {
       "id": "braintree",
       "name": "Braintree",
       "vendor": "PayPal",
       "category": "payments",
-      "packages": ["com.braintreepayments"],
-      "classes": ["BraintreeFragment", "BraintreeClient"],
+      "packages": [
+        "com.braintreepayments"
+      ],
+      "classes": [
+        "BraintreeFragment",
+        "BraintreeClient"
+      ],
       "authorities": [],
       "sonames": [],
-      "assets": ["braintree"],
-      "domains": ["braintreegateway.com", "braintree-api.com"]
+      "assets": [
+        "braintree"
+      ],
+      "domains": [
+        "braintreegateway.com",
+        "braintree-api.com"
+      ]
     },
     {
       "id": "paypal",
       "name": "PayPal SDK",
       "vendor": "PayPal",
       "category": "payments",
-      "packages": ["com.paypal"],
-      "classes": ["PayPalConfiguration", "PayPalPayment"],
+      "packages": [
+        "com.paypal"
+      ],
+      "classes": [
+        "PayPalConfiguration",
+        "PayPalPayment"
+      ],
       "authorities": [],
       "sonames": [],
-      "assets": ["paypal"],
-      "domains": ["paypal.com", "paypalobjects.com"]
+      "assets": [
+        "paypal"
+      ],
+      "domains": [
+        "paypal.com",
+        "paypalobjects.com"
+      ]
     },
     {
       "id": "revenuecat",
       "name": "RevenueCat",
       "vendor": "RevenueCat",
       "category": "payments/subscriptions",
-      "packages": ["com.revenuecat.purchases"],
-      "classes": ["Purchases", "PurchasesConfiguration"],
+      "packages": [
+        "com.revenuecat.purchases"
+      ],
+      "classes": [
+        "Purchases",
+        "PurchasesConfiguration"
+      ],
       "authorities": [],
       "sonames": [],
-      "assets": ["revenuecat"],
-      "domains": ["revenuecat.com", "api.revenuecat.com"]
+      "assets": [
+        "revenuecat"
+      ],
+      "domains": [
+        "revenuecat.com",
+        "api.revenuecat.com"
+      ]
     },
     {
       "id": "play-billing",
@@ -352,13 +680,30 @@
       "vendor": "Google",
       "category": "payments",
       "parent": "play-services",
-      "packages": ["com.android.billingclient"],
-      "classes": ["BillingClient", "PurchasesUpdatedListener"],
+      "packages": [
+        "com.android.billingclient"
+      ],
+      "classes": [
+        "BillingClient",
+        "PurchasesUpdatedListener"
+      ],
       "authorities": [],
       "sonames": [],
       "assets": [],
       "domains": [],
-      "permissions": ["com.android.vending.BILLING"]
+      "permissions": [
+        "com.android.vending.BILLING"
+      ]
     }
+  ],
+  "shared_infrastructure_domains": [
+    "googleapis.com",
+    "gstatic.com",
+    "googleusercontent.com",
+    "amazonaws.com",
+    "cloudfront.net",
+    "facebook.com",
+    "google.com",
+    "doubleclick.net"
   ]
 }

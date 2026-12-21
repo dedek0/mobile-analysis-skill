@@ -92,3 +92,10 @@ Avoid:
   tested.
 - Vendor-side processing after the request is out of scope.
 - This playbook does not replace counsel; it gives them reproducible facts.
+
+
+## Structured PrivacyInfo.xcprivacy, permission mapping and shared-infra attribution (issue #78)
+
+- `sdk_inventory.py` parses `PrivacyInfo.xcprivacy` files (app and `Frameworks/`) into `privacy_manifests[]` on each SDK record and in `sdk-inventory.meta.json`/markdown: `accessed_api_types[{type,reasons}]`, `collected_data_types[{type,linked,tracking,purposes}]`, `tracking`, `tracking_domains`, `framework`, `valid`.
+- Manifest permissions map to `compliance_notes[{permission,category,note,legal_conclusion:false}]` and `permission_compliance_notes` in metadata/markdown (e.g. `AD_ID` → advertising-identifier, location, contacts, media, billing, background-start). These are **coverage notes, not legal conclusions**; verify against Play Data Safety / Apple privacy labels at runtime.
+- `sdk_rules.json` declares `shared_infrastructure_domains` (`googleapis.com`, `gstatic.com`, `googleusercontent.com`, `amazonaws.com`, `cloudfront.net`, `facebook.com`, ...). A match on a shared domain is recorded (`shared_infrastructure_domains`) but attribution confidence is capped at medium/low unless a second artifact signal (package, soname or asset) supports it — domain-only attribution is never high confidence and must not carry a CVE/legal claim.

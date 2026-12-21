@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import plistlib
 import re
 import shutil
 import subprocess
@@ -47,7 +48,7 @@ CONF_ORDER = {"low": 0, "medium": 1, "high": 2}
 TEXT_SUFFIXES = {
     ".smali", ".java", ".kt", ".kts", ".xml", ".json", ".js", ".mjs", ".cjs",
     ".ts", ".tsx", ".jsx", ".plist", ".props", ".txt", ".gradle", ".yaml", ".yml",
-    ".html", ".htm", ".dart", ".cs", ".m", ".mm", ".swift",
+    ".html", ".htm", ".dart", ".cs", ".m", ".mm", ".swift", ".xcprivacy",
 }
 URL = re.compile(r"https?://[^\s\"'<>]{4,200}", re.I)
 DOMAIN = re.compile(r"\b((?:[a-z0-9-]+\.)+(?:com|net|org|io|dev|app|co|br|cn|ru|xyz|me|info|cloud|site|tv|ai))\b", re.I)
@@ -71,6 +72,101 @@ def load_rules(path: Path = RULES_PATH) -> list[dict]:
                       "domains", "meta_inf", "permissions"):
             rule.setdefault(field, [])
     return rules
+
+
+def load_shared_domains(path: Path = RULES_PATH) -> set[str]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return set()
+    return {str(d).lower() for d in data.get("shared_infrastructure_domains", [])}
+
+
+PERMISSION_COMPLIANCE = {
+    "com.google.android.gms.permission.AD_ID": ("advertising-identifier", "Advertising ID / tracking identifier; verify consent/ATT gate (SDK-11/16)."),
+    "android.permission.ACCESS_FINE_LOCATION": ("location", "Precise location; verify purpose and foreground/background gating (SDK-07/09/16)."),
+    "android.permission.ACCESS_COARSE_LOCATION": ("location", "Approximate location; data-safety declaration coverage note (SDK-07/16)."),
+    "android.permission.ACCESS_BACKGROUND_LOCATION": ("location-background", "Background location; background-execution and declaration review (SDK-09/16)."),
+    "android.permission.READ_CONTACTS": ("contacts", "Contacts access; check purpose limitation (SDK-07/16)."),
+    "android.permission.CAMERA": ("camera", "Camera/media capture; surface for privacy manifest/Data Safety review (SDK-16/17)."),
+    "android.permission.RECORD_AUDIO": ("microphone", "Microphone/audio; check purpose and consent (SDK-07/16)."),
+    "android.permission.READ_PHONE_STATE": ("device-identifiers", "Phone state/device identifiers; high-sensitivity review (SDK-06/16)."),
+    "android.permission.QUERY_ALL_PACKAGES": ("installed-apps", "Installed-app inventory; policy-sensitive data source (SDK-07/16)."),
+    "com.android.vending.BILLING": ("payments", "Billing/purchase surface; compliance note only (SDK-16)."),
+    "android.permission.POST_NOTIFICATIONS": ("notifications", "Notification permission; engagement/marketing review (SDK-09/16)."),
+    "android.permission.READ_EXTERNAL_STORAGE": ("files-media", "External storage/media access; scoped-storage declaration note (SDK-16/17)."),
+    "android.permission.READ_MEDIA_IMAGES": ("photos-media", "Photos/media access; privacy manifest/Data Safety note (SDK-16/17)."),
+    "android.permission.READ_MEDIA_VIDEO": ("photos-media", "Videos/media access; privacy manifest/Data Safety note (SDK-16/17)."),
+    "android.permission.BLUETOOTH": ("bluetooth", "Bluetooth/device discovery; nearby-devices declaration note (SDK-16)."),
+    "android.permission.BLUETOOTH_CONNECT": ("bluetooth", "Bluetooth connect; nearby-devices declaration note (SDK-16)."),
+    "android.permission.RECEIVE_BOOT_COMPLETED": ("background-start", "Boot receiver/background start; background-execution review (SDK-09)."),
+}
+
+
+def permission_compliance_notes(permissions: list[str]) -> list[dict]:
+    notes = []
+    for name in sorted(set(permissions)):
+        if name in PERMISSION_COMPLIANCE:
+            category, note = PERMISSION_COMPLIANCE[name]
+            notes.append({"permission": name, "category": category, "note": note,
+                          "legal_conclusion": False})
+        elif name.startswith(("android.permission.READ_", "android.permission.ACCESS_", "com.google.android.gms.permission.")):
+            notes.append({"permission": name, "category": "other-sensitive",
+                          "note": "Review against privacy declaration/Data Safety categories (coverage note, not legal advice).",
+                          "legal_conclusion": False})
+    return notes
+
+
+def parse_privacy_manifest(text: str, path: str = "") -> dict:
+    """Parse an Apple PrivacyInfo.xcprivacy XML plist into structured fields (issue #78)."""
+    result = {
+        "path": path,
+        "valid": False,
+        "accessed_api_types": [],
+        "collected_data_types": [],
+        "tracking": False,
+        "tracking_domains": [],
+        "framework": None,
+    }
+    parts = Path(path).parts
+    for part in parts:
+        if part.endswith(".framework"):
+            result["framework"] = part[:-len(".framework")]
+            break
+    try:
+        raw = plistlib.loads(text.encode("utf-8"))
+    except Exception as exc:  # plistlib can raise several exception types on malformed XML
+        result["error"] = str(exc)
+        return result
+    if not isinstance(raw, dict):
+        result["error"] = "privacy manifest root is not a dictionary"
+        return result
+    result["valid"] = True
+    for item in raw.get("NSPrivacyAccessedAPITypes", []) or []:
+        if isinstance(item, dict):
+            result["accessed_api_types"].append({
+                "type": item.get("NSPrivacyAccessedAPIType"),
+                "reasons": list(item.get("NSPrivacyAccessedAPITypeReasons", []) or []),
+            })
+    for item in raw.get("NSPrivacyCollectedDataTypes", []) or []:
+        if isinstance(item, dict):
+            result["collected_data_types"].append({
+                "type": item.get("NSPrivacyCollectedDataType"),
+                "linked": bool(item.get("NSPrivacyCollectedDataTypeLinked", False)),
+                "tracking": bool(item.get("NSPrivacyCollectedDataTypeTracking", False)),
+                "purposes": list(item.get("NSPrivacyCollectedDataTypePurposes", []) or []),
+            })
+    result["tracking"] = bool(raw.get("NSPrivacyTracking", False))
+    result["tracking_domains"] = sorted(str(d) for d in raw.get("NSPrivacyTrackingDomains", []) or [])
+    return result
+
+
+def privacy_manifests(data: dict) -> list[dict]:
+    manifests = []
+    for path, text in data.get("texts", []):
+        if path.lower().endswith("privacyinfo.xcprivacy"):
+            manifests.append(parse_privacy_manifest(text, path))
+    return manifests
 
 
 class Evidence:
@@ -278,8 +374,14 @@ WEIGHTS = {
 STRONG = {"package", "authority", "soname", "meta_inf"}
 
 
-def confidence_for(kinds: set[str]) -> str:
+def confidence_for(kinds: set[str], shared_domain_hit: bool = False) -> str:
     score = sum(WEIGHTS.get(kind, 0) for kind in kinds)
+    if shared_domain_hit:
+        # Shared infrastructure (e.g. googleapis.com) needs a real second
+        # artifact (package/soname/asset) before high confidence (issue #78).
+        score = min(score, 3.9) if not (kinds & {"package", "soname", "asset"}) else score
+        if not (kinds & {"package", "soname", "asset"}) and score >= 4:
+            score = 3.9
     if score >= 4 and (kinds & STRONG):
         return "high"
     if score >= 2:
@@ -308,6 +410,8 @@ def attribute(data: dict, rules: list[dict]) -> tuple[list[dict], list[str]]:
             if authority.strip():
                 manifest_authorities.add(authority.strip().lower())
     endpoints = endpoint_index(data["texts"], data["dex_strings"])
+    shared_domains = load_shared_domains()
+    all_privacy = privacy_manifests(data)
     path_by_lower = {p.lower(): p for p in paths}
 
     def find_path(needle: str) -> str:
@@ -365,11 +469,14 @@ def attribute(data: dict, rules: list[dict]) -> tuple[list[dict], list[str]]:
                 evidence.add("asset", asset, hits[0])
                 kinds.add("asset")
 
+        shared_domain_hit = False
         for domain in rule["domains"]:
             for host, path in endpoints.items():
                 if _domain_match(host, [domain]):
                     evidence.add("domain", domain, path)
                     kinds.add("domain")
+                    if domain.lower() in shared_domains:
+                        shared_domain_hit = True
                     break
 
         version = None
@@ -395,7 +502,7 @@ def attribute(data: dict, rules: list[dict]) -> tuple[list[dict], list[str]]:
         if kinds <= {"domain", "permission"}:
             continue
 
-        confidence = confidence_for(kinds)
+        confidence = confidence_for(kinds, shared_domain_hit=shared_domain_hit)
         if not (kinds & STRONG) and confidence == "high":
             confidence = "medium"
 
@@ -468,6 +575,19 @@ def attribute(data: dict, rules: list[dict]) -> tuple[list[dict], list[str]]:
         else:
             runs_at_start = False
             start_confidence = "low"
+        rule_tokens = [pkg.lower() for pkg in rule["packages"]] + [c.lower() for c in rule["classes"]]
+        matched_privacy = [
+            pm for pm in all_privacy
+            if any(token in pm["path"].lower() for token in rule_tokens)
+            or (rule["name"].lower().replace(" ", "") in pm["path"].lower().replace(" ", ""))
+            or (str(rule.get("vendor") or "").lower().replace(" ", "") in pm["path"].lower().replace(" ", ""))
+        ]
+        app_privacy = [pm for pm in all_privacy if ".framework/" not in pm["path"].lower()]
+        combined_privacy = []
+        for pm in matched_privacy + app_privacy:
+            if pm not in combined_privacy:
+                combined_privacy.append(pm)
+        compliance_notes = permission_compliance_notes([p["name"] for p in permissions])
         init_surface = {
             "startup_initializers": startup,
             "providers": providers,
@@ -496,6 +616,11 @@ def attribute(data: dict, rules: list[dict]) -> tuple[list[dict], list[str]]:
             "version": version,
             "version_indeterminate": version is None,
             "init_surface": init_surface,
+            "privacy_manifests": combined_privacy,
+            "compliance_notes": compliance_notes,
+            "shared_infrastructure_domains": sorted(
+                d for d in rule["domains"] if d.lower() in shared_domains
+                and any(_domain_match(host, [d]) for host in endpoints)),
             "parent": rule.get("parent"),
         })
         matched_ids.add(rule["id"])
@@ -532,6 +657,8 @@ def write_outputs(engagement: Path, data: dict, records: list[dict],
             fh.write(json.dumps(record, ensure_ascii=False) + "\n")
 
     manifest = parse_manifest(data["manifest"])
+    pm_all = privacy_manifests(data)
+    permission_notes = permission_compliance_notes([p["name"] for p in manifest["permissions"]])
     md = findings / "sdk-inventory.md"
     lines = [
         "# Third-party SDK inventory",
@@ -555,6 +682,26 @@ def write_outputs(engagement: Path, data: dict, records: list[dict],
             lines.append(f"- {warning}")
         if suppressed:
             lines.append(f"- Generic parent SDKs suppressed by a more specific match: {', '.join(suppressed)}")
+        lines.append("")
+    if pm_all:
+        lines.append("## Apple PrivacyInfo.xcprivacy manifests (coverage notes)")
+        lines.append("")
+        for pm in pm_all:
+            lines.append(f"- `{pm['path']}` — valid={pm['valid']}, tracking={pm['tracking']}, "
+                         f"accessed_api_types={len(pm['accessed_api_types'])}, "
+                         f"collected_data_types={len(pm['collected_data_types'])}, "
+                         f"tracking_domains={', '.join(pm['tracking_domains']) or 'none'}")
+            for item in pm["accessed_api_types"]:
+                lines.append(f"  - API `{item['type']}` reasons: {', '.join(item['reasons']) or 'none'}")
+            for item in pm["collected_data_types"]:
+                lines.append(f"  - Data `{item['type']}` linked={item['linked']} tracking={item['tracking']} "
+                             f"purposes={', '.join(item['purposes']) or 'none'}")
+        lines.append("")
+    if permission_notes:
+        lines.append("## Permission compliance coverage notes (not legal conclusions)")
+        lines.append("")
+        for note in permission_notes:
+            lines.append(f"- `{note['permission']}` → {note['category']}: {note['note']}")
         lines.append("")
     if not records:
         lines.append("No SDK matched the rule set. This does **not** prove the app has no third-party SDKs.")
@@ -613,6 +760,17 @@ def write_outputs(engagement: Path, data: dict, records: list[dict],
                 lines.append("- Assets: " + ", ".join(f"`{p}`" for p in record["assets"]))
             if record["endpoints"]:
                 lines.append("- Endpoint domains: " + ", ".join(record["endpoints"]))
+            if record.get("shared_infrastructure_domains"):
+                lines.append("- Shared-infrastructure domains (confidence capped without second artifact): "
+                             + ", ".join(record["shared_infrastructure_domains"]))
+            if record.get("privacy_manifests"):
+                lines.append("- Privacy manifests: " + ", ".join(
+                    f"`{pm['path']}` (tracking={pm['tracking']}, "
+                    f"api_types={len(pm['accessed_api_types'])}, data_types={len(pm['collected_data_types'])})"
+                    for pm in record["privacy_manifests"]))
+            if record.get("compliance_notes"):
+                lines.append("- Permission compliance coverage notes: " + "; ".join(
+                    f"`{n['permission']}`→{n['category']}" for n in record["compliance_notes"]))
             lines.append("")
     md.write_text("\n".join(lines), encoding="utf-8")
 
@@ -628,6 +786,8 @@ def write_outputs(engagement: Path, data: dict, records: list[dict],
         "sdk_runs_at_app_start": sorted(
             r["sdk_id"] for r in records
             if (r.get("init_surface") or {}).get("runs_at_app_start") is True),
+        "privacy_manifests": pm_all,
+        "permission_compliance_notes": permission_notes,
         "permissions": [p["name"] for p in manifest["permissions"]],
         "warnings": data["warnings"],
         "min_confidence": min_confidence,
@@ -799,6 +959,25 @@ def run_self_test() -> int:
             "assets/com.adjust.sdk/settings.json": "{\"url\":\"https://app.adjust.com/session\"}\n",
             "lib/arm64-v8a/libadjust.so": "not an elf\n",
             "assets/notes.txt": "plain app text\n",
+            "PrivacyInfo.xcprivacy": (
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
+                "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">"
+                "<plist version=\"1.0\"><dict>"
+                "<key>NSPrivacyTracking</key><true/>"
+                "<key>NSPrivacyTrackingDomains</key><array><string>track.example.com</string></array>"
+                "<key>NSPrivacyAccessedAPITypes</key><array><dict>"
+                "<key>NSPrivacyAccessedAPIType</key><string>NSPrivacyAccessedAPICategoryUserDefaults</string>"
+                "<key>NSPrivacyAccessedAPITypeReasons</key><array><string>CA92.1</string></array>"
+                "</dict></array>"
+                "<key>NSPrivacyCollectedDataTypes</key><array><dict>"
+                "<key>NSPrivacyCollectedDataType</key><string>NSPrivacyCollectedDataTypeDeviceID</string>"
+                "<key>NSPrivacyCollectedDataTypeLinked</key><true/>"
+                "<key>NSPrivacyCollectedDataTypeTracking</key><true/>"
+                "<key>NSPrivacyCollectedDataTypePurposes</key><array><string>NSPrivacyCollectedDataTypePurposeAnalytics</string></array>"
+                "</dict></array>"
+                "</dict></plist>"
+            ),
         }
         for rel, content in files.items():
             path = root / rel
@@ -843,6 +1022,25 @@ def run_self_test() -> int:
               and any("FirebaseInitializer" in i["name"] for i in fb_init.get("startup_initializers", []))
               and fb_init.get("static_candidate") == "SDK-10",
               str(fb_init))
+        privacy = by_id["firebase"].get("privacy_manifests", [])
+        check("PrivacyInfo.xcprivacy parsed into inventory record fields",
+              privacy and privacy[0]["valid"]
+              and privacy[0]["tracking"] is True
+              and privacy[0]["tracking_domains"] == ["track.example.com"]
+              and privacy[0]["accessed_api_types"][0]["type"].endswith("UserDefaults")
+              and privacy[0]["accessed_api_types"][0]["reasons"] == ["CA92.1"]
+              and privacy[0]["collected_data_types"][0]["type"].endswith("DeviceID")
+              and privacy[0]["collected_data_types"][0]["tracking"] is True,
+              str(privacy))
+        check("permission compliance notes map AD_ID/BILLING as coverage notes (not legal)",
+              any(n["permission"] == "com.google.android.gms.permission.AD_ID"
+                  and n["category"] == "advertising-identifier"
+                  and n["legal_conclusion"] is False for n in by_id["admob"].get("compliance_notes", [])))
+        check("shared-infra domains are marked and capped without a second artifact",
+              "googleapis.com" in load_shared_domains()
+              and confidence_for({"authority", "meta_inf", "domain"}, shared_domain_hit=True) == "medium"
+              and confidence_for({"domain"}, shared_domain_hit=True) == "low"
+              and confidence_for({"package", "meta_inf", "domain"}, shared_domain_hit=True) == "high")
         af_init = by_id["appsflyer"].get("init_surface", {})
         check("receiver/service-only SDK records unknown app-start status and receiver actions",
               af_init.get("runs_at_app_start") == "unknown"
