@@ -200,10 +200,15 @@ def phase_rows(model: dict) -> list[dict]:
     for rec in model.get("phases", []) or []:
         if isinstance(rec, dict) and rec.get("phase"):
             last[str(rec["phase"])] = rec
-    return [
-        {"phase": name, "state": rec.get("state", "missing"), "by": rec.get("by", "unknown")}
-        for name, rec in sorted(last.items())
-    ]
+    rows = []
+    for name, rec in sorted(last.items()):
+        state = rec.get("state", "missing")
+        meta = rec.get("meta") if isinstance(rec.get("meta"), dict) else {}
+        if meta and (meta.get("warnings") or "degraded" in str(
+                meta.get("input_mode", meta.get("manifest_mode", "")))):
+            state = "degraded"
+        rows.append({"phase": name, "state": state, "by": rec.get("by", "unknown")})
+    return rows
 
 
 def severity_note(entry: dict) -> str | None:
@@ -292,6 +297,8 @@ def render_markdown(model: dict, ctx: dict, lang: str) -> str:
     lines.append(f"- {t(L, 'L_ATTRIBUTION_SCOPE', lang)}: "
                  + ("; ".join((model.get("attribution", {}) or {}).get("scope_decision", []) or [])
                     or NEUTRAL[lang]["not_recorded"]))
+    if model.get("scope", {}).get("declared_bundles"):
+        lines.append(f"- Declared bundles: {', '.join(model['scope']['declared_bundles'])}")
     lines.append(f"- Coverage: {model.get('scope', {}).get('coverage', 'full-audit')}")
     lines.append(f"- Dynamic testing: {model.get('scope', {}).get('dynamic_testing', 'none')}")
     lines.append(f"- Basis: {scope.get('basis (user\'s words)', scope.get('basis', NEUTRAL[lang]['not_recorded']))}")
@@ -307,6 +314,10 @@ def render_markdown(model: dict, ctx: dict, lang: str) -> str:
     lines.append("|---|---|---|")
     for row in phase_rows(model):
         lines.append(f"| `{row['phase']}` | {row['state']} | `{row['by']}` |")
+    for prepass in model.get("bundle_prepasses", []) or []:
+        lines.append(f"- Bundle pre-pass `{prepass.get('phase')}`: input_mode="
+                     f"`{prepass.get('input_mode')}`, counts=`{json.dumps(prepass.get('counts', {}), sort_keys=True)}`, "
+                     f"warnings={len(prepass.get('warnings') or [])}")
     lines.append("")
     lines.append(f"## {t(L, 'S_COVERAGE', lang)}")
     lines.append("")
@@ -432,6 +443,10 @@ def render_markdown(model: dict, ctx: dict, lang: str) -> str:
                      f"{decompile.get('skipped_methods', 0)} skipped "
                      f"({decompile.get('skipped_percent', 0)}%) across "
                      f"{decompile.get('classes_with_skipped', 0)} class(es)")
+    for prepass in model.get("bundle_prepasses", []) or []:
+        lines.append(f"- Bundle pre-pass `{prepass.get('phase')}`: input_mode="
+                     f"`{prepass.get('input_mode')}`, warnings="
+                     f"{'; '.join(prepass.get('warnings') or []) or 'none'}")
     lines.append(f"- **{t(L, 'L_RECON_CORRECTIONS', lang)}:** {NEUTRAL[lang]['not_recorded']}")
     lines.append(f"- **{t(L, 'L_INCONSISTENCIES', lang)}:** "
                  f"{len(model.get('divergences', []) or [])} divergence flag(s)")
@@ -520,7 +535,17 @@ def render_html(model: dict, ctx: dict, lang: str) -> str:
             f'<tr data-fact="phase" data-phase="{esc(row["phase"])}" data-state="{esc(row["state"])}" '
             f'data-by="{esc(row["by"])}"><td><code>{esc(row["phase"])}</code></td>'
             f'<td>{esc(row["state"])}</td><td><code>{esc(row["by"])}</code></td></tr>')
-    parts.append("</tbody></table></section>")
+    parts.append("</tbody></table>")
+    if model.get("bundle_prepasses"):
+        parts.append("<ul>")
+        for prepass in model.get("bundle_prepasses", []) or []:
+            parts.append(
+                f"<li>Bundle pre-pass <code>{esc(prepass.get('phase'))}</code>: "
+                f"input_mode=<code>{esc(prepass.get('input_mode'))}</code>, "
+                f"counts=<code>{esc(json.dumps(prepass.get('counts', {}), sort_keys=True))}</code>, "
+                f"warnings={len(prepass.get('warnings') or [])}</li>")
+        parts.append("</ul>")
+    parts.append("</section>")
 
     parts.append(f"<section id=\"coverage\"><h2>{esc(t(L, 'S_COVERAGE', lang))}</h2><table><thead><tr>"
                  f"<th>{esc(t(L, 'H_COVERAGE_AREA', lang))}</th><th>{esc(t(L, 'H_COVERAGE_STATUS', lang))}</th>"
@@ -680,6 +705,10 @@ def render_html(model: dict, ctx: dict, lang: str) -> str:
                      f"{esc(decompile.get('skipped_methods', 0))} skipped "
                      f"({esc(decompile.get('skipped_percent', 0))}%) across "
                      f"{esc(decompile.get('classes_with_skipped', 0))} class(es)</p>")
+    for prepass in model.get("bundle_prepasses", []) or []:
+        parts.append(f"<p>Bundle pre-pass <code>{esc(prepass.get('phase'))}</code>: "
+                     f"input_mode=<code>{esc(prepass.get('input_mode'))}</code>, warnings="
+                     f"{esc('; '.join(prepass.get('warnings') or []) or 'none')}</p>")
     parts.append(f"<p><strong>{esc(t(L, 'L_RECON_CORRECTIONS', lang))}:</strong> {esc(NEUTRAL[lang]['not_recorded'])}</p>")
     parts.append(f"<p><strong>{esc(t(L, 'L_INCONSISTENCIES', lang))}:</strong> "
                  f"{len(model.get('divergences', []) or [])} divergence flag(s)</p>")

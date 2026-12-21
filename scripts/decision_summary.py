@@ -159,8 +159,39 @@ def phase_ledger(engagement: Path) -> dict[str, dict]:
     """Last recorded state per phase (issue #13 coverage ledger)."""
     states: dict[str, dict] = {}
     for rec in read_phases(engagement):
-        states[rec.get("phase", "?")] = {"state": rec.get("state"), "by": rec.get("by", "")}
+        entry = {"state": rec.get("state"), "by": rec.get("by", "")}
+        meta = rec.get("meta")
+        if isinstance(meta, dict):
+            entry["input_mode"] = meta.get("input_mode", meta.get("manifest_mode"))
+            entry["warnings"] = meta.get("warnings", [])
+            entry["degraded"] = bool(entry["warnings"]) or "degraded" in str(entry["input_mode"] or "")
+        states[rec.get("phase", "?")] = entry
     return states
+
+
+def bundle_prepasses(engagement: Path) -> list[dict]:
+    """Structured bundle pre-pass records from the phase ledger (issue #68)."""
+    latest: dict[str, dict] = {}
+    for rec in read_phases(engagement):
+        phase = str(rec.get("phase", ""))
+        if not phase.startswith("prepass:"):
+            continue
+        meta = rec.get("meta") if isinstance(rec.get("meta"), dict) else {}
+        latest[phase] = {
+            "bundle": phase.split(":", 1)[1],
+            "phase": phase,
+            "state": rec.get("state", ""),
+            "by": rec.get("by", ""),
+            "input_mode": meta.get("input_mode", meta.get("manifest_mode")),
+            "counts": {k: v for k, v in meta.items()
+                       if isinstance(v, (int, float)) or k in {"counts", "candidates", "libraries_found",
+                                                                 "libraries_unique", "files_scanned"}},
+            "warnings": meta.get("warnings", []) or [],
+            "meta_path": rec.get("meta_path"),
+            "degraded": bool(meta.get("warnings")) or "degraded" in str(
+                meta.get("input_mode", meta.get("manifest_mode", ""))),
+        }
+    return [latest[k] for k in sorted(latest)]
 
 
 def build_coverage_summary(engagement: Path, rows: list[dict]) -> dict:
@@ -213,6 +244,7 @@ def build_coverage_summary(engagement: Path, rows: list[dict]) -> dict:
             "embedded_modules": preflight.get("embedded_modules", []),
         },
         "phases": ledger,
+        "bundle_prepasses": bundle_prepasses(engagement),
         "decompile_coverage": None if not isinstance(decompile, dict) else {
             "classes_total": decompile.get("classes_total"),
             "total_methods": decompile.get("total_methods"),
