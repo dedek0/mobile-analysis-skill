@@ -62,7 +62,7 @@ Don't assume a spawned agent can find its own reference doc by a bare relative p
 
 ## Locating the toolkit scripts (do this before Phase 1)
 
-The helper scripts (`orchestrate.py`, `taint_engine.py`, `validate_findings.py`, `make_evidence.py`, `cvss31.py`, `decision_summary.py`, `build_report_model.py`, `check_report_parity.py`) and the `rules/` tree ship **next to this SKILL.md**. The installer copies them into `<skill dir>/scripts/` and `<skill dir>/rules/`, so resolve the toolkit root once, at the start, and use the absolute path for every script command below:
+The helper scripts (`orchestrate.py`, `taint_engine.py`, `validate_findings.py`, `make_evidence.py`, `prompt_builder.py`, `cvss31.py`, `decision_summary.py`, `build_report_model.py`, `render_report.py`, `verify_report.py`, `check_report_parity.py`) and the `rules/` tree ship **next to this SKILL.md**. The installer copies them into `<skill dir>/scripts/` and `<skill dir>/rules/`, so resolve the toolkit root once, at the start, and use the absolute path for every script command below:
 
 1. `SKILL_DIR` = the absolute directory containing this `SKILL.md`.
 2. If `SKILL_DIR/scripts/orchestrate.py` exists, `TOOLKIT_DIR = SKILL_DIR` (normal installed bundle, global or project-scoped).
@@ -73,6 +73,12 @@ The helper scripts (`orchestrate.py`, `taint_engine.py`, `validate_findings.py`,
 Verify it once: `python3 "$TOOLKIT_DIR/scripts/orchestrate.py" --self-test` and `python3 "$TOOLKIT_DIR/scripts/preflight.py" --self-test` must both end with `[ok]`. Throughout this document, `scripts/...` means `$TOOLKIT_DIR/scripts/...`, and `rules/...` means `$TOOLKIT_DIR/rules/...`; the same convention applies to every `references/*.md` file that mentions a script or rule path. When you spawn an agent that needs to run a helper (e.g. `taint-flow-analyst`), include the resolved `TOOLKIT_DIR` in its prompt.
 
 ## Spawning subagents (harness notes)
+
+### Orchestration runbook (issue #71)
+
+Use `python3 "$TOOLKIT_DIR/scripts/prompt_builder.py" <agent> --artifact <abs> --engagement engagement-<slug>/ --ids <ids> [--reference <doc>] --title-language <en|pt-BR>` to render a spawn prompt with resolved absolute paths (artifact, engagement, TOOLKIT_DIR, decompiled/extracted/evidence, references, target-profile, scope) and the assigned ID range. Never paste relative paths into a subagent prompt.
+
+**Phase 4 order is mandatory per finding:** `under-review` -> `exploit-verifier-prosecutor` -> N blind `exploitability-skeptic` instances in parallel (N=2, or 3 for critical/high) with **unique labels** -> `skeptic-write` per returned verdict -> `check-panel` (must exit 0) -> `decide` -> `consolidate`. **Never run `decide` unless `check-panel` just exited 0 for that finding.** A failed/missing skeptic pass is retried under a fresh label (`a2`, `b2`, ...); never reuse a label (the writer refuses without `--force`). `orchestrate.py next` gives the deterministic queue; `orchestrate.py panel-status engagement-<slug>/ [--json]` shows the next action per finding and the pending/invalid counts. Batch sizes: run 2-4 finding pipelines concurrently; issue at most 3-6 skeptic subagents per batch so parallel blind passes stay manageable; run narrative writing in small batches (5-10 findings). Do not record `panel` done until `panel-status` says `ready: yes` / `next` is empty.
 
 The pipeline is identical in both harnesses; only the spawn call differs. Use whichever one your harness gives you:
 

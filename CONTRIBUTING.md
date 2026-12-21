@@ -96,6 +96,7 @@ python3 scripts/decision_summary.py --self-test
 python3 scripts/build_report_model.py --self-test
 python3 scripts/render_report.py --self-test
 python3 scripts/verify_report.py --self-test
+python3 scripts/prompt_builder.py --self-test
 python3 scripts/preflight.py --self-test
 python3 scripts/check_report_parity.py --self-test
 python3 scripts/taint_engine.py --self-test
