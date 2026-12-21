@@ -62,7 +62,7 @@ values, no finding-ID prefix outside `<PLATFORM>-<DOMAIN>-<NNN>`.
    python3 "$SKILL_DIR/scripts/sdk_inventory.py" <apk|aab|ipa|decompiled-dir> \
        --engagement engagement-<slug>/ --min-confidence low
    ```
-   It writes `findings/sdk-inventory.{jsonl,md,meta.json}`. Record the pre-pass with `orchestrate.py phase engagement-<slug>/ prepass:sdk-audit --by scripts/sdk_inventory.py --meta findings/sdk-inventory.meta.json` (issue #68); degraded manifest/warning counts surface in the attestation/Appendix C. Read `manifest_mode`
+   It writes `findings/sdk-inventory.{jsonl,md,meta.json}`. Each SDK record carries `init_surface` (startup initializers, providers/receivers/services, application classes, META-INF/services, `runs_at_app_start` + confidence) as SDK-10 static candidates (issue #74). Record the pre-pass with `orchestrate.py phase engagement-<slug>/ prepass:sdk-audit --by scripts/sdk_inventory.py --meta findings/sdk-inventory.meta.json` (issue #68); degraded manifest/warning counts surface in the attestation/Appendix C. Read `manifest_mode`
    and `warnings`: a binary manifest in a raw archive means components/
    permissions are not attributed (degraded), while DEX/assets/libs/META-INF
    still work. Re-run on the apktool/jadx tree before concluding anything about

@@ -95,3 +95,14 @@ A defensible SDK behaviour finding has:
 - Vendor server-side processing after the request is out of scope.
 - Consent correctness is a legal/product question; this playbook establishes the
   technical order, not the lawful basis.
+
+## Static init surfaces → SDK-10 confirmation (issue #74)
+
+`sdk_inventory.py` records `init_surface` per SDK from the merged manifest: `startup_initializers` (`<meta-data android:value="androidx.startup">`), `providers` (name/authorities/process/exported/evidence), `receivers` (with intent-filter actions), `services`, `application_classes`, `META-INF/services/*`, plus `runs_at_app_start` (`true`/`false`/`unknown`) and `confidence`. Providers/startup initializers are static **SDK-10 init/consent-ordering candidates**, not proof of pre-consent collection.
+
+Static-to-dynamic confirmation step:
+
+1. For each SDK with `runs_at_app_start: true` (or `static_candidate: "SDK-10"`), note its init component/initializer and evidence `AndroidManifest.xml:<line>`.
+2. On an authorized test build, hook the initializer/provider constructor/`onCreate` and the SDK init (Frida/objection) together with the consent callback (TCF/CMP) and ATT/AD_ID gate; record timestamps + stack.
+3. Compare order: init/network call before a positive consent or before the gate is a real SDK-10 candidate; init strictly after consent (and no data leaves before it) refutes it.
+4. If dynamic testing was declined, keep it `potential` and put the hook/timestamp plan in `reproduction_dynamic` (never claim pre-consent collection from the manifest alone).
