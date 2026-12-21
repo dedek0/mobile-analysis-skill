@@ -337,6 +337,8 @@ Dois gates mantêm um engagement honesto sobre o que realmente rodou (issue #13)
 
 `skeptic-write` é o escritor único e validado dos vereditos de cético: grava `.md` + `.json` atomicamente sob um lock exclusivo de label, recusa um label existente a menos que `--force` seja passado (guardando os arquivos antigos como `*.bak`) e impõe o schema exato por veredito — `stands` omite `well_evidenced`, com `closes_path: null` e `checked` não vazio; `refuted` traz `well_evidenced` booleano e `closes_path` booleano|null conforme a regra de avaliação. `check-panel`/`decide` normalizam diferenças triviais (ex.: `stands` com `closes_path: false`) com aviso e ainda rejeitam vereditos contraditórios (ex.: `stands` com `closes_path: true`).
 
+O `validate_findings.py` também faz lint de consistência CVSS (issue #81): `E-CVSS-BAND` quando a faixa base CVSS difere de `severity_initial`/`final_severity` em uma faixa ou mais, e `E-CVSS-MODEL` quando `attacker_model` contradiz as métricas AV/PR do vetor (ex.: `local-root` com `AV:N`). O `decision_summary.py` expõe esses flags por linha (`cvss_band`/`cvss_flags`) para o relatório; as severidades gravadas nunca são alteradas.
+
 `decide` lê os vereditos estruturados em `exploitation/`:
 
 - `exploitation/<id>.prosecutor.json` — `{finding_id, proposed_severity, attacker_model, static_unambiguous}`
