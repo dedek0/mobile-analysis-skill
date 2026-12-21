@@ -195,6 +195,7 @@ def build_coverage_summary(engagement: Path, rows: list[dict]) -> dict:
             "platform": preflight.get("platform"),
             "missing_required_tools": preflight.get("missing_required", []),
             "allow_missing": bool(preflight.get("allow_missing")),
+            "embedded_modules": preflight.get("embedded_modules", []),
         },
         "phases": ledger,
         "required_specialists": required,

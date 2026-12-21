@@ -379,6 +379,7 @@
   <h2>{{S_SCOPE}}</h2>
   <div class="card">
     <p>{{SCOPE_IN_OUT_SUMMARY}}</p>
+    <p><strong>{{L_ATTRIBUTION_SCOPE}}:</strong> {{ATTRIBUTION_SCOPE_DECISION}}</p>
   </div>
 </section>
 
@@ -425,23 +426,27 @@
   <h2>{{S_SUMMARY}}</h2>
   <table>
     <thead>
-      <tr><th>{{H_NUM}}</th><th>{{H_FINDING}}</th><th>{{H_SEVERITY}}</th><th>{{H_STATUS}}</th><th>{{H_ATTACKER}}</th><th>{{H_CVSS}}</th><th>{{H_REFS}}</th></tr>
+      <tr><th>{{H_NUM}}</th><th>{{H_FINDING}}</th><th>{{H_SEVERITY}}</th><th>{{H_STATUS}}</th><th>{{H_ATTACKER}}</th><th>{{H_CVSS}}</th><th>{{H_ATTRIBUTION}}</th><th>{{H_REFS}}</th></tr>
     </thead>
     <tbody>
       <!-- SUMMARY_ROW_TEMPLATE_START -->
-      <tr data-fact="finding" data-id="{{finding_id}}" data-status="{{status}}" data-severity="{{final_severity}}" data-cwe="{{CWE}}" data-cvss="{{CVSS_VECTOR}}" data-score="{{CVSS_SCORE}}">
+      <tr data-fact="finding" data-id="{{finding_id}}" data-status="{{status}}" data-severity="{{final_severity}}" data-cwe="{{CWE}}" data-cvss="{{CVSS_VECTOR}}" data-score="{{CVSS_SCORE}}" data-attribution="{{attribution_key}}">
         <td class="num">{{N}}</td>
         <td><a href="#f-{{finding_id}}">{{FINDING_TITLE}}</a></td>
         <td><span class="badge sev-{{sevclass}}">{{Severity}}</span></td>
         <td><span class="badge status-{{statusclass}}">{{Status}}</span></td>
         <td>{{attacker_model}}</td>
         <td class="num">{{CVSS_SCORE}} <span class="muted">{{CVSS_BAND}}</span></td>
+        <td>{{ATTRIBUTION_LABEL}}</td>
         <td>{{ref_ids_comma_separated}}</td>
       </tr>
       <!-- SUMMARY_ROW_TEMPLATE_END: one <tr> per finding. Confirmed first, then Potential, then
            Informational. Inside a status: severity descending, then CVSS score descending.
            Candidate findings never reached the panel: list them under Informational with
-           status-candidate. False positives go in Appendix A only. -->
+           status-candidate. False positives go in Appendix A only.
+           Attribution (issue #67): data-attribution/{{ATTRIBUTION_LABEL}} is "first-party" /
+           "First-party" or "embedded:<owner>/<module>" / "Embedded: ..."; group/label
+           separate-reporting embedded modules clearly. -->
     </tbody>
   </table>
 </section>
@@ -462,6 +467,7 @@
     <div class="body">
       <div class="chip-row">
         <span class="chip">{{L_ATTACKER}}: {{attacker_model}}</span>
+        <span class="chip">{{L_ATTRIBUTION}}: {{ATTRIBUTION_LABEL}}</span>
         <span class="chip">{{L_CWE}}: {{CWE}}</span>
         <span class="chip">{{L_MASVS}}: {{masvs_comma_separated}}</span>
         <span class="chip">{{L_REFS}}: {{ref_ids_comma_separated}}</span>
@@ -526,7 +532,7 @@
     <!-- INFO_ITEM_TEMPLATE_START -->
     <div class="appendix-item" id="f-{{finding_id}}">
       <strong>{{finding_id}}</strong> <span class="badge status-{{statusclass}}">{{Status}}</span>
-      {{TITLE}} <span class="muted">· {{ref_ids_comma_separated}}</span>
+      {{TITLE}} <span class="muted">· {{ref_ids_comma_separated}} · {{L_ATTRIBUTION}}: {{ATTRIBUTION_LABEL}}</span>
       <div>{{RATIONALE}}</div>
       <div class="muted">{{L_REMEDIATION}}: {{REMEDIATION_SHORT}}</div>
     </div>

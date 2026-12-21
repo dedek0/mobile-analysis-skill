@@ -87,6 +87,9 @@ Rules:
 | `L_PLAN_ROW` | See the remediation plan | Ver o plano de remediação |
 | `L_SEVERITY_DISTRIBUTION` | Severity distribution | Distribuição por severidade |
 | `L_SEVERITY_IF_REAL` | Severity if real | Severidade se real |
+| `L_ATTRIBUTION` | Attribution | Atribuição |
+| `H_ATTRIBUTION` | Attribution | Atribuição |
+| `L_ATTRIBUTION_SCOPE` | Embedded-module scope | Escopo de módulos embarcados |
 | `L_SEVERITY_NOTE` | Severity note | Nota sobre a severidade |
 | `L_WHY_NOT_CONFIRMED` | Why it is not Confirmed | Por que não está Confirmado |
 | `L_CANDIDATE_NOTE` | Not reviewed by the exploitation panel | Não revisado pelo painel adversarial |
@@ -138,6 +141,7 @@ Severity and status are **separate series**: a severity count never includes an 
 | Potential | Plausible and worth fixing, but the loop could not be closed. The report states what would upgrade it. | Plausível e vale corrigir, mas o ciclo não pôde ser fechado. O relatório diz o que o confirmaria. |
 | Informational | Best-practice or hardening observation without a credible attacker model in this context. | Observação de boa prática ou hardening sem modelo de atacante crível neste contexto. |
 | False positive | The panel's refutation showed the path is closed or unreachable. Kept in Appendix A to show what was checked. | O painel mostrou que o caminho está fechado ou inalcançável. Mantido no Apêndice A para mostrar o que foi verificado. |
+| Embedded module | A secondary bundle/module packaged in the artifact (AAB feature module, RN/Hermes/JS bundle, SDK app in assets, web root, app extension) that may be owned by another team and is attributed separately from the first-party shell. | Um bundle/módulo secundário empacotado no artefato (módulo de feature do AAB, bundle RN/Hermes/JS, app SDK em assets, raiz web, extensão) que pode pertencer a outro time e é atribuído separadamente do shell first-party. |
 | Candidate | Raised by a specialist and not yet reviewed by the panel. Not a verdict. | Levantado por um especialista e ainda não revisado pelo painel. Não é veredito. |
 | Attacker model | Who can perform the attack: remote, another app on the device, physical access, or a rooted device. | Quem pode executar o ataque: remoto, outro app no dispositivo, acesso físico ou dispositivo com root. |
 | CVSS 3.1 | Standard base score computed from the vector. It describes the attack and impact; it does not decide the status. | Score base padrão calculado a partir do vetor. Descreve ataque e impacto; não decide o status. |

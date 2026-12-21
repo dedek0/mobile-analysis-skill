@@ -141,7 +141,61 @@ def detect(entries: list[str], read_bytes) -> dict:
                                "markers": ["assets/index.android.bundle without Hermes magic"]})
 
     stacks.sort(key=lambda s: ({"high": 0, "medium": 1, "low": 2}[s["confidence"]], s["name"]))
-    return {"platform": platform, "stacks": stacks, "overlays": overlays}
+    embedded = detect_embedded_modules(entries, names, platform)
+    return {"platform": platform, "stacks": stacks, "overlays": overlays,
+            "embedded_modules": embedded}
+
+
+def detect_embedded_modules(entries: list[str], normalized_names: list[str],
+                            platform: str) -> list[dict]:
+    """Detect embedded/secondary modules as attribution candidates (issue #67).
+
+    These are deterministic candidates, not findings: owners/packages/versions are
+    filled after the user answers the scope question (artifact findings vs separate
+    reporting) and from recon/decompile metadata.
+    """
+    found: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+
+    def add(module: str, source: str, owner: str = "unknown") -> None:
+        key = (module, source)
+        if key in seen:
+            return
+        seen.add(key)
+        found.append({
+            "owner": owner,
+            "module": module,
+            "package": None,
+            "version": None,
+            "source": source,
+        })
+
+    # Android App Bundle: every non-base module is a separate embedded module.
+    for raw in entries:
+        norm = raw.replace("\\", "/")
+        match = re.match(r"^([^/]+)/manifest/AndroidManifest\.xml$", norm)
+        if match and match.group(1) != "base":
+            name = match.group(1)
+            add(name, f"preflight: non-base AAB module prefix '{name}/'")
+
+    for name in normalized_names:
+        if platform == "android":
+            if re.match(r"^assets/(?:.+/)?[^/]+\.(?:apk|apks)$", name):
+                add(name, f"preflight: APK/APKS packaged in assets ({name})")
+            elif re.match(r"^assets/(?:.+/)?(?:index\.android\.bundle|[^/]+\.(?:bundle|hbc))$", name):
+                add(name, f"preflight: React Native/Hermes bundle ({name})")
+            else:
+                web = re.match(r"^assets/([^/]+)/www/(?:index\.html|cordova\.js)$", name)
+                if web:
+                    add(f"assets/{web.group(1)}/www", f"preflight: embedded web root ({name})")
+        else:
+            ext = re.match(r"^Payload/[^/]+/PlugIns/([^/]+)\.appex/", name)
+            if ext:
+                add(ext.group(1), f"preflight: iOS app extension ({ext.group(1)}.appex)")
+            rn = re.match(r"^Payload/[^/]+/[^/]+\.bundle/(?:index\.js|main\.jsbundle)$", name)
+            if rn:
+                add(name, f"preflight: iOS embedded JS bundle ({name})")
+    return found
 
 
 class ZipArtifact:
@@ -463,6 +517,24 @@ def markdown_report(fp: dict, tools: list[dict], routing: dict, dynamic: str) ->
     if routing["note"]:
         lines.append(f"- Note: {routing['note']}")
     lines.append("")
+    lines.append("## Embedded modules (attribution — issue #67)")
+    lines.append("")
+    embedded = fp.get("embedded_modules", [])
+    if not embedded:
+        lines.append("- none detected")
+    else:
+        for module in embedded:
+            lines.append(
+                f"- module `{module['module']}` — owner={module['owner']}, "
+                f"package={module.get('package') or 'unknown'}, "
+                f"version={module.get('version') or 'unknown'}, source={module['source']}"
+            )
+        lines.append("")
+        lines.append("Ask the user in Phase 1/2 whether findings in each embedded module count as "
+                     "artifact findings or are reported separately; record the decision in `scope.md` "
+                     "and tag each finding from the module with the structured `attribution` field "
+                     "({owner, module, package, version, source}) from `finding-schema.md`.")
+    lines.append("")
     return "\n".join(lines)
 
 
@@ -514,6 +586,7 @@ def run_preflight(artifact: Path, engagement: Path | None, dynamic: str,
         "platform": fp["platform"],
         "stacks": fp["stacks"],
         "overlays": fp["overlays"],
+        "embedded_modules": fp.get("embedded_modules", []),
         "dynamic_testing": dynamic,
         "primary_stack": routing["primary_stack"],
         "tools": tools,
@@ -537,6 +610,9 @@ def run_preflight(artifact: Path, engagement: Path | None, dynamic: str,
             print(f"stack:   {s['name']} ({s['confidence']}) — {'; '.join(s['markers'])}")
         if fp["overlays"]:
             print(f"overlay: {', '.join(fp['overlays'])}")
+        if fp.get("embedded_modules"):
+            print("embedded modules: " + ", ".join(
+                m["module"] for m in fp["embedded_modules"]))
         print(f"routing: REQUIRED {', '.join(routing['required'])}")
         print(f"         RECOMMENDED {', '.join(routing['recommended']) or '—'}")
         for na in routing["not_applicable"]:
@@ -650,6 +726,35 @@ def run_self_test() -> int:
                   AGENT_IDS["taint"] in routing["required"] and AGENT_IDS["supply"] in routing["required"])
             check(f"{name}: RN/Hermes points the taint pre-pass at the JS layer",
                   "--js-target" in routing["note"])
+        if name == "rn-hermes-expo.apk":
+            mods = fp["embedded_modules"]
+            check("rn-hermes-expo.apk: embedded RN/Hermes bundle detected as attribution candidate",
+                  any(m["module"] == "assets/index.android.bundle" for m in mods)
+                  and all(set(m) == {"owner", "module", "package", "version", "source"} for m in mods))
+            report_md = markdown_report(fp, [], routing_for(fp["platform"], fp["stacks"], fp["overlays"]), "none")
+            check("rn-hermes-expo.apk: target-profile preflight section lists the embedded module",
+                  "## Embedded modules (attribution" in report_md
+                  and "assets/index.android.bundle" in report_md
+                  and "Ask the user in Phase 1/2" in report_md)
+        if name == "native.apk":
+            check("native.apk: no spurious embedded module", fp["embedded_modules"] == [])
+
+    # AAB feature module and secondary APK packaged in assets (issue #67)
+    embedded_artifact = tmp / "aab-embedded.aab"
+    _mkzip(embedded_artifact, {
+        "base/manifest/AndroidManifest.xml": b"\x03\x00",
+        "base/classes.dex": b"dex\n",
+        "mini/manifest/AndroidManifest.xml": b"\x03\x00",
+        "base/assets/partner-app.apk": b"PK\x03\x04",
+        "base/assets/index.android.bundle": HERMES_MAGIC + b"\x00" * 8,
+        "base/lib/arm64-v8a/libhermesvm.so": b"\x7fELF",
+    })
+    entries, reader, handle = open_artifact(embedded_artifact)
+    fp = detect(entries, reader)
+    handle.close()
+    modules = {m["module"] for m in fp["embedded_modules"]}
+    check("aab-embedded.aab: detects AAB feature module + secondary APK + RN bundle",
+          {"mini", "assets/partner-app.apk", "assets/index.android.bundle"} <= modules)
 
     # tool requirements are a pure function of platform/stack/dynamic
     req = required_tool_names("android", [{"name": "react-native-hermes"}], "none")

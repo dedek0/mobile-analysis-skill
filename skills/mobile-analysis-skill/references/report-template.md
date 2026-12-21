@@ -31,6 +31,7 @@ Counts: {{COUNT_BY_SEVERITY_AND_STATUS}}
 
 ## {{S_SCOPE}}
 {{SCOPE_IN_OUT_SUMMARY}}
+- **{{L_ATTRIBUTION_SCOPE}}:** {{ATTRIBUTION_SCOPE_DECISION}}
 
 ## {{S_METHOD}}
 - **Static analysis** (Phase 2): {{STATIC_SPECIALISTS_RAN}}
@@ -55,10 +56,10 @@ Counts: {{COUNT_BY_SEVERITY_AND_STATUS}}
 Each MASVS control is listed once: {{COVERAGE_STATUS_ENUM}}. A control marked "Not tested" with a reason in Appendix C is not a clean bill of health.
 
 ## {{S_SUMMARY}}
-| {{H_NUM}} | {{H_FINDING}} | {{H_SEVERITY}} | {{H_STATUS}} | {{H_ATTACKER}} | {{H_CVSS}} | {{H_REFS}} |
-|---|---|---|---|---|---|---|
+| {{H_NUM}} | {{H_FINDING}} | {{H_SEVERITY}} | {{H_STATUS}} | {{H_ATTACKER}} | {{H_CVSS}} | {{H_ATTRIBUTION}} | {{H_REFS}} |
+|---|---|---|---|---|---|---|---|
 {{SUMMARY_ROWS}}
-<!-- Each row: | {{N}} | {{TITLE}} | {{SEVERITY}} | {{STATUS}} | {{ATTACKER}} | {{CVSS_SCORE}} `{{CVSS_VECTOR}}` | {{REF_IDS}} | ; the fact checker reads `{{finding_id}}` from the finding block heading below, so keep it there. -->
+<!-- Each row: | {{N}} | {{TITLE}} | {{SEVERITY}} | {{STATUS}} | {{ATTACKER}} | {{CVSS_SCORE}} `{{CVSS_VECTOR}}` | {{ATTRIBUTION_LABEL}} | {{REF_IDS}} | ; the fact checker reads `{{finding_id}}` from the finding block heading below, so keep it there. Attribution (issue #67): label first-party findings "First-party" and embedded-module findings "Embedded: <owner> / <module> (<package> <version>)" from the row's `attribution`; group separate-reporting embedded findings in a clearly labeled group. State the user's scope decision in Scope and Appendix C. -->
 
 The parity checker reads each finding's `### {{finding_id}}:` heading and its `- **{{L_CWE}}:**` / `- **{{L_CVSS}}:**` lines, so their order must stay as in the block shape below.
 
@@ -71,6 +72,7 @@ Each finding block has this shape:
 
 ### {{finding_id}}: {{TITLE}}
 - **{{L_SEVERITY}}:** {{SEVERITY}} · **{{L_STATUS}}:** {{STATUS}} · **{{L_ATTACKER}}:** {{ATTACKER}}
+- **{{L_ATTRIBUTION}}:** {{ATTRIBUTION_LABEL}}
 - **{{L_CWE}}:** {{CWE}} · **{{L_CVSS}}:** `{{CVSS_VECTOR}}` = {{CVSS_SCORE}} · **{{L_MASVS}}:** {{MASVS}}
 - **{{L_SEVERITY_NOTE}}:** {{SEVERITY_NOTE_OR_OMIT}}
 - **{{L_DESCRIPTION}}:** what the issue is, in the target's own component and class names.
