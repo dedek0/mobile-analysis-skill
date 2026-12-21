@@ -692,7 +692,156 @@ def _entry_soname(entry: dict) -> str:
     return macho.get("soname") or ""
 
 
-def inventory(target: Path, rules: dict) -> dict:
+CODE_EXTS = {".java", ".kt", ".kts", ".smali", ".js", ".jsx", ".ts", ".tsx",
+             ".c", ".cc", ".cpp", ".h", ".hpp", ".m", ".mm", ".swift"}
+LOAD_LIBRARY_RE = re.compile(r"System\.loadLibrary\(\s*[\"']([^\"']+)[\"']")
+LOAD_PATH_RE = re.compile(r"System\.load\(\s*[\"']([^\"']+)[\"']")
+DLOPEN_RE = re.compile(r"dlopen\(\s*[\"']([^\"']+)[\"']")
+DLSYM_RE = re.compile(r"dlsym\([^;]*[\"']([^\"']+)[\"']")
+REGISTER_NATIVES_RE = re.compile(r"RegisterNatives\s*\(")
+JNI_ONLOAD_RE = re.compile(r"\bJNI_OnLoad\b")
+NATIVE_JAVA_RE = re.compile(r"\bnative\s+[\w<>\[\], ?.]+\s+(\w+)\s*\(")
+NATIVE_SMALI_RE = re.compile(r"^\s*\.method\b[^\n]*\bnative\b[^\n]*\s(\w+)\s*\(")
+JSI_RE = re.compile(r"TurboModuleRegistry\.get(?:Enforcing)?\(\s*[\"']([^\"']+)[\"']|"
+                    r"jsi::(?:Function|Object|HostObject)|install\w*\(\s*[\"']([^\"']+)[\"']")
+
+
+def _normalize_library_name(name: str) -> str:
+    base = Path(name.strip()).name
+    if not base.lower().startswith("lib"):
+        base = "lib" + base
+    if not base.lower().endswith(".so") and "." not in base:
+        base += ".so"
+    return base
+
+
+def scan_code_dir(code_dir: Path) -> dict:
+    """Scan decompiled Java/Kotlin/smali/JS/native sources for load/JNI sites (issue #79)."""
+    sites: list[dict] = []
+    file_libs: dict[str, set[str]] = {}
+    for path in sorted(code_dir.rglob("*")):
+        if not path.is_file() or path.suffix.lower() not in CODE_EXTS:
+            continue
+        try:
+            if path.stat().st_size > 4 * 1024 * 1024:
+                continue
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        rel = path.relative_to(code_dir).as_posix()
+        for line_no, line in enumerate(text.splitlines(), 1):
+            snippet = line.strip()[:200]
+            matched_libs: list[str] = []
+            for kind, regex in (("loadLibrary", LOAD_LIBRARY_RE), ("load", LOAD_PATH_RE),
+                                ("dlopen", DLOPEN_RE)):
+                for match in regex.finditer(line):
+                    lib = _normalize_library_name(match.group(1))
+                    if lib:
+                        matched_libs.append(lib)
+                        sites.append({"library": lib, "kind": kind, "file": rel,
+                                      "line": line_no, "snippet": snippet})
+            if DLSYM_RE.search(line):
+                for lib in matched_libs:
+                    sites.append({"library": lib, "kind": "dlsym", "file": rel,
+                                  "line": line_no, "snippet": snippet})
+                if not matched_libs:
+                    sites.append({"library": None, "kind": "dlsym", "file": rel,
+                                  "line": line_no, "snippet": snippet})
+            if REGISTER_NATIVES_RE.search(line):
+                for lib in matched_libs or [None]:
+                    sites.append({"library": lib, "kind": "register_natives", "file": rel,
+                                  "line": line_no, "snippet": snippet})
+            if JNI_ONLOAD_RE.search(line):
+                for lib in matched_libs or [None]:
+                    sites.append({"library": lib, "kind": "jni_onload", "file": rel,
+                                  "line": line_no, "snippet": snippet})
+            native_match = NATIVE_SMALI_RE.search(line) or NATIVE_JAVA_RE.search(line)
+            if native_match:
+                method = native_match.group(1)
+                for lib in matched_libs or [None]:
+                    sites.append({"library": lib, "kind": "native_declaration", "method": method,
+                                  "file": rel, "line": line_no, "snippet": snippet})
+            jsi = JSI_RE.search(line)
+            if jsi:
+                module_name = jsi.group(1) or jsi.group(2) or ""
+                for lib in matched_libs or [None]:
+                    sites.append({"library": lib, "kind": "jsi_binding", "module": module_name,
+                                  "file": rel, "line": line_no, "snippet": snippet})
+            if matched_libs:
+                file_libs.setdefault(rel, set()).update(matched_libs)
+    return {"sites": sites, "file_libs": file_libs}
+
+
+def attach_code_sites(records: list[dict], scan: dict) -> None:
+    all_libs = []
+    for record in records:
+        names = {record.get("soname", "")}
+        names |= {Path(p).name for p in record.get("paths", [])}
+        record_names = {_normalize_library_name(n) for n in names if n}
+        record_names |= {n for n in names if n}
+        all_libs.append((record, record_names))
+    for record, _ in all_libs:
+        record["call_sites"] = []
+        record["jni_registration"] = {
+            "mode": "unknown",
+            "static_exports": list(record.get("jni_entrypoints") or []),
+            "static_export_count": len(record.get("jni_entrypoints") or []),
+            "dynamic_register_natives": False,
+            "jni_onload": bool(record.get("has_jni_onload")),
+            "evidence": [],
+        }
+    if not scan:
+        for record, _ in all_libs:
+            if record.get("jni_entrypoints"):
+                record["jni_registration"]["mode"] = "static"
+        return
+
+    for record, record_names in all_libs:
+        reg = record["jni_registration"]
+        for site in scan["sites"]:
+            attach = False
+            kind = site["kind"]
+            if site.get("library"):
+                attach = site["library"] in record_names
+            elif kind in {"register_natives", "jni_onload", "dlsym", "jsi_binding"}:
+                file = site["file"]
+                file_libs = scan["file_libs"].get(file, set())
+                attach = bool(record_names & file_libs) or (not file_libs and len(records) == 1)
+            elif kind == "native_declaration":
+                method = site.get("method", "")
+                file = site["file"]
+                file_libs = scan["file_libs"].get(file, set())
+                exports = record.get("jni_entrypoints") or []
+                export_match = any(str(sym).endswith("_" + method) or f"_{method}" in str(sym)
+                                   for sym in exports)
+                attach = bool(record_names & file_libs) or export_match or (
+                    not file_libs and len(records) == 1)
+            if not attach:
+                continue
+            clean_site = {k: v for k, v in site.items() if v is not None and k != "library"}
+            if clean_site not in record["call_sites"]:
+                record["call_sites"].append(clean_site)
+            if kind == "register_natives":
+                reg["dynamic_register_natives"] = True
+                reg["evidence"].append(f"{site['file']}:{site['line']} register_natives")
+            elif kind == "jni_onload":
+                reg["jni_onload"] = True
+                reg["evidence"].append(f"{site['file']}:{site['line']} JNI_OnLoad")
+            elif kind == "dlsym":
+                reg["evidence"].append(f"{site['file']}:{site['line']} dlsym")
+            elif kind == "jsi_binding":
+                reg["evidence"].append(f"{site['file']}:{site['line']} jsi_binding")
+        if reg["dynamic_register_natives"]:
+            reg["mode"] = "dynamic" if not reg["static_export_count"] else "dynamic+static"
+        elif reg["static_export_count"]:
+            reg["mode"] = "static"
+        elif reg["jni_onload"]:
+            reg["mode"] = "dynamic"
+        else:
+            reg["mode"] = "none" if record.get("format") == "elf" else "unknown"
+
+
+def inventory(target: Path, rules: dict, code_dir: Path | None = None) -> dict:
     libs, input_mode, warnings = iter_libraries(target)
     parsed: list[dict] = []
     skipped: list[str] = []
@@ -811,6 +960,18 @@ def inventory(target: Path, rules: dict) -> dict:
                 entry["warnings"].append("Mach-O slice is encrypted (LC_ENCRYPTION_INFO cryptid != 0)")
         records.append(entry)
 
+    if code_dir is not None:
+        code_dir = code_dir.resolve()
+        if not code_dir.is_dir():
+            raise SystemExit(f"error: --code-dir must be a directory: {code_dir}")
+        scan = scan_code_dir(code_dir)
+        attach_code_sites(records, scan)
+        call_sites_total = sum(len(r.get("call_sites", [])) for r in records)
+        if not any(r.get("call_sites") for r in records):
+            warnings.append(f"--code-dir {code_dir} had no matching library/JNI call sites")
+    else:
+        attach_code_sites(records, {})
+        call_sites_total = 0
     by_abi: Counter = Counter()
     for record in records:
         for abi in record["abis"]:
@@ -818,6 +979,8 @@ def inventory(target: Path, rules: dict) -> dict:
     return {
         "target": str(target.resolve()),
         "input_mode": input_mode,
+        "code_dir": str(code_dir) if code_dir is not None else None,
+        "call_sites_total": call_sites_total,
         "libraries_found": len(libs),
         "libraries_unique": len(records),
         "skipped": skipped,
@@ -929,6 +1092,15 @@ def write_outputs(engagement: Path, result: dict, min_confidence: str) -> tuple[
             lines.append(f"- Exported symbols: {record['exported_symbols']}; JNI_OnLoad: {_fmt_bool(record['has_jni_onload'])}")
             if record["jni_entrypoints"]:
                 lines.append(f"- JNI entrypoints: {', '.join(f'`{s}`' for s in record['jni_entrypoints'])}")
+            jni_reg = record.get("jni_registration") or {}
+            lines.append(f"- JNI registration: mode={jni_reg.get('mode', 'unknown')}, "
+                         f"static_exports={jni_reg.get('static_export_count', 0)}, "
+                         f"dynamic_register_natives={_fmt_bool(jni_reg.get('dynamic_register_natives'))}")
+            if record.get("call_sites"):
+                lines.append("- Call sites:")
+                for site in record["call_sites"][:20]:
+                    extra = f" ({site.get('module') or site.get('method')})" if (site.get("module") or site.get("method")) else ""
+                    lines.append(f"  - `{site['file']}:{site['line']}` {site['kind']}{extra}: `{site['snippet']}`")
             if record["fingerprints"]:
                 lines.append("- Fingerprints:")
                 for fp in record["fingerprints"]:
@@ -966,6 +1138,8 @@ def write_outputs(engagement: Path, result: dict, min_confidence: str) -> tuple[
         "skipped": result["skipped"],
         "load_order_signal_count": sum(
             len((r.get("load_order") or {}).get("signals", [])) for r in records),
+        "code_dir": result.get("code_dir"),
+        "call_sites_total": result.get("call_sites_total", 0),
     }, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return records, jsonl, md, meta
 
@@ -1239,6 +1413,44 @@ def run_self_test() -> int:
         check("Mach-O inventory writes JSONL/markdown/meta with arch and degraded notes",
               mrecords and mjsonl.is_file() and "Mach-O:" in mtext and "degraded" in mtext)
 
+    # Issue #79: call-site correlation with a small Java/smali fixture.
+    with tempfile.TemporaryDirectory() as tmp:
+        code_dir = Path(tmp) / "decompiled-src"
+        (code_dir / "com" / "example").mkdir(parents=True)
+        (code_dir / "com" / "example" / "Native.java").write_text(
+            "package com.example;\n"
+            "public class Native {\n"
+            "  static { System.loadLibrary(\"demo\"); }\n"
+            "  public native void doWork();\n"
+            "  void register(env, clazz, methods) { RegisterNatives(env, clazz, methods, 1); }\n"
+            "}\n", encoding="utf-8")
+        (code_dir / "smali").mkdir()
+        (code_dir / "smali" / "Bridge.smali").write_text(
+            ".method public native do()V\n.end method\n", encoding="utf-8")
+        (code_dir / "extra.js").write_text(
+            "const m = TurboModuleRegistry.get('DemoModule');\n", encoding="utf-8")
+        apk = Path(tmp) / "demo.apk"
+        with zipfile.ZipFile(apk, "w") as zf:
+            zf.writestr("lib/arm64-v8a/libdemo.so", raw)
+        corr = inventory(apk, rules, code_dir=code_dir)
+        rec = corr["records"][0]
+        kinds = {s["kind"] for s in rec.get("call_sites", [])}
+        check("--code-dir correlates loadLibrary/native/RegisterNatives into call_sites",
+              rec.get("call_sites") and "loadLibrary" in kinds
+              and "native_declaration" in kinds
+              and any(s["file"].endswith("Native.java") and s["line"] == 3 for s in rec["call_sites"]),
+              str(rec.get("call_sites")))
+        reg = rec.get("jni_registration", {})
+        check("jni_registration summary distinguishes static exports vs dynamic registration",
+              reg.get("mode") in {"dynamic", "dynamic+static"}
+              and reg.get("dynamic_register_natives") is True
+              and reg.get("static_export_count", 0) >= 1,
+              str(reg))
+        no_code = inventory(apk, rules)
+        check("without --code-dir call_sites is empty and jni_registration still derives from ELF",
+              no_code["records"][0].get("call_sites") == []
+              and no_code["records"][0]["jni_registration"]["mode"] in {"static", "dynamic", "none", "unknown"})
+
     print(f"\n{len(rules['fingerprints'])} fingerprint(s), {len(rules['risk_signals'])} risk signal(s); "
           f"{'all checks passed' if not failures else f'{failures} check(s) failed'}")
     return 1 if failures else 0
@@ -1256,6 +1468,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--engagement", type=Path, help="engagement-<slug>/ directory that receives findings/")
     parser.add_argument("--min-confidence", choices=["low", "medium", "high"], default="low",
                         help="drop fingerprints/risk tags below this confidence (default: low)")
+    parser.add_argument("--code-dir", type=Path,
+                        help="optional decompiled source tree (jadx/apktool/JS) for loadLibrary/JNI/JSI call sites")
     parser.add_argument("--self-test", action="store_true", help="run the fixture self-tests and exit")
     return parser
 
@@ -1276,7 +1490,7 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
     rules = load_rules()
-    result = inventory(args.target, rules)
+    result = inventory(args.target, rules, code_dir=args.code_dir)
     records, jsonl, md, meta = write_outputs(engagement, result, args.min_confidence)
     try:
         shown = jsonl.relative_to(engagement.parent)

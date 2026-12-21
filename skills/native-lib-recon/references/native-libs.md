@@ -95,3 +95,13 @@ and the base `advanced-attacks.md` §E. Rules for every row:
   checks.
 - `rasp-bypass-scan` owns the control-level bypass feasibility (ADV-60..72);
   ELF-20/21 are the native-implementation angle only.
+
+
+## Correlating native exports with call sites and JNI registration (issue #79)
+
+Pass `--code-dir <decompiled-dir>` (jadx/apktool output or decompiled JS) to `elf_fingerprint.py`. Each library record then carries:
+
+- `call_sites[]`: `{kind, file, line, snippet, method?, module?}` for `loadLibrary`/`load`/`dlopen`, `dlsym`, `native` declarations, `RegisterNatives`/`JNI_OnLoad` and JS/JSI bindings (`TurboModuleRegistry.get`, `jsi::*`).
+- `jni_registration`: `{mode: static|dynamic|dynamic+static|none|unknown, static_exports, static_export_count, dynamic_register_natives, jni_onload, evidence[]}`.
+
+How to confirm reachability before filing: (1) read the cited call-site and show the Java/Kotlin/JS action that reaches it; (2) for a static export (ELF-07), check the `native` declaration and exported symbol name; (3) for dynamic registration, hook `JNI_OnLoad`/`RegisterNatives` with Frida or trace the registration array to recover method names, then invoke the protected action on a test build; (4) if no call site exists, report the export only as an inventory candidate, not a reachable finding. Keep the finding to the library/problem class and cite the call site + symbol as evidence.
