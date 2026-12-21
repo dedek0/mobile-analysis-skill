@@ -77,7 +77,7 @@ to the 18-agent roster, no status values and no finding-ID prefix outside
    python3 "$SKILL_DIR/scripts/race_scan.py" <decompiled-dir|apk|ipa> \
        --engagement engagement-<slug>/ --platform auto --min-confidence low
    ```
-   It writes `findings/race-candidates.{jsonl,md,meta.json}`. Read `input_mode`
+   It writes `findings/race-candidates.{jsonl,md,meta.json}`. Record the pre-pass in the coverage ledger with `orchestrate.py phase engagement-<slug>/ prepass:race-condition-scan --by scripts/race_scan.py --meta findings/race-candidates.meta.json` (issue #68); `validate --coverage` requires it when `race-condition-scan` is declared in `scope.md`. Read `input_mode`
    and `warnings`; a raw archive is **degraded input** (binary manifest/DEX
    invisible) and that limitation belongs in Appendix C and in the affected
    findings' `notes`. Prefer the decompiled tree preflight already verifies.

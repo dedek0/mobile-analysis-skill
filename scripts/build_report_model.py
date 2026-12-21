@@ -453,6 +453,17 @@ def build_model(engagement: Path) -> dict:
             f"({decompile.get('skipped_percent', 0)}%) across "
             f"{decompile.get('classes_with_skipped', 0)} class(es); part of cited paths may be undecompiled"
         )
+    raw_bundle_prepasses = coverage.get("bundle_prepasses") or []
+    bundle_prepasses = sorted(
+        [dict(item) for item in raw_bundle_prepasses if isinstance(item, dict)],
+        key=lambda item: str(item.get("phase", "")),
+    )
+    for prepass in bundle_prepasses:
+        if prepass.get("degraded") or prepass.get("warnings"):
+            coverage_gaps.append(
+                f"bundle pre-pass {prepass.get('phase')} degraded/input_mode="
+                f"{prepass.get('input_mode')} warnings={len(prepass.get('warnings') or [])}"
+            )
 
     all_ids = set(raw_by_id) | {f["finding_id"] for f in findings}
     canonical_map = summary.get("canonicals", {})
@@ -538,6 +549,13 @@ def build_model(engagement: Path) -> dict:
             "targeted_concern": scope_cov.get("targeted_concern")
             or scope_fields.get("targeted concern"),
             "embedded_module_scope": embedded_scope_decision(scope_text),
+            "declared_bundles": sorted([
+                bundle for bundle in ("race-condition-scan", "rasp-bypass-scan",
+                                      "native-lib-recon", "sdk-audit")
+                if any(bundle.lower() in line.lower() for line in (scope_text or "").splitlines()
+                       if re.match(r"^-\s*(bundle|bundles|declared bundles|targeted concern|in scope):",
+                                   line, re.IGNORECASE))
+            ]),
         },
         "counts": {
             "records_total": len(distance_rows),
@@ -554,6 +572,7 @@ def build_model(engagement: Path) -> dict:
         "attack_surface": profile["attack_surface"],
         "masvs_rows": masvs_rows,
         "coverage_gaps": sorted(set(coverage_gaps)),
+        "bundle_prepasses": bundle_prepasses,
         "decompile_coverage": None if not decompile else {
             "classes_total": decompile.get("classes_total"),
             "classes_with_skipped": decompile.get("classes_with_skipped"),

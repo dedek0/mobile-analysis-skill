@@ -326,6 +326,8 @@ Specialists never append to the shared `findings.jsonl` concurrently: each write
 
 Preflight also detects embedded/secondary modules (AAB feature modules, secondary RN/Hermes/JS bundles, apps or web roots in `assets/`, iOS extensions) and writes them to `preflight.json` and `target-profile.md`. After recon the orchestrator asks the user whether findings in each module count as artifact findings or are reported separately, records the decision in `scope.md`, and findings carry the structured `attribution: {owner, module, package, version, source}` field (issue #67); the report groups and labels first-party vs embedded-module findings and states the scope decision.
 
+Complementary bundle pre-passes are recorded with `orchestrate.py phase <engagement> prepass:<bundle> --by scripts/<script>.py --meta <meta.json>`; `coverage-summary.json`/the report attestation show `input_mode`, counts and warnings, and `validate --coverage` flags missing or stale declared-bundle pre-passes (issue #68).
+
 Terminal findings are not locked forever: `reopen` moves one back to `under-review` (clearing `final_severity`/`final_rating_reason`) so a late skeptic or corrected premise can be re-decided, and `revise` changes `final_severity`/`final_rating_reason` with an explicit reason. Every transition (decide/shortcut/under-review/reopen/revise) is appended to `findings/history.jsonl`. `decide` stores a `panel_fingerprint` (sha256 + mtime of the prosecutor/skeptic JSON files); if any verdict file changes afterwards, `validate` fails and requires reopen + re-decision. `severity_initial` is never modified.
 
 Two gates keep an engagement honest about what actually ran (issue #13):

@@ -71,7 +71,7 @@ its own.
        --engagement engagement-<slug>/ --platform auto --min-confidence low
    ```
    It writes `findings/rasp-candidates.{jsonl,md}` and
-   `findings/rasp-candidates.meta.json`. Read the metadata's `input_mode` and
+   `findings/rasp-candidates.meta.json`. Record the pre-pass with `orchestrate.py phase engagement-<slug>/ prepass:rasp-bypass-scan --by scripts/rasp_scan.py --meta findings/rasp-candidates.meta.json` (issue #68); it is required when `rasp-bypass-scan` is declared in `scope.md`. Read the metadata's `input_mode` and
    `warnings`; a raw archive is **degraded input** (binary manifest/DEX/plist
    invisible) and that limitation must reach Appendix C and each affected
    finding's `notes`. Prefer the decompiled tree Phase 1b already verifies.

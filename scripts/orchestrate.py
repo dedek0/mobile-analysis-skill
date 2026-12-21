@@ -271,6 +271,36 @@ def skeptic_mds(engagement: Path, fid: str) -> list[Path]:
 # --------------------------------------------------------------------------- #
 
 PHASES = ("recon-triage", "preflight", "taint-prepass", "specialists", "dynamic", "panel", "report", "dedup")
+BUNDLE_META = {
+    "race-condition-scan": "race-candidates.meta.json",
+    "rasp-bypass-scan": "rasp-candidates.meta.json",
+    "native-lib-recon": "native-libs.meta.json",
+    "sdk-audit": "sdk-inventory.meta.json",
+}
+
+
+def valid_phase(phase: str) -> bool:
+    return phase in PHASES or bool(re.fullmatch(r"prepass:[a-z0-9][a-z0-9-]*", phase))
+
+
+def declared_bundles(engagement: Path) -> list[str]:
+    """Bundles declared in scope.md (bundle line, targeted concern or in scope)."""
+    path = scope_path(engagement)
+    if not path.exists():
+        return []
+    declared: set[str] = set()
+    for line in path.read_text(encoding="utf-8").splitlines():
+        match = re.match(r"^-\s*([^:]+):\s*(.*)$", line)
+        if not match:
+            continue
+        key = match.group(1).strip().lower()
+        value = match.group(2).strip().lower()
+        if key not in {"bundle", "bundles", "declared bundles", "targeted concern", "in scope"}:
+            continue
+        for bundle in BUNDLE_META:
+            if bundle.lower() in value:
+                declared.add(bundle)
+    return sorted(declared)
 
 
 def phases_path(engagement: Path) -> Path:
@@ -296,17 +326,31 @@ def phase_states(engagement: Path) -> dict[str, dict]:
     """Last record per phase wins."""
     states: dict[str, dict] = {}
     for rec in read_phases(engagement):
-        states[rec.get("phase", "?")] = {"state": rec.get("state"), "by": rec.get("by", "")}
+        entry = {"state": rec.get("state"), "by": rec.get("by", "")}
+        for key in ("meta_path", "meta_sha256"):
+            if rec.get(key):
+                entry[key] = rec[key]
+        states[rec.get("phase", "?")] = entry
     return states
 
 
-def record_phase(engagement: Path, phase: str, by: str, state: str = "done") -> None:
-    if phase not in PHASES:
-        raise SystemExit(f"error: unknown phase '{phase}' (one of: {', '.join(PHASES)})")
+def record_phase(engagement: Path, phase: str, by: str, state: str = "done",
+                 meta: dict | None = None, meta_path: str | None = None,
+                 meta_sha256: str | None = None) -> None:
+    if not valid_phase(phase):
+        raise SystemExit(
+            f"error: unknown phase '{phase}' (one of: {', '.join(PHASES)}, or prepass:<bundle>)")
     source = phases_path(engagement)
     source.parent.mkdir(parents=True, exist_ok=True)
+    record = {"phase": phase, "state": state, "by": by}
+    if meta is not None:
+        record["meta"] = meta
+    if meta_path:
+        record["meta_path"] = meta_path
+    if meta_sha256:
+        record["meta_sha256"] = meta_sha256
     with open(source, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps({"phase": phase, "state": state, "by": by}) + "\n")
+        fh.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
 def _ensure_phase_recorded(engagement: Path, phase: str, by: str) -> bool:
@@ -1666,14 +1710,44 @@ def cmd_phase(args: argparse.Namespace) -> int:
     """Record a pipeline phase in findings/phases.jsonl (issue #13 ledger)."""
     engagement = args.engagement.resolve()
     ensure_authorized(engagement, f"record phase '{args.phase}'")
-    if args.phase not in PHASES:
-        print(f"error: unknown phase '{args.phase}' (one of: {', '.join(PHASES)})", file=sys.stderr)
+    if not valid_phase(args.phase):
+        print(f"error: unknown phase '{args.phase}' (one of: {', '.join(PHASES)}, or prepass:<bundle>)",
+              file=sys.stderr)
         return 2
     if getattr(args, "start", False) and getattr(args, "done", False):
         print("error: choose --start or --done, not both", file=sys.stderr)
         return 2
     state = "start" if args.start else "done"
     by = args.by or "orchestrating-session"
+    meta_data = None
+    meta_rel = None
+    meta_sha = None
+    if args.phase.startswith("prepass:") and state == "done":
+        bundle = args.phase.split(":", 1)[1]
+        meta_arg = getattr(args, "meta", None)
+        candidate = Path(meta_arg) if meta_arg else (
+            engagement / "findings" / BUNDLE_META[bundle] if bundle in BUNDLE_META else None)
+        if candidate is not None and not candidate.is_absolute() and not candidate.exists():
+            alt = engagement / candidate
+            if alt.exists():
+                candidate = alt
+        if candidate is None or not candidate.exists():
+            print(f"error: prepass phase '{args.phase}' requires --meta <meta.json> "
+                  "(or the bundle's default findings/*.meta.json)", file=sys.stderr)
+            return 2
+        try:
+            meta_data = json.loads(candidate.read_text(encoding="utf-8"))
+            meta_sha = hashlib.sha256(candidate.read_bytes()).hexdigest()
+        except (OSError, json.JSONDecodeError) as exc:
+            print(f"error: cannot read --meta {candidate}: {exc}", file=sys.stderr)
+            return 2
+        if not isinstance(meta_data, dict):
+            print("error: --meta must contain a JSON object", file=sys.stderr)
+            return 2
+        try:
+            meta_rel = candidate.resolve().relative_to(engagement.resolve()).as_posix()
+        except ValueError:
+            meta_rel = str(candidate.resolve())
     if args.phase == "panel" and state == "done":
         records, warnings = load_findings(engagement)
         for w in warnings:
@@ -1715,8 +1789,13 @@ def cmd_phase(args: argparse.Namespace) -> int:
         print("warning: recon-triage recorded as done by someone other than the mobile-recon-triage "
               "agent; an orchestrator-authored target-profile is a coverage gap (issue #13)",
               file=sys.stderr)
-    record_phase(engagement, args.phase, by, state)
-    print(f"recorded phase '{args.phase}' {state} (by: {by})")
+    record_phase(engagement, args.phase, by, state, meta=meta_data,
+                 meta_path=meta_rel, meta_sha256=meta_sha)
+    extra = ""
+    if meta_data is not None:
+        extra = (f" [input_mode={meta_data.get('input_mode', meta_data.get('manifest_mode', '?'))}, "
+                 f"warnings={len(meta_data.get('warnings', []) or [])}]")
+    print(f"recorded phase '{args.phase}' {state} (by: {by}){extra}")
     return 0
 
 
@@ -1839,6 +1918,32 @@ def _validate_coverage(engagement: Path, records: list[dict]) -> int:
               f"{', '.join(panel_status['invalid_panels'])} "
               "(fix or reopen + re-decide; check: orchestrate.py panel-status <engagement>/)")
         problems += 1
+
+    for bundle in declared_bundles(engagement):
+        phase_name = f"prepass:{bundle}"
+        state = states.get(phase_name, {})
+        script = BUNDLE_META.get(bundle, "scripts/<prepass>.py")
+        meta_file = f"findings/{script}"
+        if state.get("state") != "done":
+            print(f"error: bundle '{bundle}' is declared in scope.md but its pre-pass is not recorded "
+                  f"(record with: orchestrate.py phase <engagement>/ {phase_name} --by scripts/{script} "
+                  f"--meta {meta_file})")
+            problems += 1
+            continue
+        meta_path = state.get("meta_path")
+        if meta_path:
+            current_path = Path(meta_path)
+            if not current_path.is_absolute():
+                current_path = engagement / current_path
+            if not current_path.exists():
+                print(f"error: bundle '{bundle}' pre-pass meta file missing: {meta_path} (stale record)")
+                problems += 1
+            else:
+                current_sha = hashlib.sha256(current_path.read_bytes()).hexdigest()
+                if state.get("meta_sha256") and current_sha != state.get("meta_sha256"):
+                    print(f"error: bundle '{bundle}' pre-pass meta changed after it was recorded "
+                          f"(stale record); re-run the pre-pass and record {phase_name} again")
+                    problems += 1
 
     if states.get("panel", {}).get("state") != "done":
         print("error: Phase 4 panel not recorded for a full audit (decide records it automatically; "
@@ -3027,6 +3132,57 @@ def run_self_test() -> int:
         if not ok:
             failures += 1
 
+    # Issue #68: complementary bundle prepass phases in the coverage ledger.
+    with tempfile.TemporaryDirectory() as tmp:
+        eng = Path(tmp) / "engagement-prepass"
+        (eng / "findings").mkdir(parents=True)
+        scope_path(eng).write_text(
+            "# Scope\n- Authorization: own-app\n- Coverage: full-audit\n"
+            "- Target: com.example.app\n- Dynamic testing: none\n"
+            "- Bundles: race-condition-scan\n", encoding="utf-8")
+        save_findings(eng, [])
+        phases_path(eng).write_text("", encoding="utf-8")
+        record_phase(eng, "recon-triage", "mobile-recon-triage")
+        record_phase(eng, "preflight", "scripts/preflight.py")
+        record_phase(eng, "taint-prepass", "scripts/taint_engine.py")
+        (eng / "preflight.json").write_text(json.dumps({
+            "primary_stack": "native-android", "allow_missing": False,
+            "missing_required": [], "routing": {"required": []},
+        }), encoding="utf-8")
+        meta_path = eng / "findings" / "race-candidates.meta.json"
+        meta_path.write_text(json.dumps({
+            "input_mode": "raw-archive", "candidates": 2, "warnings": ["oversized entry"]}),
+            encoding="utf-8")
+        rc = cmd_phase(argparse.Namespace(
+            engagement=eng, phase="prepass:race-condition-scan", start=False, done=True,
+            by="scripts/race_scan.py", meta=str(meta_path)))
+        rows = [r for r in read_phases(eng) if r.get("phase") == "prepass:race-condition-scan"]
+        ok = (rc == 0 and len(rows) == 1
+              and rows[0].get("meta", {}).get("input_mode") == "raw-archive"
+              and rows[0].get("meta_sha256") and rows[0].get("meta_path"))
+        print(f"self-test [{'ok' if ok else 'FAIL'}] phase prepass:<bundle> records meta and hash in the coverage ledger")
+        if not ok:
+            failures += 1
+
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            cmd_validate(argparse.Namespace(engagement=eng, coverage=True))
+        ok = "bundle 'race-condition-scan'" not in buf.getvalue()
+        print(f"self-test [{'ok' if ok else 'FAIL'}] validate --coverage accepts a recorded declared-bundle pre-pass")
+        if not ok:
+            failures += 1
+
+        meta_path.write_text(json.dumps({
+            "input_mode": "raw-archive", "candidates": 3, "warnings": ["oversized entry"]}),
+            encoding="utf-8")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            cmd_validate(argparse.Namespace(engagement=eng, coverage=True))
+        ok = "stale record" in buf.getvalue()
+        print(f"self-test [{'ok' if ok else 'FAIL'}] validate --coverage flags a stale bundle pre-pass meta file")
+        if not ok:
+            failures += 1
+
     return 1 if failures else 0
 
 
@@ -3077,10 +3233,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("phase", help="record a pipeline phase in findings/phases.jsonl (the coverage ledger)")
     engagement_arg(sp)
-    sp.add_argument("phase", choices=list(PHASES), help="phase name")
+    sp.add_argument("phase", help="phase name, or prepass:<bundle> for a complementary bundle pre-pass")
     sp.add_argument("--start", action="store_true", help="record the phase as started instead of done")
     sp.add_argument("--done", action="store_true", help="record the phase as done (the default; explicit form used in remediation messages)")
     sp.add_argument("--by", help="who ran it: an agent name (e.g. mobile-recon-triage) or a script path")
+    sp.add_argument("--meta", help="bundle pre-pass meta.json (required for prepass:<bundle> unless a default exists)")
     sp.set_defaults(func=cmd_phase)
 
     sp = sub.add_parser("collect",
