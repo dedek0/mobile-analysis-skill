@@ -451,7 +451,7 @@ mobile-analysis-skill/
 │   ├── taint_engine.py                    # Semgrep / FlowDroid / Hermes taint pre-pass
 │   ├── validate_findings.py               # findings.jsonl contract check (warns only)
 │   ├── cvss31.py                          # CVSS 3.1 base score from a finding's vector
-│   ├── decision_summary.py                # writes findings/decision-summary.json for the synthesizer
+│   ├── decision_summary.py                # writes findings/decision-summary.json (+ distinct/merged counts) for the synthesizer
 │   ├── check_report_parity.py             # EN vs PT-BR report parity check
 │   ├── install.py                         # install the toolkit into claude / opencode
 │   └── sync_opencode_agents.py            # regenerate .opencode/agents/ from agents/

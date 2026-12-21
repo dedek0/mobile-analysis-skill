@@ -91,6 +91,7 @@ python3 scripts/validate_findings.py --self-test
 python3 scripts/install.py --lint --all-skills
 python3 scripts/install.py --self-test
 python3 scripts/orchestrate.py --self-test
+python3 scripts/decision_summary.py --self-test
 python3 scripts/preflight.py --self-test
 python3 scripts/check_report_parity.py --self-test
 python3 scripts/taint_engine.py --self-test

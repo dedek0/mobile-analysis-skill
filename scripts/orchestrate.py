@@ -255,6 +255,7 @@ def _dedup_records(records: list[dict]) -> int:
             note = f"merged {other.get('finding_id')} into {keep.get('finding_id')} (same fingerprint)"
             keep["notes"] = (keep.get("notes", "") + " " + note).strip()
             other["status"] = "informational"
+            other["merged_into"] = keep.get("finding_id")
             other["final_rating_reason"] = f"merged into {keep.get('finding_id')}"
             other["final_severity"] = keep.get("severity_initial")
             merged += 1
@@ -293,6 +294,7 @@ def _merge_near_duplicate(canonical: dict, dup: dict, reason: str) -> None:
         canonical.get("notes", "") + f" merged {did} into {cid} ({reason})"
     ).strip()
     dup["status"] = "informational"
+    dup["merged_into"] = cid
     dup["final_rating_reason"] = f"merged into {cid} ({reason})"
     dup["final_severity"] = canonical.get("severity_initial")
     dup["notes"] = (dup.get("notes", "") + f" merged into {cid} ({reason})").strip()
@@ -1442,6 +1444,7 @@ def run_self_test() -> int:
         by_id = {r["finding_id"]: r for r in merged}
         canonical, dup = by_id["AND-MRG-001"], by_id["AND-MRG-002"]
         ok = (dup.get("status") == "informational"
+              and dup.get("merged_into") == "AND-MRG-001"
               and dup.get("final_rating_reason") ==
               "merged into AND-MRG-001 (same JS bridge root cause described by two specialists)"
               and canonical.get("ref_ids") == ["TNT-02", "WEB-01"]
@@ -1667,6 +1670,7 @@ def run_self_test() -> int:
                   and str(r.get("final_rating_reason", "")).startswith("merged into")]
         states = phase_states(eng)
         ok = len(merged) == 1 \
+            and merged[0].get("merged_into") == "AND-TNT-001" \
             and states.get("dedup", {}).get("state") == "done" \
             and "auto" in str(states.get("dedup", {}).get("by", ""))
         print(f"self-test [{'ok' if ok else 'FAIL'}] under-review auto-runs dedup when the ledger has no dedup record")
