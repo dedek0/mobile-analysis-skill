@@ -16,6 +16,8 @@ deterministic and is currently left to the orchestrating model's memory:
 * ``check-panel``   — validate a finding's prosecutor/skeptic files before ``decide``;
 * ``decide``        — enforce the same panel gate, apply the severity-rating.md
                       decision rule to the structured verdicts, and write the result;
+* ``reopen``        — move a terminal finding back to ``under-review`` (with history);
+* ``revise``        — change a terminal finding's final severity/reason (with history);
 * ``consolidate``   — merge prosecutor case + skeptic verdicts + decision into the
                       canonical ``exploitation/<id>.md``;
 * ``shortcut``      — route low/info findings straight to ``informational``;
@@ -60,13 +62,14 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import io
 import json
 import re
 import shutil
 import sys
 import tempfile
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 try:
@@ -169,6 +172,81 @@ def ensure_authorized(engagement: Path, action: str) -> str:
 
 def prosecutor_md(engagement: Path, fid: str) -> Path:
     return engagement / "exploitation" / f"{fid}.md"
+
+
+def history_path(engagement: Path) -> Path:
+    return engagement / "findings" / "history.jsonl"
+
+
+def append_history(
+    engagement: Path,
+    finding_id: str,
+    action: str,
+    *,
+    from_status: object,
+    to_status: object,
+    from_severity: object,
+    to_severity: object,
+    reason: str,
+    actor: str = "orchestrator",
+    from_rating_reason: object = None,
+    to_rating_reason: object = None,
+) -> dict:
+    """Append a decision transition to findings/history.jsonl (issue #61)."""
+    entry = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "finding_id": finding_id,
+        "action": action,
+        "from_status": from_status,
+        "to_status": to_status,
+        "from_severity": from_severity,
+        "to_severity": to_severity,
+        "from_rating_reason": from_rating_reason,
+        "to_rating_reason": to_rating_reason,
+        "reason": reason,
+        "actor": actor,
+    }
+    path = history_path(engagement)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    return entry
+
+
+def current_panel_fingerprint(engagement: Path, finding_id: str) -> dict[str, dict]:
+    """Hash/mtime fingerprint of the prosecutor/skeptic JSON files (issue #61).
+
+    The consolidated ``<id>.md`` is deliberately excluded because ``consolidate``
+    rewrites it after the decision; only files ``decide`` reads are pinned.
+    """
+    files = [prosecutor_json(engagement, finding_id)]
+    files.extend(skeptic_jsons(engagement, finding_id))
+    fingerprint_out: dict[str, dict] = {}
+    for path in sorted(p for p in files if p.exists()):
+        try:
+            data = path.read_bytes()
+            stat = path.stat()
+        except OSError:
+            continue
+        rel = path.relative_to(engagement).as_posix()
+        fingerprint_out[rel] = {
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "mtime_ns": stat.st_mtime_ns,
+        }
+    return fingerprint_out
+
+
+def panel_fingerprint_changes(engagement: Path, rec: dict) -> list[str]:
+    """Return changed/removed/added panel file paths since the stored decision."""
+    stored = rec.get("panel_fingerprint")
+    if not isinstance(stored, dict) or not stored:
+        return []
+    current = current_panel_fingerprint(engagement, str(rec.get("finding_id")))
+    changes: list[str] = []
+    for path in sorted(set(stored) | set(current)):
+        if stored.get(path) != current.get(path):
+            changes.append(path)
+    return changes
 
 
 def skeptic_jsons(engagement: Path, fid: str) -> list[Path]:
@@ -558,9 +636,19 @@ def cmd_shortcut(args: argparse.Namespace) -> int:
 
     for fid in ids:
         rec = by_id[fid]
+        old_status = rec.get("status")
+        old_severity = rec.get("final_severity")
+        old_reason = rec.get("final_rating_reason")
         rec["status"] = "informational"
         rec["final_severity"] = rec.get("severity_initial")
         rec["final_rating_reason"] = reason
+        append_history(
+            engagement, fid, "shortcut",
+            from_status=old_status, to_status="informational",
+            from_severity=old_severity, to_severity=rec["final_severity"],
+            from_rating_reason=old_reason, to_rating_reason=reason,
+            reason=args.reason, actor=getattr(args, "actor", "orchestrator"),
+        )
         print(f"shortcut {fid} -> informational/{rec['final_severity']}")
 
     save_findings(engagement, records)
@@ -598,6 +686,16 @@ def cmd_under_review(args: argparse.Namespace) -> int:
     for r in records:
         if r.get("finding_id") in ids:
             if r.get("status") == "candidate":
+                if not args.dry_run:
+                    append_history(
+                        engagement, str(r.get("finding_id")), "under-review",
+                        from_status="candidate", to_status="under-review",
+                        from_severity=r.get("final_severity"), to_severity=r.get("final_severity"),
+                        from_rating_reason=r.get("final_rating_reason"),
+                        to_rating_reason=r.get("final_rating_reason"),
+                        reason="handed to the exploitation panel",
+                        actor=getattr(args, "actor", "orchestrator"),
+                    )
                 r["status"] = "under-review"
                 changed += 1
             elif r.get("status") == "under-review":
@@ -1101,7 +1199,17 @@ def cmd_decide(args: argparse.Namespace) -> int:
         print(f"warning: {w}", file=sys.stderr)
 
     fid = args.finding_id
+    prior = next((r for r in records if r.get("finding_id") == fid), None)
+    prev_status = prior.get("status") if prior else None
+    prev_severity = prior.get("final_severity") if prior else None
+    prev_reason = prior.get("final_rating_reason") if prior else None
+    fp_changes = panel_fingerprint_changes(engagement, prior) if prior else []
+    if fp_changes:
+        print(f"warning: {fid}: panel files changed since the last decision "
+              f"({', '.join(fp_changes)}); re-deciding from the current panel")
+
     rec, reason = _decide(records, engagement, fid, args.severity)
+    fingerprint = current_panel_fingerprint(engagement, fid)
 
     print(f"{fid}: {rec['status']} / {rec['final_severity']}")
     print(f"  reason: {reason}")
@@ -1110,10 +1218,99 @@ def cmd_decide(args: argparse.Namespace) -> int:
         print("  [dry-run] no write")
         return 0
 
+    rec["panel_fingerprint"] = fingerprint
     save_findings(engagement, records)
+    append_history(
+        engagement, fid, "decide",
+        from_status=prev_status, to_status=rec.get("status"),
+        from_severity=prev_severity, to_severity=rec.get("final_severity"),
+        from_rating_reason=prev_reason, to_rating_reason=rec.get("final_rating_reason"),
+        reason=reason, actor=getattr(args, "actor", "orchestrator"),
+    )
     print("  wrote status / final_severity / final_rating_reason")
     if _ensure_phase_recorded(engagement, "panel", "orchestrator"):
         print("  recorded phase 'panel' done (by: orchestrator)")
+    return 0
+
+
+def cmd_reopen(args: argparse.Namespace) -> int:
+    """Move a terminal finding back to under-review, recording history (issue #61)."""
+    engagement = args.engagement.resolve()
+    ensure_authorized(engagement, "reopen a terminal finding")
+    records, warnings = load_findings(engagement)
+    for w in warnings:
+        print(f"warning: {w}", file=sys.stderr)
+    fid = args.finding_id
+    rec = next((r for r in records if r.get("finding_id") == fid), None)
+    if rec is None:
+        raise SystemExit(f"error: finding {fid} not found in findings.jsonl")
+    if rec.get("status") not in TERMINAL:
+        raise SystemExit(
+            f"error: {fid} is {rec.get('status')}; reopen only applies to terminal findings")
+    reason = (args.reason or "").strip()
+    if not reason:
+        raise SystemExit("error: --reason must be non-empty")
+
+    old_status = rec.get("status")
+    old_severity = rec.get("final_severity")
+    old_reason = rec.get("final_rating_reason")
+    if args.dry_run:
+        print(f"[dry-run] would reopen {fid}: {old_status}/{old_severity} -> under-review")
+        return 0
+
+    rec["status"] = "under-review"
+    rec["final_severity"] = None
+    rec["final_rating_reason"] = None
+    save_findings(engagement, records)
+    append_history(
+        engagement, fid, "reopen",
+        from_status=old_status, to_status="under-review",
+        from_severity=old_severity, to_severity=None,
+        from_rating_reason=old_reason, to_rating_reason=None,
+        reason=reason, actor=getattr(args, "actor", "orchestrator"),
+    )
+    print(f"reopened {fid}: {old_status}/{old_severity} -> under-review")
+    return 0
+
+
+def cmd_revise(args: argparse.Namespace) -> int:
+    """Revise final_severity/final_rating_reason of a terminal finding (issue #61)."""
+    engagement = args.engagement.resolve()
+    ensure_authorized(engagement, "revise a terminal finding")
+    records, warnings = load_findings(engagement)
+    for w in warnings:
+        print(f"warning: {w}", file=sys.stderr)
+    fid = args.finding_id
+    rec = next((r for r in records if r.get("finding_id") == fid), None)
+    if rec is None:
+        raise SystemExit(f"error: finding {fid} not found in findings.jsonl")
+    if rec.get("status") not in TERMINAL:
+        raise SystemExit(
+            f"error: {fid} is {rec.get('status')}; revise only applies to terminal findings")
+    reason = (args.reason or "").strip()
+    if not reason:
+        raise SystemExit("error: --reason must be non-empty")
+    new_severity = args.severity if args.severity is not None else rec.get("final_severity")
+    if new_severity not in SEVERITIES:
+        raise SystemExit(
+            f"error: severity {new_severity!r} is not one of {sorted(SEVERITIES)}")
+    old_severity = rec.get("final_severity")
+    old_reason = rec.get("final_rating_reason")
+    if args.dry_run:
+        print(f"[dry-run] would revise {fid}: {old_severity} -> {new_severity}")
+        return 0
+
+    rec["final_severity"] = new_severity
+    rec["final_rating_reason"] = reason
+    save_findings(engagement, records)
+    append_history(
+        engagement, fid, "revise",
+        from_status=rec.get("status"), to_status=rec.get("status"),
+        from_severity=old_severity, to_severity=new_severity,
+        from_rating_reason=old_reason, to_rating_reason=reason,
+        reason=reason, actor=getattr(args, "actor", "orchestrator"),
+    )
+    print(f"revised {fid}: severity {old_severity} -> {new_severity}")
     return 0
 
 
@@ -1198,6 +1395,12 @@ def cmd_validate(args: argparse.Namespace) -> int:
             problems += 1
         seen.add(fid)
 
+        if status in TERMINAL:
+            changed_files = panel_fingerprint_changes(engagement, r)
+            if changed_files:
+                print(f"warning: {fid} panel files changed after the decision "
+                      f"({', '.join(changed_files)}); reopen and re-decide")
+                problems += 1
         if status in TERMINAL and status != "informational":
             if not (prosecutor_json(engagement, fid).exists() or prosecutor_md(engagement, fid).exists()):
                 print(f"warning: {fid} is {status} but has no prosecutor transcript")
@@ -2069,6 +2272,131 @@ def run_self_test() -> int:
         if not ok:
             failures += 1
 
+    # Issue #61: reopen/revise with audit history + panel fingerprint staleness.
+    with tempfile.TemporaryDirectory() as tmp:
+        eng = Path(tmp) / "engagement-reopen"
+        (eng / "findings").mkdir(parents=True)
+        (eng / "exploitation").mkdir(parents=True)
+        scope_path(eng).write_text(
+            "# Scope\n- Authorization: own-app\n- Coverage: full-audit\n"
+            "- Target: com.example.app\n- Dynamic testing: none\n", encoding="utf-8")
+        fid = "AND-REO-001"
+        save_findings(eng, [{
+            "finding_id": fid, "status": "under-review", "severity_initial": "medium",
+            "evidence": [{"type": "dynamic"}],
+        }])
+        (eng / "exploitation" / f"{fid}.md").write_text(
+            f"# Prosecutor case for {fid}\n## Attacker model\nlocal\n## Attack path\n1. step\n",
+            encoding="utf-8")
+        (eng / "exploitation" / f"{fid}.prosecutor.json").write_text(
+            json.dumps({"finding_id": fid, "proposed_severity": "medium",
+                        "static_unambiguous": False}), encoding="utf-8")
+        for label in ("a", "b"):
+            (eng / "exploitation" / f"{fid}.skeptic-{label}.json").write_text(json.dumps({
+                "finding_id": fid, "label": label, "verdict": "stands",
+                "closes_path": None, "checked": ["checked " + label],
+            }), encoding="utf-8")
+        (eng / "preflight.json").write_text(json.dumps({
+            "primary_stack": "native-android", "allow_missing": False, "missing_required": [],
+            "routing": {"required": [], "recommended": [], "not_applicable": []},
+        }), encoding="utf-8")
+        record_phase(eng, "recon-triage", "mobile-recon-triage")
+        record_phase(eng, "preflight", "scripts/preflight.py")
+        record_phase(eng, "taint-prepass", "scripts/taint_engine.py")
+
+        cmd_decide(argparse.Namespace(
+            engagement=eng, finding_id=fid, severity=None, actor="orchestrator", dry_run=False))
+        rec = next(r for r in load_findings(eng)[0] if r["finding_id"] == fid)
+        history = [json.loads(line) for line in
+                   history_path(eng).read_text(encoding="utf-8").splitlines() if line.strip()]
+        ok = (rec.get("status") == "confirmed"
+              and "exploitation/" + f"{fid}.prosecutor.json" in rec.get("panel_fingerprint", {})
+              and len(history) == 1
+              and history[0].get("action") == "decide"
+              and history[0].get("from_status") == "under-review"
+              and history[0].get("to_status") == "confirmed"
+              and history[0].get("to_severity") == "medium"
+              and history[0].get("actor") == "orchestrator")
+        print(f"self-test [{'ok' if ok else 'FAIL'}] decide stores the panel fingerprint and appends history")
+        if not ok:
+            failures += 1
+
+        # A late skeptic verdict changes the panel after the decision.
+        (eng / "exploitation" / f"{fid}.skeptic-b.json").write_text(json.dumps({
+            "finding_id": fid, "label": "b", "verdict": "refuted",
+            "well_evidenced": True, "closes_path": True, "reason": "late exact-match sanitizer",
+        }), encoding="utf-8")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = cmd_validate(argparse.Namespace(engagement=eng, coverage=False))
+        ok = rc != 0 and "panel files changed after the decision" in buf.getvalue()
+        print(f"self-test [{'ok' if ok else 'FAIL'}] changed skeptic file triggers a re-decision error")
+        if not ok:
+            failures += 1
+
+        cmd_reopen(argparse.Namespace(
+            engagement=eng, finding_id=fid, reason="late skeptic verdict arrived",
+            actor="orchestrator", dry_run=False))
+        rec = next(r for r in load_findings(eng)[0] if r["finding_id"] == fid)
+        history = [json.loads(line) for line in
+                   history_path(eng).read_text(encoding="utf-8").splitlines() if line.strip()]
+        ok = (rec.get("status") == "under-review"
+              and rec.get("final_severity") is None
+              and rec.get("final_rating_reason") is None
+              and rec.get("severity_initial") == "medium"
+              and history[-1].get("action") == "reopen"
+              and history[-1].get("from_status") == "confirmed"
+              and history[-1].get("to_status") == "under-review"
+              and history[-1].get("from_severity") == "medium")
+        print(f"self-test [{'ok' if ok else 'FAIL'}] reopen moves terminal -> under-review and records history")
+        if not ok:
+            failures += 1
+
+        cmd_decide(argparse.Namespace(
+            engagement=eng, finding_id=fid, severity=None, actor="orchestrator", dry_run=False))
+        rec = next(r for r in load_findings(eng)[0] if r["finding_id"] == fid)
+        history = [json.loads(line) for line in
+                   history_path(eng).read_text(encoding="utf-8").splitlines() if line.strip()]
+        decisions = [h for h in history if h.get("action") == "decide"]
+        ok = (rec.get("status") == "false-positive"
+              and len(decisions) == 2
+              and decisions[0].get("to_status") == "confirmed"
+              and decisions[1].get("to_status") == "false-positive"
+              and rec.get("severity_initial") == "medium")
+        print(f"self-test [{'ok' if ok else 'FAIL'}] reopen + re-decide writes the new panel outcome and keeps both decisions")
+        if not ok:
+            failures += 1
+
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = cmd_validate(argparse.Namespace(engagement=eng, coverage=True))
+        ok = rc == 0
+        print(f"self-test [{'ok' if ok else 'FAIL'}] validate --coverage still passes after reopen/re-decide")
+        if not ok:
+            failures += 1
+            print(buf.getvalue())
+
+        cmd_revise(argparse.Namespace(
+            engagement=eng, finding_id=fid, severity="high",
+            reason="corrected impact after producer confirmed token theft",
+            actor="orchestrator", dry_run=False))
+        rec = next(r for r in load_findings(eng)[0] if r["finding_id"] == fid)
+        history = [json.loads(line) for line in
+                   history_path(eng).read_text(encoding="utf-8").splitlines() if line.strip()]
+        ok = (rec.get("final_severity") == "high"
+              and rec.get("final_rating_reason") ==
+              "corrected impact after producer confirmed token theft"
+              and rec.get("severity_initial") == "medium"
+              and rec.get("status") == "false-positive"
+              and history[-1].get("action") == "revise"
+              and history[-1].get("from_severity") == "medium"
+              and history[-1].get("to_severity") == "high"
+              and history[-1].get("reason") ==
+              "corrected impact after producer confirmed token theft")
+        print(f"self-test [{'ok' if ok else 'FAIL'}] revise updates terminal severity/reason with history and keeps severity_initial")
+        if not ok:
+            failures += 1
+
     return 1 if failures else 0
 
 
@@ -2195,8 +2523,26 @@ def build_parser() -> argparse.ArgumentParser:
     engagement_arg(sp)
     sp.add_argument("finding_id", help="finding id to decide")
     sp.add_argument("--severity", help="override final_severity (default: prosecutor's proposed_severity)")
+    sp.add_argument("--actor", default="orchestrator", help="who applied the decision (recorded in history)")
     sp.add_argument("--dry-run", action="store_true")
     sp.set_defaults(func=cmd_decide)
+
+    sp = sub.add_parser("reopen", help="move a terminal finding back to under-review (with history)")
+    engagement_arg(sp)
+    sp.add_argument("finding_id")
+    sp.add_argument("--reason", required=True, help="why the decision is being reopened")
+    sp.add_argument("--actor", default="orchestrator", help="who performed the transition")
+    sp.add_argument("--dry-run", action="store_true")
+    sp.set_defaults(func=cmd_reopen)
+
+    sp = sub.add_parser("revise", help="revise final_severity/final_rating_reason of a terminal finding")
+    engagement_arg(sp)
+    sp.add_argument("finding_id")
+    sp.add_argument("--severity", choices=sorted(SEVERITIES), help="new final_severity")
+    sp.add_argument("--reason", required=True, help="explicit reason for the revision")
+    sp.add_argument("--actor", default="orchestrator", help="who performed the transition")
+    sp.add_argument("--dry-run", action="store_true")
+    sp.set_defaults(func=cmd_revise)
 
     sp = sub.add_parser("consolidate", help="merge prosecutor + skeptic transcripts + decision")
     engagement_arg(sp)

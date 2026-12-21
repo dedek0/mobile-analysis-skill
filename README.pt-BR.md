@@ -289,7 +289,7 @@ O LLM ainda cria os subagentes (só um harness vivo consegue fazer isso). Tudo o
 
 ```bash
 python3 scripts/orchestrate.py authorize engagement-<slug>/ --basis own-app --target <app> --detail "<the user's words>" --dynamic none
-python3 scripts/orchestrate.py status|phase|claim|dedup|merge|shortcut|under-review|next|skeptic-write|check-panel|decide|consolidate|validate ...
+python3 scripts/orchestrate.py status|phase|claim|dedup|merge|shortcut|under-review|next|skeptic-write|check-panel|decide|reopen|revise|consolidate|validate ...
 python3 scripts/orchestrate.py --self-test
 ```
 
@@ -309,6 +309,8 @@ python3 scripts/orchestrate.py next        engagement-<slug>/ --ids           # 
 python3 scripts/orchestrate.py skeptic-write engagement-<slug>/ <finding_id> --label <L> --verdict stands|refuted --reason "<...>" --checked "<...>" [--well-evidenced] [--closes-path true|false] [--force]  # escritor validado e atômico de veredito
 python3 scripts/orchestrate.py check-panel engagement-<slug>/ <finding_id> [--min N]  # validate verdict files before decide
 python3 scripts/orchestrate.py decide      engagement-<slug>/ <finding_id>    # apply the decision rule (mesmo portão do painel; recusa painel inválido/incompleto)
+python3 scripts/orchestrate.py reopen      engagement-<slug>/ <finding_id> --reason "<why>"  # terminal -> under-review, histórico registrado
+python3 scripts/orchestrate.py revise      engagement-<slug>/ <finding_id> [--severity X] --reason "<why>"  # revisa severidade/motivo terminal
 python3 scripts/orchestrate.py consolidate engagement-<slug>/ <finding_id>   # prosecutor + skeptics + decision
 python3 scripts/orchestrate.py validate    engagement-<slug>/ --coverage      # pipeline invariants + coverage gate
 python3 scripts/orchestrate.py --self-test                                    # decision-rule + coverage self-tests
@@ -316,7 +318,9 @@ python3 scripts/orchestrate.py --self-test                                    # 
 
 </details>
 
-`authorize` grava o registro do Step 0 (`scope.md`, incluindo `Coverage: full-audit | targeted-check`); os comandos mutantes (`claim`, `dedup`, `merge`, `shortcut`, `under-review`, `skeptic-write`, `decide`, `consolidate`, `phase`) se recusam a rodar sem um registro válido — `status`, `next` e `check-panel` são somente leitura e isentos — e `validate` conta um registro ausente ou inválido como problema.
+`authorize` grava o registro do Step 0 (`scope.md`, incluindo `Coverage: full-audit | targeted-check`); os comandos mutantes (`claim`, `dedup`, `merge`, `shortcut`, `under-review`, `skeptic-write`, `decide`, `reopen`, `revise`, `consolidate`, `phase`) se recusam a rodar sem um registro válido — `status`, `next` e `check-panel` são somente leitura e isentos — e `validate` conta um registro ausente ou inválido como problema.
+
+Achados terminais não ficam travados para sempre: `reopen` move um de volta para `under-review` (limpando `final_severity`/`final_rating_reason`) para permitir nova decisão com um cético tardio ou premissa corrigida, e `revise` altera `final_severity`/`final_rating_reason` com motivo explícito. Toda transição (decide/shortcut/under-review/reopen/revise) é acrescentada a `findings/history.jsonl`. O `decide` guarda um `panel_fingerprint` (sha256 + mtime dos JSONs de promotor/céticos); se algum arquivo de veredito mudar depois, `validate` falha e exige reopen + nova decisão. `severity_initial` nunca é modificado.
 
 Dois gates mantêm um engagement honesto sobre o que realmente rodou (issue #13):
 
