@@ -289,7 +289,7 @@ The LLM still spawns the subagents (only a live harness can do that). Everything
 
 ```bash
 python3 scripts/orchestrate.py authorize engagement-<slug>/ --basis own-app --target <app> --detail "<the user's words>" --dynamic none
-python3 scripts/orchestrate.py status|phase|claim|dedup|merge|shortcut|under-review|next|check-panel|decide|consolidate|validate ...
+python3 scripts/orchestrate.py status|phase|claim|dedup|merge|shortcut|under-review|next|skeptic-write|check-panel|decide|consolidate|validate ...
 python3 scripts/orchestrate.py --self-test
 ```
 
@@ -306,6 +306,7 @@ python3 scripts/orchestrate.py merge       engagement-<slug>/ <canonical-id> <du
 python3 scripts/orchestrate.py shortcut    engagement-<slug>/ <low-id>... --reason "<why>"  # low/info straight to informational
 python3 scripts/orchestrate.py under-review engagement-<slug>/ <finding_id>  # candidate -> under-review (auto-runs dedup)
 python3 scripts/orchestrate.py next        engagement-<slug>/ --ids           # deterministic panel queue
+python3 scripts/orchestrate.py skeptic-write engagement-<slug>/ <finding_id> --label <L> --verdict stands|refuted --reason "<...>" --checked "<...>" [--well-evidenced] [--closes-path true|false] [--force]  # validated atomic verdict writer
 python3 scripts/orchestrate.py check-panel engagement-<slug>/ <finding_id> [--min N]  # validate verdict files before decide
 python3 scripts/orchestrate.py decide      engagement-<slug>/ <finding_id>    # apply the decision rule (same panel gate; refuses an invalid/incomplete panel)
 python3 scripts/orchestrate.py consolidate engagement-<slug>/ <finding_id>   # prosecutor + skeptics + decision
@@ -315,7 +316,7 @@ python3 scripts/orchestrate.py --self-test                                    # 
 
 </details>
 
-`authorize` writes the Step 0 record (`scope.md`, including `Coverage: full-audit | targeted-check`); the mutating commands (`claim`, `dedup`, `merge`, `shortcut`, `under-review`, `decide`, `consolidate`, `phase`) refuse to run without a valid one — `status`, `next` and `check-panel` are read-only and exempt — and `validate` counts a missing or invalid record as a problem.
+`authorize` writes the Step 0 record (`scope.md`, including `Coverage: full-audit | targeted-check`); the mutating commands (`claim`, `dedup`, `merge`, `shortcut`, `under-review`, `skeptic-write`, `decide`, `consolidate`, `phase`) refuse to run without a valid one — `status`, `next` and `check-panel` are read-only and exempt — and `validate` counts a missing or invalid record as a problem.
 
 Two gates keep an engagement honest about what actually ran (issue #13):
 
@@ -324,10 +325,12 @@ Two gates keep an engagement honest about what actually ran (issue #13):
 
 `under-review` also auto-runs `dedup` when the ledger has no dedup entry, so the panel can never start on non-deduplicated findings.
 
-`decide` reads the structured verdicts the agents wrote:
+`skeptic-write` is the single validated writer for skeptic verdicts: it writes `.md` + `.json` atomically under an exclusive label lock, refuses an existing label unless `--force` is passed (keeping the old files as `*.bak`), and enforces the exact schema per verdict — `stands` omits `well_evidenced` with `closes_path: null` and non-empty `checked`; `refuted` carries a boolean `well_evidenced` and `closes_path` boolean|null per the rating rule. `check-panel`/`decide` normalize trivial mismatches (e.g. `stands` with `closes_path: false`) with a warning and still reject contradictory verdicts (e.g. `stands` with `closes_path: true`).
 
-- `exploitation/<id>.prosecutor.json` — `{proposed_severity, attacker_model, static_unambiguous}`
-- `exploitation/<id>.skeptic-<label>.json` — `{verdict, well_evidenced, closes_path, checked, reason}`
+`decide` reads the structured verdicts in `exploitation/`:
+
+- `exploitation/<id>.prosecutor.json` — `{finding_id, proposed_severity, attacker_model, static_unambiguous}`
+- `exploitation/<id>.skeptic-<label>.json` — exact schema per verdict above
 
 and applies severity-rating.md mechanically (e.g. one well-evidenced `refuted` wins over a majority of `stands`; `critical`/`high` needs three skeptic passes; ambiguity never rounds up to `Confirmed`).
 
