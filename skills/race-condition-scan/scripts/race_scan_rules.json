@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "Deterministic concurrency/race signal sites for race_scan.py. Signals are candidates, not findings: each hit must be verified by the business-logic specialist against the live flow (and, where possible, replay) before it enters findings.jsonl. 'unless_patterns' means the check is already present in the same file; verify the client-wide interceptor before treating a hit as a missing control.",
+  "description": "Deterministic concurrency/race signal sites for race_scan.py. Signals are candidates, not findings: each hit must be verified by the business-logic specialist against the live flow (and, where possible, replay) before it enters the specialist's findings/by-agent/<agent-id>.jsonl (merged via orchestrate.py collect). 'unless_patterns' means the check is already present in the same file; verify the client-wide interceptor before treating a hit as a missing control.",
   "rules": [
     {
       "id": "T1-MUTATING-ENDPOINT",
