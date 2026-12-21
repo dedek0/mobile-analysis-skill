@@ -289,7 +289,7 @@ The LLM still spawns the subagents (only a live harness can do that). Everything
 
 ```bash
 python3 scripts/orchestrate.py authorize engagement-<slug>/ --basis own-app --target <app> --detail "<the user's words>" --dynamic none
-python3 scripts/orchestrate.py status|phase|claim|dedup|merge|shortcut|under-review|next|skeptic-write|check-panel|decide|reopen|revise|consolidate|validate ...
+python3 scripts/orchestrate.py status|phase|claim|dedup|merge|shortcut|under-review|next|skeptic-write|check-panel|decide|reopen|revise|panel-status|consolidate|validate ...
 python3 scripts/orchestrate.py --self-test
 ```
 
@@ -311,6 +311,7 @@ python3 scripts/orchestrate.py check-panel engagement-<slug>/ <finding_id> [--mi
 python3 scripts/orchestrate.py decide      engagement-<slug>/ <finding_id>    # apply the decision rule (same panel gate; refuses an invalid/incomplete panel)
 python3 scripts/orchestrate.py reopen      engagement-<slug>/ <finding_id> --reason "<why>"  # terminal -> under-review, history recorded
 python3 scripts/orchestrate.py revise      engagement-<slug>/ <finding_id> [--severity X] --reason "<why>"  # revise terminal severity/reason
+python3 scripts/orchestrate.py panel-status engagement-<slug>/ [--json]       # inventory pending/valid/invalid panels
 python3 scripts/orchestrate.py consolidate engagement-<slug>/ <finding_id>   # prosecutor + skeptics + decision
 python3 scripts/orchestrate.py validate    engagement-<slug>/ --coverage      # pipeline invariants + coverage gate
 python3 scripts/orchestrate.py --self-test                                    # decision-rule + coverage self-tests
@@ -324,8 +325,8 @@ Terminal findings are not locked forever: `reopen` moves one back to `under-revi
 
 Two gates keep an engagement honest about what actually ran (issue #13):
 
-- `phase` appends to `findings/phases.jsonl`, the coverage ledger. Record each phase as it finishes (`recon-triage --by mobile-recon-triage`, `preflight --by scripts/preflight.py`, `taint-prepass --by scripts/taint_engine.py`, one `specialists --by <agent-id>` entry per REQUIRED specialist, `dynamic --by dynamic-runtime-verifier`). `decide` records `panel --by orchestrator` automatically; record `report --by orchestrator` after the synthesizer returns.
-- `validate --coverage` fails a `full-audit` engagement whose ledger is missing Phase 1/1b/taint-prepass, any REQUIRED specialist from `preflight.json`'s routing table, the Phase 4 `panel` row, or (once report files exist) the Phase 5 `report` row. A missing `report` row is only a warning before the synthesizer has produced files. It also warns on orchestrator-authored findings, `--allow-missing` preflights and unrecorded dynamic phases. `decision_summary.py` renders the same ledger into `findings/coverage-summary.json`, which the report shows as a per-phase **coverage attestation** table (`done` / `missing` / `skipped-declined` / `degraded`), identical in both languages and checked by `check_report_parity.py`.
+- `phase` appends to `findings/phases.jsonl`, the coverage ledger. Record each phase as it finishes (`recon-triage --by mobile-recon-triage`, `preflight --by scripts/preflight.py`, `taint-prepass --by scripts/taint_engine.py`, one `specialists --by <agent-id>` entry per REQUIRED specialist, `dynamic --by dynamic-runtime-verifier`). `decide`/`shortcut` record `panel --by orchestrator` automatically only when every finding is terminal with a valid panel (or a recorded low/info shortcut) and `next` has nothing pending; `phase panel --done` refuses otherwise. `panel-status [--json]` inventories each finding as `pending`/`valid`/`invalid`/`shortcut`/`merged`. Record `report --by orchestrator` after the synthesizer returns.
+- `validate --coverage` fails a `full-audit` engagement whose ledger is missing Phase 1/1b/taint-prepass, any REQUIRED specialist from `preflight.json`'s routing table, the Phase 4 `panel` row, or (once report files exist) the Phase 5 `report` row — and also fails while any candidate is pending or any terminal panel is invalid. A missing `report` row is only a warning before the synthesizer has produced files. It also warns on orchestrator-authored findings, `--allow-missing` preflights and unrecorded dynamic phases. `decision_summary.py` renders the same ledger into `findings/coverage-summary.json`, which the report shows as a per-phase **coverage attestation** table (`done` / `missing` / `skipped-declined` / `degraded`), identical in both languages and checked by `check_report_parity.py`.
 
 `under-review` also auto-runs `dedup` when the ledger has no dedup entry, so the panel can never start on non-deduplicated findings.
 
