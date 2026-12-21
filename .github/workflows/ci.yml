@@ -31,6 +31,9 @@ jobs:
       - name: Self-test the decision summary / merge accounting (issue #60)
         run: python3 scripts/decision_summary.py --self-test
 
+      - name: Self-test the deterministic report model (issue #62)
+        run: python3 scripts/build_report_model.py --self-test
+
       - name: Self-test the stack/tooling preflight (issue #13)
         run: python3 scripts/preflight.py --self-test
 
