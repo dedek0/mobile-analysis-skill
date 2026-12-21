@@ -110,3 +110,18 @@ path is reachable, the panel should keep it `potential`/`informational`.
 
 A finding that survives the panel names the library, the defect, the reachable
 path and the missing control. Otherwise it belongs in Appendix C as coverage.
+
+
+## Load-order / dynamic-linker signals (issue #75)
+
+`elf_fingerprint.py` emits a structured `load_order` object per record with `rpath`, `runpath`, `needed`, `namespace_isolation` (`unknown` — not statically detectable from ELF alone) and `signals[]` carrying `{id, dt_tag, value, confidence, evidence, hint}`. These are **candidates**, not findings; confirm reachability/namespace on device before filing:
+
+| signal id | Meaning | ELF ref | Confirmation path |
+|---|---|---|---|
+| `relative-runpath` | `DT_RPATH`/`DT_RUNPATH` is relative (`../lib`, `$ORIGIN/..`) | ELF-04 | Check loader namespace/load order and whether a writable cwd is reachable |
+| `writable-runpath` | RPATH/RUNPATH points to a writable/user path (`/data/local`, `/sdcard`, `/tmp`, ...) | ELF-04 | On an authorized test build, attempt library planting and observe `dlopen` |
+| `missing-relro` | No `PT_GNU_RELRO` segment | ELF-02 | Pair with a memory-corruption primitive; hardening candidate only |
+| `missing-bind-now` | Lazy binding (`BIND_NOW` absent) | ELF-02 | Pair with a GOT overwrite / corruption path |
+| `unexpected-needed` | `DT_NEEDED` with path separator or absent from platform/system allowlist and inventory | ELF-04/15/19 | Verify the library ships in the artifact and its loader namespace |
+
+`namespace_isolation` stays `unknown` unless a device/loader check proves otherwise; do not claim namespace isolation from static ELF fields.
