@@ -206,6 +206,78 @@ def build_finding(row: dict, engagement: Path, raw_record: dict) -> dict:
             band = None
     final_severity = row.get("final_severity")
     initial_severity = row.get("severity_initial")
+    def infer_location_type(path: str, detail: str) -> str:
+        low = f"{path} {detail}".lower()
+        if any(tok in low for tok in (".so", ".dylib", ".dex", ".apk")):
+            return "binary"
+        if any(tok in low for tok in ("androidmanifest", "info.plist", ".plist", ".xml")):
+            return "manifest"
+        if any(tok in low for tok in ("res/", "assets/", ".json", ".yaml", ".yml")):
+            return "resource"
+        if any(tok in low for tok in (".gradle", ".properties", ".pbxproj", ".xcconfig")):
+            return "config"
+        return "code"
+
+    def derive_locations() -> list[dict]:
+        if isinstance(raw_record.get("locations"), list):
+            return raw_record["locations"]
+        locations: list[dict] = []
+        seen: set[tuple] = set()
+        for item in raw_record.get("evidence") or []:
+            if not isinstance(item, dict):
+                continue
+            detail = str(item.get("detail") or "")
+            source = str(item.get("source_ref") or item.get("artifact") or "")
+            file = source.split(":L")[0]
+            line_no = None
+            match = re.search(r"([A-Za-z0-9_./\\-]+\.(?:java|kt|kts|swift|m|mm|js|jsx|ts|tsx|xml|json|ya?ml|smali|plist|gradle|so|dylib|dex)):L?(\d+)", detail)
+            if match:
+                file = match.group(1)
+                line_no = int(match.group(2))
+            if not file:
+                continue
+            key = (file, line_no)
+            if key in seen:
+                continue
+            seen.add(key)
+            locations.append({
+                "type": infer_location_type(file, detail),
+                "file": file,
+                "line_start": line_no,
+                "line_end": line_no,
+                "symbol": row.get("component"),
+                "derived_from": "evidence",
+            })
+            if len(locations) >= 12:
+                break
+        if not locations and row.get("component"):
+            locations.append({
+                "type": "code", "file": str(row.get("component")), "line_start": None,
+                "line_end": None, "symbol": str(row.get("component")), "derived_from": "component",
+            })
+        return locations
+
+    def derive_repro_steps() -> list[str]:
+        if isinstance(raw_record.get("repro_steps"), list):
+            return [str(s) for s in raw_record["repro_steps"]]
+        if isinstance(transcript, dict) and transcript.get("attack_path_steps"):
+            return list(transcript["attack_path_steps"])
+        static = str(raw_record.get("reproduction_static") or "")
+        steps: list[str] = []
+        for line in static.splitlines():
+            text = re.sub(r"^\s*\d+[.)]\s*", "", line).strip()
+            if text:
+                steps.append(text)
+        return steps or ([static.strip()] if static.strip() else [])
+
+    if isinstance(raw_record.get("fix_verification"), dict):
+        fix_verification = raw_record["fix_verification"]
+    else:
+        fix_verification = {
+            "remediation": raw_record.get("fix_remediation") or None,
+            "acceptance_criterion": raw_record.get("acceptance_criterion") or None,
+            "retest": raw_record.get("retest") or None,
+        }
     issues = cvss_consistency_issues(raw_record)
     decompile = load_decompile_coverage(engagement)
     result = {
@@ -232,6 +304,9 @@ def build_finding(row: dict, engagement: Path, raw_record: dict) -> dict:
         "notes": row.get("notes"),
         "attribution": row.get("attribution"),
         "evidence_count": row.get("evidence_count", len(raw_record.get("evidence") or [])),
+        "locations": derive_locations(),
+        "repro_steps": derive_repro_steps(),
+        "fix_verification": fix_verification,
         "transcript": transcript,
         "panel": {
             "prosecutor": prosecutor if isinstance(prosecutor, dict) else None,

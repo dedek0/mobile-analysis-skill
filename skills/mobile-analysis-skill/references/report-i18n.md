@@ -90,6 +90,16 @@ Rules:
 | `L_ATTRIBUTION` | Attribution | Atribuição |
 | `H_ATTRIBUTION` | Attribution | Atribuição |
 | `L_ATTRIBUTION_SCOPE` | Embedded-module scope | Escopo de módulos embarcados |
+| `S_DASHBOARD` | Dashboard | Painel |
+| `S_ATTRIBUTION` | Attribution split | Separação por atribuição |
+| `S_DIVERGENCES` | Divergences and procedure | Divergências e procedimento |
+| `L_FILTER_SEARCH` | Search ID/title/CWE | Buscar ID/título/CWE |
+| `L_FILTER_STATUS` | Status | Status |
+| `L_FILTER_SEVERITY` | Severity | Severidade |
+| `L_FILTER_ATTRIBUTION` | Attribution | Atribuição |
+| `L_LOCATIONS` | Locations | Localizações |
+| `L_PANEL_VOTES` | Panel votes | Votos do painel |
+| `L_COVERAGE_GAPS` | Coverage gaps | Lacunas de cobertura |
 | `L_SEVERITY_NOTE` | Severity note | Nota sobre a severidade |
 | `L_WHY_NOT_CONFIRMED` | Why it is not Confirmed | Por que não está Confirmado |
 | `L_CANDIDATE_NOTE` | Not reviewed by the exploitation panel | Não revisado pelo painel adversarial |

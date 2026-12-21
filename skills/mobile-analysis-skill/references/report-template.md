@@ -151,3 +151,8 @@ From `target-profile.md`: exported components, URL schemes and App/Universal Lin
 
 ## Dedup rule before writing the summary table
 Most duplicates are already merged in Phase 4 by fingerprint (see `SKILL.md`). This rule catches what the fingerprint missed. Multiple specialists can legitimately flag the same root cause from different angles (e.g. `taint-flow-analyst` flags a deep-link-to-WebView path that `webview-security-auditor` also flagged as a bridge-exposure issue). Merge into one finding entry, union the `ref_ids`, keep the higher of the two `severity_initial` values as a starting point for the panel, and note the merge in that finding's `notes`. Never report the same underlying bug twice under different IDs. A reader counting findings should get a true count of distinct issues.
+
+
+## Decision-making dashboard / attribution / divergences (issue #63)
+
+The HTML template and `render_report.py` consume `report-model.json` for: dashboard scope badges + separate status/severity count cards + legend; filterable findings table (ID/title/status/severity/CVSS/CWE/attribution; small inline JS only filters, table works without JS); first-party vs embedded-module attribution split with scope decision; divergences/procedure section; finding cards with `locations[]`, panel votes per skeptic, verbatim attack path, gaps, fix/retest criterion and transcript link; coverage gaps (undecompiled methods, pre-pass zeros, dynamic declined, bundle warnings); print-safe open cards. Every section has a template block consumed by the renderer; the HTML remains standalone/offline with no external CSS/fonts/scripts.

@@ -15,9 +15,10 @@ this file holds the contributor-facing details.
   by hand.
 - Keep the report templates and `report-i18n.md` in lockstep: EN and PT-BR must
   state the same facts, and `scripts/check_report_parity.py` must print `OK`.
-- Do not add `<script>`, external stylesheets, CDNs or webfonts to the report
-  templates. The HTML deliverable must open offline and in an air-gapped
-  environment.
+- Do not add external stylesheets, CDNs, webfonts or external scripts to the report
+  templates. A small inline `<script>` is allowed only for client-side table filtering
+  (issue #63); the report must remain fully usable with JavaScript disabled and open
+  offline in an air-gapped environment.
 - Real engagements are gitignored (`engagement-*/`). Never commit one, and never
   commit target artifacts, secrets or evidence from a real audit.
 
