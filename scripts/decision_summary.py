@@ -179,6 +179,13 @@ def build_coverage_summary(engagement: Path, rows: list[dict]) -> dict:
             preflight = None
 
     ledger = phase_ledger(engagement)
+    decompile_path = engagement / "findings" / "decompile-coverage.json"
+    decompile = None
+    if decompile_path.exists():
+        try:
+            decompile = json.loads(decompile_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            decompile = None
     routing = (preflight or {}).get("routing", {})
     specialists_ran = {str(rec.get("by", "")) for rec in read_phases(engagement)
                        if rec.get("phase") == "specialists" and rec.get("state") == "done"}
@@ -206,6 +213,13 @@ def build_coverage_summary(engagement: Path, rows: list[dict]) -> dict:
             "embedded_modules": preflight.get("embedded_modules", []),
         },
         "phases": ledger,
+        "decompile_coverage": None if not isinstance(decompile, dict) else {
+            "classes_total": decompile.get("classes_total"),
+            "total_methods": decompile.get("total_methods"),
+            "skipped_methods": decompile.get("skipped_methods"),
+            "skipped_percent": decompile.get("skipped_percent"),
+            "top_affected_packages": decompile.get("top_affected_packages", []),
+        },
         "required_specialists": required,
         "recommended_specialists": routing.get("recommended", []),
         "not_applicable": routing.get("not_applicable", []),

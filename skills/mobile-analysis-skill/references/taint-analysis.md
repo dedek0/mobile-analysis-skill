@@ -94,3 +94,18 @@ Goal: prove whether attacker-controlled data (source) reaches a dangerous operat
 Before tracing flows by hand, run the pre-pass if the orchestrator did not already: `python3 scripts/taint_engine.py scan <decompiled-src-dir> engagement-<slug>/ --engines semgrep`. It runs the taint rules in `rules/semgrep/mobile-taint.yaml` and writes `findings/taint.jsonl` — one JSON line per reproducible taint trace (`rule_id`, `ref_id`, `platform`, `sink_location`, and source/sink when Semgrep emitted a dataflow trace). If the app logic lives in a JS bundle, add `--js-target <decompiled-js-dir>` (or `--hermes <bundle>`); a Java-only run reports `no matching target` for javascript/typescript and is not coverage of the app layer. A 0-trace run over a large corpus prints a warning for the same reason. Treat each trace as a *candidate*, not a finding: verify the sanitizer, the attacker model, and reachability by reading the actual code, exactly as for a flow you found yourself. Cite the trace in the finding's `evidence` (`type: "static"`, `detail` pointing at `findings/taint.jsonl`).
 
 Semgrep taint is largely **intraprocedural** (source and sink in the same function or direct call scope); it does not close interprocedural, lifecycle, aliasing, or reflection flows. Those are what FlowDroid covers when configured (`--engines semgrep,flowdroid --apk app.apk`), and what your own manual call-graph tracing still has to carry. Semgrep's value here is speed, reproducibility, and completeness on the obvious local flows — not soundness.
+
+## 11. Decompiler failure coverage and bounded fallback (issue #83)
+
+jadx marks methods it could not decompile with `Method not decompiled` / `Method dump skipped`. Run `python3 scripts/decompile_coverage.py <decompiled-src-dir> engagement-<slug>/` after decompilation; it writes `findings/decompile-coverage.json` (total/skipped methods, affected classes/packages) and a summary in `target-profile.md`. A finding that cites an affected class gets `W-DECOMPILE` from `validate_findings.py` and a decompile-coverage badge in its report card, and the failure rate is surfaced in Appendix C. Never treat a skipped method as "not vulnerable": run the bounded fallback for the cited class before relying on a negative result:
+
+```bash
+# Retry jadx with bad-code output for the cited class/tree:
+jadx --show-bad-code --no-res -d decompiled-fallback target.apk
+# or disassemble to readable smali with apktool (or baksmali):
+apktool d -s -o smali-out target.apk
+# cited class com.example.pay.PayActivity -> smali-out/smali/com/example/pay/PayActivity.smali
+# baksmali alternative: baksmali d classes.dex -o smali-out
+```
+
+Read the smali bytecode for the cited method, attach the excerpt via `evidence[].source_ref` / `make_evidence.py`, and mark the residual gap in the finding's `notes` if the bytecode still does not resolve it.

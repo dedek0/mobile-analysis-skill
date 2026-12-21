@@ -351,6 +351,8 @@ def render_markdown(model: dict, ctx: dict, lang: str) -> str:
             note = severity_note(entry)
             if note:
                 lines.append(f"- **{t(L, 'L_SEVERITY_NOTE', lang)}:** {note}")
+            if entry.get("decompiler_badge"):
+                lines.append(f"- **Decompile coverage:** {entry['decompiler_badge']}")
             lines.append(f"- **{t(L, 'L_DESCRIPTION', lang)}:** {narrative['summary']}")
             lines.append(f"- **{t(L, 'L_PRECONDITIONS', lang)}:** "
                          f"{transcript.get('attacker_model_statement') or NEUTRAL[lang]['not_recorded']}")
@@ -424,6 +426,12 @@ def render_markdown(model: dict, ctx: dict, lang: str) -> str:
     lines.append(f"- **{t(L, 'L_DYNAMIC_COVERAGE', lang)}:** {model.get('scope', {}).get('dynamic_testing', 'none')}")
     for gap in model.get("coverage_gaps", []) or []:
         lines.append(f"- {gap}")
+    decompile = model.get("decompile_coverage")
+    if decompile:
+        lines.append(f"- **Decompile coverage:** {decompile.get('total_methods', 0)} methods, "
+                     f"{decompile.get('skipped_methods', 0)} skipped "
+                     f"({decompile.get('skipped_percent', 0)}%) across "
+                     f"{decompile.get('classes_with_skipped', 0)} class(es)")
     lines.append(f"- **{t(L, 'L_RECON_CORRECTIONS', lang)}:** {NEUTRAL[lang]['not_recorded']}")
     lines.append(f"- **{t(L, 'L_INCONSISTENCIES', lang)}:** "
                  f"{len(model.get('divergences', []) or [])} divergence flag(s)")
@@ -576,6 +584,9 @@ def render_html(model: dict, ctx: dict, lang: str) -> str:
             note = severity_note(entry)
             if note:
                 parts.append(f"<div class=\"severity-note\"><strong>{esc(t(L, 'L_SEVERITY_NOTE', lang))}:</strong> {esc(note)}</div>")
+            if entry.get("decompiler_badge"):
+                parts.append(f"<div class=\"severity-note\"><strong>Decompile coverage:</strong> "
+                             f"{esc(entry['decompiler_badge'])}</div>")
             parts.append(f"<h4>{esc(t(L, 'L_DESCRIPTION', lang))}</h4><p>{esc(narrative['summary'])}</p>")
             parts.append(f"<h4>{esc(t(L, 'L_PRECONDITIONS', lang))}</h4><p>"
                          f"{esc(transcript.get('attacker_model_statement') or NEUTRAL[lang]['not_recorded'])}</p>")
@@ -662,6 +673,13 @@ def render_html(model: dict, ctx: dict, lang: str) -> str:
                  f"{esc(model.get('scope', {}).get('dynamic_testing', 'none'))}</p>")
     for gap in model.get("coverage_gaps", []) or []:
         parts.append(f"<p>{esc(gap)}</p>")
+    decompile = model.get("decompile_coverage")
+    if decompile:
+        parts.append(f"<p><strong>Decompile coverage:</strong> "
+                     f"{esc(decompile.get('total_methods', 0))} methods, "
+                     f"{esc(decompile.get('skipped_methods', 0))} skipped "
+                     f"({esc(decompile.get('skipped_percent', 0))}%) across "
+                     f"{esc(decompile.get('classes_with_skipped', 0))} class(es)</p>")
     parts.append(f"<p><strong>{esc(t(L, 'L_RECON_CORRECTIONS', lang))}:</strong> {esc(NEUTRAL[lang]['not_recorded'])}</p>")
     parts.append(f"<p><strong>{esc(t(L, 'L_INCONSISTENCIES', lang))}:</strong> "
                  f"{len(model.get('divergences', []) or [])} divergence flag(s)</p>")
