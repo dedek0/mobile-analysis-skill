@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Offline regression suite for the panel/report hardening work (issue #73).
+
+Runs every script self-test and one end-to-end fixture:
+findings.jsonl -> decision_summary -> build_report_model -> render_report ->
+check_report_parity / verify_report, including the "identically wrong count in
+both languages" regression that parity alone cannot catch.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS = ROOT / "scripts"
+
+SELF_TESTS = [
+    SCRIPTS / "validate_findings.py",
+    SCRIPTS / "orchestrate.py",
+    SCRIPTS / "decision_summary.py",
+    SCRIPTS / "build_report_model.py",
+    SCRIPTS / "render_report.py",
+    SCRIPTS / "verify_report.py",
+    SCRIPTS / "make_evidence.py",
+    SCRIPTS / "prompt_builder.py",
+    SCRIPTS / "preflight.py",
+    SCRIPTS / "check_report_parity.py",
+    SCRIPTS / "taint_engine.py",
+    ROOT / "skills" / "rasp-bypass-scan" / "scripts" / "rasp_scan.py",
+    ROOT / "skills" / "race-condition-scan" / "scripts" / "race_scan.py",
+    ROOT / "skills" / "race-condition-scan" / "scripts" / "race_probe.py",
+    ROOT / "skills" / "native-lib-recon" / "scripts" / "elf_fingerprint.py",
+    ROOT / "skills" / "native-lib-recon" / "scripts" / "ghidra_export.py",
+    ROOT / "skills" / "sdk-audit" / "scripts" / "sdk_inventory.py",
+]
+
+
+def run_script(script: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, str(script), *args],
+        cwd=str(ROOT), capture_output=True, text=True, timeout=120,
+    )
+
+
+class ScriptSelfTests(unittest.TestCase):
+    def test_all_self_tests_pass_offline(self) -> None:
+        for script in SELF_TESTS:
+            with self.subTest(script=script.name):
+                result = run_script(script, "--self-test")
+                self.assertEqual(
+                    result.returncode, 0,
+                    f"{script.name} --self-test failed:\n{result.stdout}\n{result.stderr}",
+                )
+
+    def test_sync_opencode_agents_drift_check(self) -> None:
+        result = run_script(SCRIPTS / "sync_opencode_agents.py", "--check")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+class ReportPipelineRegression(unittest.TestCase):
+    def make_engagement(self, root: Path) -> Path:
+        eng = root / "engagement-regression"
+        (eng / "findings").mkdir(parents=True)
+        (eng / "scope.md").write_text(
+            "# Scope\n- Target: com.example.app\n- Authorization: own-app\n"
+            "- Coverage: full-audit\n- Dynamic testing: none\n", encoding="utf-8")
+        records = [
+            {
+                "finding_id": "AND-REG-001", "title": "Confirmed bridge", "agent": "webview-security-auditor",
+                "platform": "android", "status": "confirmed", "severity_initial": "high",
+                "final_severity": "high", "final_rating_reason": "confirmed by panel",
+                "attacker_model": "remote", "cwe": "CWE-749",
+                "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H",
+                "category": "webview", "component": "WebActivity", "masvs": ["MASVS-PLATFORM"],
+                "ref_ids": ["WEB-02"], "confidence_initial": "dynamic-confirmed",
+                "evidence": [{"type": "dynamic", "detail": "hook output"}],
+                "notes": "", "attribution": None, "panel_fingerprint": {},
+            },
+            {
+                "finding_id": "AND-REG-002", "title": "Duplicate", "agent": "taint-flow-analyst",
+                "platform": "android", "status": "informational", "severity_initial": "medium",
+                "final_severity": "medium", "final_rating_reason": "merged into AND-REG-001 (dup)",
+                "merged_into": "AND-REG-001", "evidence": [],
+            },
+        ]
+        (eng / "findings" / "findings.jsonl").write_text(
+            "\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
+        return eng
+
+    def test_end_to_end_model_render_parity_verify(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            eng = self.make_engagement(Path(tmp))
+            self.assertEqual(run_script(SCRIPTS / "decision_summary.py", str(eng)).returncode, 0)
+            result = run_script(SCRIPTS / "build_report_model.py", str(eng))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            model = json.loads((eng / "findings" / "report-model.json").read_text(encoding="utf-8"))
+            self.assertEqual(model["counts"]["distinct_count"], 1)
+            self.assertEqual(model["counts"]["merged_count"], 1)
+            self.assertEqual(model["canonicals"], {"AND-REG-001": ["AND-REG-002"]})
+            self.assertTrue(model["self_check"]["ok"])
+
+            result = run_script(SCRIPTS / "render_report.py", str(eng))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            result = run_script(SCRIPTS / "check_report_parity.py", str(eng / "report"))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("OK", result.stdout)
+            result = run_script(SCRIPTS / "verify_report.py", str(eng / "report"),
+                                "--against-model", str(eng / "findings" / "report-model.json"))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("OK", result.stdout)
+
+    def test_verify_catches_identical_wrong_count_that_parity_misses(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            eng = self.make_engagement(Path(tmp))
+            run_script(SCRIPTS / "decision_summary.py", str(eng))
+            self.assertEqual(run_script(SCRIPTS / "build_report_model.py", str(eng)).returncode, 0)
+            self.assertEqual(run_script(SCRIPTS / "render_report.py", str(eng)).returncode, 0)
+            for lang in ("en", "pt-BR"):
+                for ext in ("md", "html"):
+                    path = eng / "report" / f"final-report.{lang}.{ext}"
+                    path.write_text(path.read_text(encoding="utf-8").replace(
+                        "1 Confirmed", "2 Confirmed", 1), encoding="utf-8")
+            parity = run_script(SCRIPTS / "check_report_parity.py", str(eng / "report"))
+            self.assertEqual(parity.returncode, 0, "parity only compares EN vs PT-BR")
+            verify = run_script(SCRIPTS / "verify_report.py", str(eng / "report"),
+                                "--against-model", str(eng / "findings" / "report-model.json"))
+            self.assertNotEqual(verify.returncode, 0)
+            self.assertIn("MISMATCH", verify.stdout)
+            self.assertIn("declared status count", verify.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

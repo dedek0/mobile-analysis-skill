@@ -46,6 +46,9 @@ jobs:
       - name: Self-test the prompt builder (issue #71)
         run: python3 scripts/prompt_builder.py --self-test
 
+      - name: Regression suite for panel/report hardening (issue #73)
+        run: python3 tests/test_regressions.py
+
       - name: Self-test the stack/tooling preflight (issue #13)
         run: python3 scripts/preflight.py --self-test
 

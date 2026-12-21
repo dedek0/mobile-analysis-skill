@@ -591,6 +591,8 @@ Somente contra um alvo que você está realmente autorizado a testar. Veja [Auto
 
 ## Contribuindo
 
+Os testes de regressão offline do hardening de painel/relatório ficam em `tests/test_regressions.py` (execute com `python3 tests/test_regressions.py`; ligado ao CI).
+
 Issues e PRs são bem-vindos: novos IDs de checklist conforme as plataformas evoluem, cobertura adicional específica de framework, prompts mais afiados para o painel adversarial, ou correções em qualquer coisa que exagere ou subestime. Veja [`CONTRIBUTING.md`](CONTRIBUTING.md) para o formato de arquivo de agente, o mapeamento de permissões Claude Code ↔ opencode, o fluxo de checklists e a matriz completa de testes locais. `agents/*.md` é canônico — depois de editar um, rode:
 
 ```bash
