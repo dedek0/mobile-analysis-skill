@@ -26,6 +26,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cvss31  # noqa: E402
+import make_evidence as evidence_tool  # noqa: E402  (issue #65 shared excerpt helper)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 # Repository layout: skills/mobile-analysis-skill/references/. Installed bundle
@@ -289,6 +290,20 @@ def fix_artifact_paths(engagement_root: Path) -> int:
                     continue
                 artifact = entry.get("artifact")
                 if not isinstance(artifact, str) or not artifact:
+                    # Issue #65: a source_ref (decompiled/..., extracted/...) can be
+                    # materialized into the canonical evidence tree deterministically.
+                    source_ref = entry.get("source_ref")
+                    if isinstance(source_ref, str) and source_ref.strip():
+                        try:
+                            result = evidence_tool.make_evidence(engagement_root, fid, source_ref)
+                        except FileNotFoundError:
+                            pass
+                        else:
+                            entry["artifact"] = result["artifact"]
+                            print(f"fixed {findings_file.name}:{line_no} evidence[{index}].artifact "
+                                  f"-> `{result['artifact']}` (from source_ref `{source_ref}`)")
+                            changed += 1
+                            record_changed = True
                     continue
                 rewrite = canonical_artifact(engagement_root, fid, artifact)
                 if rewrite and rewrite != artifact:
@@ -436,6 +451,22 @@ def validate_record(
         etype = entry.get("type")
         if etype not in EVIDENCE_TYPES:
             report.warn(where, "E-EVIDTYPE", f"evidence[{index}].type `{etype}` is not static|dynamic|poc")
+        source_ref = entry.get("source_ref")
+        if source_ref is not None:
+            if not isinstance(source_ref, str) or not source_ref.strip():
+                report.warn(where, "E-SOURCE-REF",
+                            f"evidence[{index}].source_ref must be a non-empty string")
+            elif "://" in source_ref:
+                report.warn(where, "E-SOURCE-REF",
+                            f"evidence[{index}].source_ref `{source_ref}` must be a local "
+                            "engagement-relative reference, not a URL")
+            else:
+                ref_path, _ = evidence_tool.split_source_ref(source_ref)
+                resolved = evidence_tool.resolve_source_path(engagement_root, ref_path)
+                if not resolved.is_file():
+                    report.warn(where, "E-SOURCE-REF",
+                                f"evidence[{index}].source_ref `{source_ref}` does not exist "
+                                f"under the engagement (tried {resolved})")
         artifact = entry.get("artifact")
         if artifact:
             path = check_artifact_path(engagement_root, artifact)
@@ -933,6 +964,60 @@ def run_self_test() -> int:
     print(f"self-test [{'ok' if ok else 'FAIL'}] consistent CVSS/severity/attacker_model produces no new warnings")
     if not ok:
         failures += 1
+
+    # Issue #65: engagement-relative source_ref validates clean and --fix-paths
+    # materializes the excerpt + manifest via make_evidence.
+    with tempfile.TemporaryDirectory() as tmp:
+        engagement = Path(tmp) / "engagement-source-ref"
+        (engagement / "decompiled").mkdir(parents=True)
+        (engagement / "findings").mkdir(parents=True)
+        (engagement / "decompiled" / "Foo.java").write_text(
+            "class Foo {\n  sink(\"x\");\n}\n", encoding="utf-8")
+        record = {
+            "finding_id": "AND-SRC-001", "title": "t", "agent": "a", "platform": "android",
+            "ref_ids": ["CUSTOM"], "masvs": [], "cwe": "CWE-200",
+            "cvss_vector": "CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+            "category": "x", "attacker_model": "physical",
+            "evidence": [{
+                "type": "static", "detail": "Foo.java:2 calls sink",
+                "source_ref": "decompiled/Foo.java:2",
+            }],
+            "severity_initial": "medium", "confidence_initial": "static-only",
+            "status": "candidate", "final_severity": None, "notes": "CUSTOM ref",
+        }
+        findings_file = engagement / "findings" / "findings.jsonl"
+        findings_file.write_text(json.dumps(record) + "\n", encoding="utf-8")
+        report = Report()
+        validate_engagement(engagement, report)
+        ok = not report.warnings
+        print(f"self-test [{'ok' if ok else 'FAIL'}] finding citing decompiled/ via source_ref validates with zero warnings")
+        if not ok:
+            failures += 1
+            for warning in report.warnings:
+                print(f"  {warning}")
+
+        missing = dict(record, finding_id="AND-SRC-002")
+        missing["evidence"] = [{"type": "static", "detail": "x",
+                                "source_ref": "decompiled/Missing.java:1"}]
+        report = Report()
+        validate_record(missing, "missing-ref", engagement, known_refs | {"CUSTOM"}, report)
+        ok = any("E-SOURCE-REF" in w for w in report.warnings)
+        print(f"self-test [{'ok' if ok else 'FAIL'}] missing source_ref produces E-SOURCE-REF")
+        if not ok:
+            failures += 1
+
+        fixed = fix_artifact_paths(engagement)
+        rewritten = json.loads(findings_file.read_text(encoding="utf-8").splitlines()[0])
+        entry = rewritten["evidence"][0]
+        artifact_path = engagement / entry["artifact"]
+        manifest_path = engagement / "findings" / "evidence" / "AND-SRC-001" / "manifest.json"
+        report = Report()
+        validate_engagement(engagement, report)
+        ok = (fixed == 1 and entry["artifact"].startswith("findings/evidence/AND-SRC-001/")
+              and artifact_path.exists() and manifest_path.exists() and not report.warnings)
+        print(f"self-test [{'ok' if ok else 'FAIL'}] --fix-paths materializes source_ref excerpt + manifest via make_evidence")
+        if not ok:
+            failures += 1
 
     return 1 if failures else 0
 
