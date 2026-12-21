@@ -409,6 +409,10 @@ def validate_record(
                 "`confirmed` needs dynamic evidence, or static evidence with a `notes` justification of why it is unambiguous",
             )
 
+    # Issue #84 (option B): `false-positive` keeps final_severity as the hypothetical
+    # severity the issue would have had if real (report consumers expose it as
+    # severity_if_real and exclude it from every severity count/distribution/ranking).
+    # The field is still required on false-positive, so no record loses its audit value.
     if status in {"confirmed", "potential", "false-positive"} and final_severity is None:
         report.warn(where, "E-FINAL", f"status `{status}` requires a `final_severity` set by the orchestrator")
     elif status in {"candidate", "under-review"} and final_severity is not None:
@@ -727,6 +731,38 @@ def run_self_test() -> int:
         line_warnings = [w for w in report.warnings if "E-ARTIFACT-LINE" in w]
         ok = len(line_warnings) == 1 and "Other.java:99" in line_warnings[0]
         print(f"self-test [{'ok' if ok else 'FAIL'}] validator flags a cited file:line missing from the artifact")
+        if not ok:
+            failures += 1
+
+    # Issue #84: false-positive keeps final_severity as hypothetical severity_if_real;
+    # the validator accepts it (with transcript) and still requires the field.
+    with tempfile.TemporaryDirectory() as tmp:
+        engagement = Path(tmp) / "engagement-fp"
+        (engagement / "exploitation").mkdir(parents=True)
+        base = {
+            "finding_id": "AND-MAN-003", "title": "t", "agent": "a", "platform": "android",
+            "ref_ids": ["MAN-01"], "masvs": [], "cwe": "CWE-200",
+            "cvss_vector": "CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+            "category": "x", "attacker_model": "physical",
+            "evidence": [{"type": "static", "detail": "d"}],
+            "severity_initial": "medium", "confidence_initial": "static-only",
+            "status": "false-positive", "final_severity": "medium",
+            "final_rating_reason": "well-evidenced refutation closed the path",
+        }
+        (engagement / "exploitation" / "AND-MAN-003.md").write_text("refuted\n", encoding="utf-8")
+        report = Report()
+        validate_record(base, "fp-valid", engagement, known_refs, report)
+        ok = not any("E-FINAL" in w for w in report.warnings) and not report.warnings
+        print(f"self-test [{'ok' if ok else 'FAIL'}] false-positive accepts final_severity as hypothetical severity_if_real")
+        if not ok:
+            failures += 1
+
+        missing = dict(base)
+        missing["final_severity"] = None
+        report = Report()
+        validate_record(missing, "fp-missing", engagement, known_refs, report)
+        ok = any("E-FINAL" in w for w in report.warnings)
+        print(f"self-test [{'ok' if ok else 'FAIL'}] false-positive still requires final_severity (hypothetical) in the schema")
         if not ok:
             failures += 1
 
