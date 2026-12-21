@@ -43,6 +43,9 @@ jobs:
       - name: Self-test the report verifier against report-model.json (issue #66)
         run: python3 scripts/verify_report.py --self-test
 
+      - name: Self-test the prompt builder (issue #71)
+        run: python3 scripts/prompt_builder.py --self-test
+
       - name: Self-test the stack/tooling preflight (issue #13)
         run: python3 scripts/preflight.py --self-test
 

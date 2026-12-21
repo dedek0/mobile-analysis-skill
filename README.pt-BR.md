@@ -468,6 +468,7 @@ mobile-analysis-skill/
 │   ├── make_evidence.py                   # excerpt determinístico de source_ref + manifesto SHA-256 (issue #65)
 │   ├── render_report.py                   # render determinístico dos quatro arquivos a partir do report-model.json (issue #64)
 │   ├── verify_report.py                   # verifica relatórios contra report-model.json (contagens, IDs, cards, CVSS; issue #66)
+│   ├── prompt_builder.py                  # prompt de spawn com caminhos absolutos e range de IDs (issue #71)
 │   ├── check_report_parity.py             # EN vs PT-BR report parity check
 │   ├── install.py                         # install the toolkit into claude / opencode
 │   └── sync_opencode_agents.py            # regenerate .opencode/agents/ from agents/
