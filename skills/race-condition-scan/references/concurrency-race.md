@@ -74,6 +74,10 @@ rows below are the *timing* angle only.
 | RCE-15 | Biometric gate ordering | `onAuthenticationSucceeded`/LAContext success releases the action without `CryptoObject`/access-control binding | The action needs a cryptographic result bound to the biometric, so a forged callback cannot produce it | Invoke the success callback without authenticating and try the protected action/key use | A `Cipher`/`MAC` bound to the biometric is required and fails |
 | RCE-16 | Check once at startup | Security verdict computed in `onCreate`/launch and never re-evaluated | Re-check on resume and before sensitive actions | Start clean, then attach Frida/root/proxy and exercise the flow | Gate is re-evaluated before each action or enforced server-side |
 | RCE-17 | Deep-link/push action race | Link or push payload triggers redeem/pay/transfer without confirmation or a one-time token | Authenticated confirmation step with a one-time, bound token | Fire the same link twice concurrently and while the action is in flight | Confirmation + one-time token, or idempotent server-side action |
+| RCE-18 | JS/RN duplicate submit handler | `onPress`/`onSubmit` async handler fires fetch/axios without disabled/submitting/single-flight guard | Disabled control or shared in-flight ref covers the whole request | Tap twice in the request window and count requests/side effects | Guard present or server rejects duplicates |
+| RCE-19 | JS asynchronous security gate | `verify/check/attest()` called without `await` (or in `.then()`) before a sensitive action | Action awaits the gate and aborts on failure/timeout | Delay/reject the gate promise and attempt the action | Action waits/aborts and server enforces the control |
+| RCE-20 | JS token-refresh storm | 401 interceptor calls refresh without shared in-flight promise/mutex | One refresh in flight; waiters reuse the new token | Expire the token and fire parallel requests; count refreshes | Single-flight refresh with reuse |
+| RCE-21 | JS non-atomic local storage | local/session/AsyncStorage read-modify-write of balance/credit/token without atomic/versioned update | Transactional/versioned server-authoritative update | Run two concurrent writers against the key and compare | Serialized/versioned writer or server-authoritative value |
 
 ## The backend boundary
 
@@ -118,3 +122,4 @@ the input is genuinely the root cause, `CWE-693` for a fail-open control.
 - Native/Flutter/RN/IL2CPP code that performs the flow, and code loaded after
   startup.
 - The real timing window. Static analysis finds the shape, not the width.
+- React Native/Hermes bundle logic unless the decompiled JS directory is passed with `--js-target`; Flutter `libapp.so` snapshot logic and IL2CPP `Assembly-CSharp.dll` code are invisible to the static scanner even when detected — decompile with `hbc-decompiler`/`blutter`/`Il2CppDumper` and review manually. `race-candidates.meta.json` records `layers` (visible/invisible) and warnings for binary-only modern layers.

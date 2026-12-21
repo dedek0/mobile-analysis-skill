@@ -556,6 +556,126 @@
       "weakness_hint": "A link or push that starts a sensitive action without user confirmation and without a CSRF-style token lets a racing/pre-fired link land the action twice or without intent.",
       "probe_hint": "Fire the same deep link twice concurrently (and while the action is already in flight) and count the effects.",
       "refutes": "The action requires an authenticated confirmation step with a one-time token, or is idempotent server-side."
+    },
+    {
+      "id": "T2-JS-DUP-SUBMIT",
+      "tier": "client-local",
+      "platform": "both",
+      "ref_id": "RCE-18",
+      "confidence": "medium",
+      "signal": "React Native / JS submit handler without in-flight guard",
+      "patterns": [
+        "(?:onPress|onClick|onSubmit|handleSubmit|submitHandler)\\s*[=:]\\s*(?:async\\s*)?(?:\\([^)]*\\)|\\w+)\\s*=>\\s*\\{[\\s\\S]{0,320}(?:fetch|axios|mutate|dispatch|submit|post)",
+        "async\\s+function\\s+\\w*(?:submit|checkout|pay|redeem)\\w*\\s*\\([^)]*\\)\\s*\\{[\\s\\S]{0,320}(?:fetch|axios|mutate|post)"
+      ],
+      "globs": [
+        "**/*.js",
+        "**/*.jsx",
+        "**/*.ts",
+        "**/*.tsx",
+        "**/*.mjs",
+        "**/*.cjs"
+      ],
+      "unless_patterns": [
+        "(?i)disabled\\s*=|\\bsubmitting\\b",
+        "\\binFlight\\b",
+        "\\bisLoading\\b",
+        "\\bdebounce\\b",
+        "\\bthrottle\\b",
+        "\\bdisabled\\b"
+      ],
+      "weakness_hint": "A JS/RN tap handler can fire overlapping async submission requests; confirm no disabled/submitting/single-flight guard wraps the whole request.",
+      "probe_hint": "Tap twice inside the request window (or invoke the handler twice with Frida/DevTools); count outbound requests and side effects.",
+      "refutes": "The handler disables the control or uses a shared in-flight ref for the whole request, or the server rejects duplicates idempotently."
+    },
+    {
+      "id": "T3-JS-ASYNC-GATE",
+      "tier": "security-gate",
+      "platform": "both",
+      "ref_id": "RCE-19",
+      "confidence": "medium",
+      "signal": "Async security gate called without await before a sensitive action",
+      "patterns": [
+        "(?:verify|check|validate|attest|isRooted|verifyIntegrity|checkIntegrity|verifyPin)[A-Za-z0-9_]*\\s*\\([^)]*\\)\\s*;\\s*[\\s\\S]{0,220}(?:fetch|axios|pay|transfer|solve|redeem|openUrl|WebView|submit)",
+        "(?:verify|check|validate|attest|isRooted|verifyIntegrity|checkIntegrity)[A-Za-z0-9_]*\\s*\\([^)]*\\)\\s*\\.then\\("
+      ],
+      "globs": [
+        "**/*.js",
+        "**/*.jsx",
+        "**/*.ts",
+        "**/*.tsx",
+        "**/*.mjs",
+        "**/*.cjs"
+      ],
+      "unless_patterns": [
+        "\\bawait\\s+[\\w.]*(?:verify|check|validate|attest|integrity|root|pin)",
+        "\\bawait\\s+\\w+\\s*\\([^)]*\\)"
+      ],
+      "weakness_hint": "The gate result is asynchronous and the protected action runs without waiting/aborting; block or delay the gate and see if the action succeeds.",
+      "probe_hint": "Delay/reject the gate promise in DevTools or via Frida and attempt the sensitive action.",
+      "refutes": "The action awaits the verdict and aborts on failure/timeout, or the server enforces the same control."
+    },
+    {
+      "id": "T2-JS-TOKEN-REFRESH-STORM",
+      "tier": "client-local",
+      "platform": "both",
+      "ref_id": "RCE-20",
+      "confidence": "medium",
+      "signal": "JS token refresh in an interceptor without single-flight guard",
+      "patterns": [
+        "(?:status|statusCode)\\s*===?\\s*401[\\s\\S]{0,320}(?:refreshToken|refreshAccessToken|renewToken|refreshSession)",
+        "(?:refreshToken|refreshAccessToken|renewToken|refreshSession)\\s*\\([^)]*\\)"
+      ],
+      "globs": [
+        "**/*.js",
+        "**/*.jsx",
+        "**/*.ts",
+        "**/*.tsx",
+        "**/*.mjs",
+        "**/*.cjs"
+      ],
+      "unless_patterns": [
+        "(?i)refreshPromise",
+        "\\bsingleFlight\\b",
+        "\\bmutex\\b",
+        "\\block\\b",
+        "\\bqueued\\b",
+        "\\brefreshing\\b"
+      ],
+      "weakness_hint": "Concurrent 401/expired-token responses can each trigger a refresh; confirm no shared in-flight promise/mutex reuses the new token.",
+      "probe_hint": "Expire the access token and fire 5+ parallel requests; count refresh calls and whether waiters reuse the new token.",
+      "refutes": "A single refresh promise/mutex serializes refresh and waiters reuse the result (including token rotation)."
+    },
+    {
+      "id": "T2-JS-NONATOMIC-STORAGE",
+      "tier": "client-local",
+      "platform": "both",
+      "ref_id": "RCE-21",
+      "confidence": "low",
+      "signal": "JS read-modify-write of security/money state in local storage without atomic/versioned update",
+      "patterns": [
+        "(?:localStorage|sessionStorage|AsyncStorage)\\.(?:getItem|get)\\s*\\([^)]*(?:balance|credit|points|reward|coupon|token)[^)]*\\)[\\s\\S]{0,260}(?:localStorage|sessionStorage|AsyncStorage)\\.(?:setItem|set)",
+        "(?:localStorage|sessionStorage|AsyncStorage)\\.(?:setItem|set)\\s*\\([^)]*(?:balance|credit|points|reward|coupon)"
+      ],
+      "globs": [
+        "**/*.js",
+        "**/*.jsx",
+        "**/*.ts",
+        "**/*.tsx",
+        "**/*.mjs",
+        "**/*.cjs"
+      ],
+      "unless_patterns": [
+        "\\btransaction\\b",
+        "\\batomic\\b",
+        "\\bversion\\b",
+        "\\betag\\b",
+        "\\bmutex\\b",
+        "\\block\\b"
+      ],
+      "weakness_hint": "Local storage read-modify-write is racy across tabs/instances; confirm no atomic/versioned writer guards the value and whether the server re-validates it.",
+      "probe_hint": "Run two writers concurrently (two tabs/instances or scripted DevTools) against the same key and compare the final value/ledger.",
+      "refutes": "A single serialized/versioned writer protects the value, or it is not security/money-bearing and the server is authoritative."
     }
   ]
 }

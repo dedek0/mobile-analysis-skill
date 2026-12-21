@@ -402,21 +402,82 @@ def scan_archive(
     return candidates, names, warnings
 
 
-def scan_target(target: Path, platform_choice: str, rules: list[dict]) -> dict:
+def detect_layers(names: list[str]) -> dict[str, str]:
+    """Record which modern layer inputs were visible/invisible (issue #72)."""
+    suffixes = {Path(n).suffix.lower() for n in names}
+    lower = [n.lower() for n in names]
+    js_visible = bool(suffixes & {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"})
+    flutter_visible = ".dart" in suffixes
+    il2cpp_visible = ".cs" in suffixes
+    native_visible = bool(suffixes & {".smali", ".java", ".kt", ".kts", ".swift", ".m", ".mm", ".c", ".cpp"})
+    return {
+        "react-native-hermes": "visible" if js_visible else "invisible",
+        "flutter": "visible" if flutter_visible else "invisible",
+        "il2cpp": "visible" if il2cpp_visible else "invisible",
+        "native": "visible" if native_visible else "invisible",
+    }
+
+
+def layer_warnings(names: list[str], layers: dict[str, str]) -> list[str]:
+    lower = [n.lower() for n in names]
+    warnings: list[str] = []
+    if layers.get("react-native-hermes") == "invisible" and any(
+        "index.android.bundle" in n or "main.jsbundle" in n or "libhermes" in n
+        or "libreactnative" in n for n in lower
+    ):
+        warnings.append(
+            "React Native/Hermes layer invisible: bundle is not decompiled JS; run hbc-decompiler "
+            "and pass the JS directory with --js-target <decompiled-js-dir>"
+        )
+    if layers.get("flutter") == "invisible" and any(
+        "libapp.so" in n or "libflutter.so" in n or "flutter_assets" in n for n in lower
+    ):
+        warnings.append(
+            "Flutter layer invisible: libapp.so snapshot is not decompiled Dart; run blutter and "
+            "review Dart flows manually (race_scan cannot trace them)"
+        )
+    if layers.get("il2cpp") == "invisible" and any(
+        "global-metadata.dat" in n or "assembly-csharp.dll" in n or "libil2cpp.so" in n for n in lower
+    ):
+        warnings.append(
+            "IL2CPP layer invisible: Assembly-CSharp.dll/global-metadata.dat not dumped to C#; "
+            "run Il2CppDumper and review the recovered C# flows manually"
+        )
+    return warnings
+
+
+def scan_target(target: Path, platform_choice: str, rules: list[dict],
+                js_targets: list[Path] | None = None) -> dict:
     target = target.resolve()
     if not target.exists():
         raise SystemExit(f"error: target does not exist: {target}")
 
+    scan_platform = "both" if platform_choice == "auto" else platform_choice
     if target.is_dir():
         input_mode = "decompiled-tree"
-        candidates, names, warnings = scan_directory(
-            target, "both" if platform_choice == "auto" else platform_choice, rules
-        )
+        candidates, names, warnings = scan_directory(target, scan_platform, rules)
+        # Convenience auto-detection of a sibling decompiled-JS directory.
+        if not js_targets:
+            for candidate_dir in ("decompiled-js", "js-decompiled", "hermes-out", "js"):
+                extra = target / candidate_dir
+                if extra.is_dir():
+                    js_targets = [extra]
+                    break
     else:
         input_mode = "degraded-archive"
-        candidates, names, warnings = scan_archive(
-            target, "both" if platform_choice == "auto" else platform_choice, rules
-        )
+        candidates, names, warnings = scan_archive(target, scan_platform, rules)
+
+    for js_root in js_targets or []:
+        js_root = js_root.resolve()
+        if not js_root.is_dir():
+            raise SystemExit(f"error: --js-target must be a directory: {js_root}")
+        js_candidates, js_names, js_warnings = scan_directory(js_root, scan_platform, rules)
+        candidates.extend(js_candidates)
+        names.extend(js_names)
+        warnings.extend(js_warnings)
+        if js_candidates:
+            input_mode = f"{input_mode}+js-target"
+
     detected_platform = detect_platform(names)
     platform = detected_platform if platform_choice == "auto" else platform_choice
 
@@ -425,6 +486,8 @@ def scan_target(target: Path, platform_choice: str, rules: list[dict]) -> dict:
     if platform_choice == "auto" and platform != "both":
         candidates = [c for c in candidates if c["platform"] in ("both", platform)]
 
+    layers = detect_layers(names)
+    warnings.extend(layer_warnings(names, layers))
     return {
         "target": str(target),
         "input_mode": input_mode,
@@ -433,6 +496,9 @@ def scan_target(target: Path, platform_choice: str, rules: list[dict]) -> dict:
         "platform": platform,
         "warnings": warnings,
         "files_scanned": len(names),
+        "layers": layers,
+        "invisible_layers": sorted(k for k, v in layers.items() if v == "invisible"),
+        "js_targets": [str(p.resolve()) for p in (js_targets or [])],
         "candidates": candidates,
     }
 
@@ -499,6 +565,8 @@ def write_outputs(
         f"- Platform: {result['platform']} (requested: {result['platform_requested']}, detected: {result['platform_detected']})",
         f"- Files/entries scanned: {result['files_scanned']}",
         f"- Candidates: {len(candidates)} (min confidence: {min_confidence})",
+        f"- Layer visibility: " + ", ".join(f"{k}={v}" for k, v in sorted((result.get('layers') or {}).items())),
+        f"- Invisible layers: {', '.join(result.get('invisible_layers') or []) or 'none'}",
         "",
         "Candidates are **signal sites, not findings**. Verify the live flow, then ",
         "write at most one finding per flow. A tier-1 candidate is a testable client ",
@@ -551,6 +619,9 @@ def write_outputs(
         "min_confidence": min_confidence,
         "candidate_count": len(candidates),
         "by_tier": dict(sorted(by_tier.items())),
+        "layers": result.get("layers", {}),
+        "invisible_layers": result.get("invisible_layers", []),
+        "js_targets": result.get("js_targets", []),
         "warnings": result["warnings"],
     }
     meta_path = findings_dir / "race-candidates.meta.json"
@@ -672,6 +743,52 @@ def run_self_test() -> int:
         check("candidate ids are stable and unique",
               [c["candidate_id"] for c in candidates] == [f"RACE-{i:04d}" for i in range(1, len(candidates) + 1)])
 
+        # Issue #72: JS/TS (RN/Hermes decompiled) rules and layer visibility.
+        js_root = Path(tmp) / "js-bundle"
+        js_root.mkdir()
+        (js_root / "Checkout.tsx").write_text(
+            "const onPress = async () => { await fetch('/api/checkout/confirm'); };\n",
+            encoding="utf-8")
+        (js_root / "Gate.js").write_text(
+            "checkIntegrity();\npayNow();\n", encoding="utf-8")
+        (js_root / "Auth.js").write_text(
+            "if (res.status === 401) { refreshToken(); }\n", encoding="utf-8")
+        (js_root / "Wallet.js").write_text(
+            "const b = parseFloat(localStorage.getItem('balance'));\n"
+            "localStorage.setItem('balance', b + 10);\n", encoding="utf-8")
+        js_result = scan_target(js_root, "auto", rules)
+        js_signals = {c["signal_id"] for c in js_result["candidates"]}
+        expected_js = {"T2-JS-DUP-SUBMIT", "T3-JS-ASYNC-GATE",
+                       "T2-JS-TOKEN-REFRESH-STORM", "T2-JS-NONATOMIC-STORAGE"}
+        check("decompiled JS bundle produces the new JS/TS tier candidates",
+              expected_js <= js_signals, f"missing {sorted(expected_js - js_signals)}")
+        check("JS bundle marks react-native-hermes visible and other layers invisible",
+              js_result["layers"].get("react-native-hermes") == "visible"
+              and {"flutter", "il2cpp"} <= set(js_result["invisible_layers"]))
+
+        modern = Path(tmp) / "modern-binary-only"
+        (modern / "lib" / "arm64-v8a").mkdir(parents=True)
+        (modern / "lib" / "arm64-v8a" / "libapp.so").write_bytes(b"\x7fELF")
+        (modern / "lib" / "arm64-v8a" / "libil2cpp.so").write_bytes(b"\x7fELF")
+        (modern / "global-metadata.dat").write_bytes(b"meta")
+        (modern / "assets").mkdir()
+        (modern / "assets" / "index.android.bundle").write_bytes(b"\x00\x01")
+        modern_result = scan_target(modern, "auto", rules)
+        warnings_text = " ".join(modern_result["warnings"])
+        check("modern binary-only fixture lists invisible layers and coverage warnings",
+              {"flutter", "il2cpp", "react-native-hermes"} <= set(modern_result["invisible_layers"])
+              and "Flutter layer invisible" in warnings_text
+              and "IL2CPP layer invisible" in warnings_text
+              and "React Native/Hermes layer invisible" in warnings_text)
+
+        combined = scan_target(clean, "auto", rules, js_targets=[js_root])
+        check("--js-target convenience scans a decompiled JS directory alongside the target",
+              expected_js <= {c["signal_id"] for c in combined["candidates"]}
+              and "+js-target" in combined["input_mode"])
+        meta_data = json.loads(meta.read_text(encoding="utf-8"))
+        check("metadata records layer visibility and invisible layers",
+              "layers" in meta_data and "invisible_layers" in meta_data)
+
     print(f"\n{len(rules)} rule(s) loaded; {'all checks passed' if not failures else f'{failures} check(s) failed'}")
     return 1 if failures else 0
 
@@ -698,6 +815,8 @@ def build_parser() -> argparse.ArgumentParser:
         default="low",
         help="drop candidates below this confidence (default: low)",
     )
+    parser.add_argument("--js-target", action="append", type=Path, default=[],
+                        help="decompiled JS/TS bundle directory (RN/Hermes via hbc-decompiler); repeatable")
     parser.add_argument("--self-test", action="store_true", help="run the fixture self-tests and exit")
     return parser
 
@@ -719,7 +838,11 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     rules = load_rules()
-    result = scan_target(args.target, args.platform, rules)
+    js_targets = []
+    for raw_js in args.js_target or []:
+        candidate = raw_js if raw_js.is_absolute() else (args.target / raw_js if (args.target / raw_js).exists() else raw_js)
+        js_targets.append(candidate)
+    result = scan_target(args.target, args.platform, rules, js_targets=js_targets)
     candidates, jsonl, md, meta = write_outputs(engagement, result, args.min_confidence, rules)
 
     try:

@@ -77,6 +77,7 @@ to the 18-agent roster, no status values and no finding-ID prefix outside
    python3 "$SKILL_DIR/scripts/race_scan.py" <decompiled-dir|apk|ipa> \
        --engagement engagement-<slug>/ --platform auto --min-confidence low
    ```
+   When the app is React Native/Hermes, decompile the bundle with hbc-decompiler (as base preflight requires) and pass the resulting JS/TS directory with `--js-target <decompiled-js-dir>` (repeatable; obvious companion dirs `decompiled-js/`, `hermes-out/`, `js/` are auto-detected). `race-candidates.meta.json` records `layers` (`native`, `react-native-hermes`, `flutter`, `il2cpp` visible/invisible) and `--js-target` scans add JS/TS rules RCE-18..21 (duplicate submit, async gate, token-refresh storm, non-atomic storage). Flutter `libapp.so` snapshots and IL2CPP `Assembly-CSharp.dll` code remain invisible to the static scanner (warnings say so); decompile with blutter/Il2CppDumper and review manually — never treat the candidate list as full coverage.
    It writes `findings/race-candidates.{jsonl,md,meta.json}`. Record the pre-pass in the coverage ledger with `orchestrate.py phase engagement-<slug>/ prepass:race-condition-scan --by scripts/race_scan.py --meta findings/race-candidates.meta.json` (issue #68); `validate --coverage` requires it when `race-condition-scan` is declared in `scope.md`. Read `input_mode`
    and `warnings`; a raw archive is **degraded input** (binary manifest/DEX
    invisible) and that limitation belongs in Appendix C and in the affected
