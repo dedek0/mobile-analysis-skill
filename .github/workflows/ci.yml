@@ -37,6 +37,9 @@ jobs:
       - name: Self-test the evidence excerpt helper (issue #65)
         run: python3 scripts/make_evidence.py --self-test
 
+      - name: Self-test the deterministic report renderer (issue #64)
+        run: python3 scripts/render_report.py --self-test
+
       - name: Self-test the stack/tooling preflight (issue #13)
         run: python3 scripts/preflight.py --self-test
 
