@@ -14,8 +14,8 @@ deterministic and is currently left to the orchestrating model's memory:
 * ``under-review``  — flip ``candidate`` -> ``under-review`` atomically;
 * ``next``          — print the deterministic queue of findings awaiting a verdict;
 * ``check-panel``   — validate a finding's prosecutor/skeptic files before ``decide``;
-* ``decide``        — apply the severity-rating.md decision rule to the structured
-                      verdicts the prosecutor/skeptics wrote, and write the result;
+* ``decide``        — enforce the same panel gate, apply the severity-rating.md
+                      decision rule to the structured verdicts, and write the result;
 * ``consolidate``   — merge prosecutor case + skeptic verdicts + decision into the
                       canonical ``exploitation/<id>.md``;
 * ``shortcut``      — route low/info findings straight to ``informational``;
@@ -627,22 +627,24 @@ def cmd_next(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_check_panel(args: argparse.Namespace) -> int:
-    """Validate a finding's structured prosecutor/skeptic panel before decide (issue #29 P1-5)."""
-    engagement = args.engagement.resolve()
-    fid = args.finding_id
-    records, warnings = load_findings(engagement)
-    for w in warnings:
-        print(f"warning: {w}", file=sys.stderr)
+def validate_panel(
+    engagement: Path,
+    finding_id: str,
+    record: dict,
+    *,
+    minimum: int | None = None,
+) -> tuple[list[str], object, int, int]:
+    """Validate a finding's prosecutor/skeptic files (shared by check-panel and decide).
 
-    rec = next((r for r in records if r.get("finding_id") == fid), None)
-    if rec is None:
-        print(f"error: finding {fid} not found in findings.jsonl", file=sys.stderr)
-        return 1
-
+    Returns ``(problems, proposed, valid, required)``. ``problems`` is empty
+    only when the prosecutor JSON is valid, every skeptic verdict is schema-valid,
+    and at least ``required`` valid skeptic passes are present. Issue #58 made
+    this the single gate so ``decide`` cannot write a terminal decision from an
+    incomplete or malformed panel.
+    """
     problems: list[str] = []
     proposed = None
-    pj = prosecutor_json(engagement, fid)
+    pj = prosecutor_json(engagement, finding_id)
     if not pj.exists():
         problems.append(f"missing {pj} (the structured case decide reads)")
     else:
@@ -654,9 +656,9 @@ def cmd_check_panel(args: argparse.Namespace) -> int:
             if not isinstance(prosecutor, dict):
                 problems.append(f"{pj}: expected a JSON object")
             else:
-                if prosecutor.get("finding_id") != fid:
+                if prosecutor.get("finding_id") != finding_id:
                     problems.append(
-                        f"{pj}: finding_id is {prosecutor.get('finding_id')!r}, expected {fid!r}"
+                        f"{pj}: finding_id is {prosecutor.get('finding_id')!r}, expected {finding_id!r}"
                     )
                 proposed = prosecutor.get("proposed_severity")
                 if proposed not in SEVERITIES:
@@ -665,16 +667,15 @@ def cmd_check_panel(args: argparse.Namespace) -> int:
                     )
 
     if proposed not in SEVERITIES:
-        proposed = rec.get("severity_initial")
-    minimum = required_skeptics(proposed)
-    if args.min is not None:
-        if args.min < 0:
-            print("error: --min must be >= 0", file=sys.stderr)
-            return 2
-        minimum = max(minimum, args.min)
+        proposed = record.get("severity_initial")
+    required = required_skeptics(proposed)
+    if minimum is not None:
+        if minimum < 0:
+            raise ValueError("--min must be >= 0")
+        required = max(required, minimum)
 
     valid = 0
-    for path in skeptic_jsons(engagement, fid):
+    for path in skeptic_jsons(engagement, finding_id):
         before = len(problems)
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -684,8 +685,8 @@ def cmd_check_panel(args: argparse.Namespace) -> int:
         if not isinstance(data, dict):
             problems.append(f"{path}: expected a JSON object")
             continue
-        if data.get("finding_id") != fid:
-            problems.append(f"{path}: finding_id is {data.get('finding_id')!r}, expected {fid!r}")
+        if data.get("finding_id") != finding_id:
+            problems.append(f"{path}: finding_id is {data.get('finding_id')!r}, expected {finding_id!r}")
         verdict = data.get("verdict")
         if verdict not in ("stands", "refuted"):
             problems.append(f"{path}: verdict {verdict!r} is not 'stands' or 'refuted'")
@@ -707,18 +708,47 @@ def cmd_check_panel(args: argparse.Namespace) -> int:
         if len(problems) == before:
             valid += 1
 
-    if valid < minimum:
-        problems.append(f"needs {minimum} valid skeptic pass(es); only {valid} valid present")
+    if valid < required:
+        problems.append(f"needs {required} valid skeptic pass(es); only {valid} valid present")
+    return problems, proposed, valid, required
 
-    if problems:
-        print(f"{fid}: panel INVALID ({valid} valid, required {minimum}, proposed {proposed})")
-        for problem in problems:
-            print(f"  error: {problem}")
-        print("  recovery: re-run the missing/failed pass under a fresh label (e.g. skeptic-a2); "
-              "never reuse a label")
+
+def _panel_invalid_message(finding_id: str, proposed: object, valid: int, required: int,
+                           problems: list[str]) -> str:
+    lines = [
+        f"{finding_id}: panel INVALID ({valid} valid, required {required}, proposed {proposed})",
+        *[f"  error: {problem}" for problem in problems],
+        "  recovery: re-run the missing/failed pass under a fresh label (e.g. skeptic-a2); "
+        "never reuse a label",
+    ]
+    return "\n".join(lines)
+
+
+def cmd_check_panel(args: argparse.Namespace) -> int:
+    """Validate a finding's structured prosecutor/skeptic panel before decide (issue #29 P1-5)."""
+    engagement = args.engagement.resolve()
+    fid = args.finding_id
+    records, warnings = load_findings(engagement)
+    for w in warnings:
+        print(f"warning: {w}", file=sys.stderr)
+
+    rec = next((r for r in records if r.get("finding_id") == fid), None)
+    if rec is None:
+        print(f"error: finding {fid} not found in findings.jsonl", file=sys.stderr)
         return 1
 
-    print(f"{fid}: panel ok ({valid} valid, required {minimum}, proposed {proposed})")
+    try:
+        problems, proposed, valid, required = validate_panel(
+            engagement, fid, rec, minimum=args.min)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    if problems:
+        print(_panel_invalid_message(fid, proposed, valid, required, problems))
+        return 1
+
+    print(f"{fid}: panel ok ({valid} valid, required {required}, proposed {proposed})")
     return 0
 
 
@@ -793,6 +823,13 @@ def _decide(records: list[dict], engagement: Path, fid: str, severity_override: 
         raise SystemExit(f"error: finding {fid} not found in findings.jsonl")
     if rec.get("status") in TERMINAL:
         raise SystemExit(f"error: {fid} already terminal ({rec.get('status')})")
+
+    # Issue #58: decide shares the check-panel validation gate. No terminal
+    # status is written from an incomplete or malformed panel.
+    problems, proposed, valid, required = validate_panel(engagement, fid, rec)
+    if problems:
+        raise SystemExit("error: " + _panel_invalid_message(
+            fid, proposed, valid, required, problems))
 
     prosecutor = read_json(prosecutor_json(engagement, fid)) or {}
     proposed = prosecutor.get("proposed_severity") or rec.get("severity_initial")
@@ -1083,45 +1120,34 @@ SELF_TESTS = [
     # (name, proposed_severity, static_unambiguous, has_dynamic, verdicts, expected_status)
     ("2/2 stands + dynamic -> confirmed (medium needs 2)",
      "medium", False, True,
-     [{"verdict": "stands", "well_evidenced": True, "closes_path": None, "checked": ["x"]},
-      {"verdict": "stands", "well_evidenced": True, "closes_path": None, "checked": ["y"]}],
+     [{"verdict": "stands", "closes_path": None, "checked": ["x"]},
+      {"verdict": "stands", "closes_path": None, "checked": ["y"]}],
      "confirmed"),
-    ("1/1 stands + dynamic -> potential (medium still needs 2)",
-     "medium", False, True,
-     [{"verdict": "stands", "well_evidenced": True, "closes_path": None, "checked": ["x"]}],
-     "potential"),
-    ("1/1 stands + dynamic -> potential (low still needs 2)",
-     "low", False, True,
-     [{"verdict": "stands", "well_evidenced": True, "closes_path": None, "checked": ["x"]}],
-     "potential"),
-    ("1 well-evidenced refuted closing the path -> false-positive (count never outvotes evidence)",
-     "medium", False, True,
-     [{"verdict": "refuted", "well_evidenced": True, "closes_path": True, "reason": "sanitizer is exact-match"}],
-     "false-positive"),
+    ("3/3 stands + dynamic -> confirmed (high needs 3)",
+     "high", False, True,
+     [{"verdict": "stands", "closes_path": None, "checked": ["x"]},
+      {"verdict": "stands", "closes_path": None, "checked": ["y"]},
+      {"verdict": "stands", "closes_path": None, "checked": ["z"]}],
+     "confirmed"),
     ("2/2 stands + no dynamic + static ambiguous -> potential",
      "medium", False, False,
-     [{"verdict": "stands", "well_evidenced": True, "closes_path": None, "checked": ["x"]},
-      {"verdict": "stands", "well_evidenced": True, "closes_path": None, "checked": ["y"]}],
+     [{"verdict": "stands", "closes_path": None, "checked": ["x"]},
+      {"verdict": "stands", "closes_path": None, "checked": ["y"]}],
      "potential"),
     ("static marked unambiguous + 2 stands -> confirmed",
      "medium", True, False,
-     [{"verdict": "stands", "well_evidenced": True, "closes_path": None, "checked": ["x"]},
-      {"verdict": "stands", "well_evidenced": True, "closes_path": None, "checked": ["y"]}],
+     [{"verdict": "stands", "closes_path": None, "checked": ["x"]},
+      {"verdict": "stands", "closes_path": None, "checked": ["y"]}],
      "confirmed"),
     ("well-evidenced refuted that closes path -> false-positive",
      "medium", False, True,
      [{"verdict": "refuted", "well_evidenced": True, "closes_path": True, "reason": "sanitizer is exact-match"},
-      {"verdict": "stands", "well_evidenced": True, "closes_path": None, "checked": ["x"]}],
+      {"verdict": "stands", "closes_path": None, "checked": ["x"]}],
      "false-positive"),
     ("well-evidenced refuted that only raises doubt -> potential",
      "medium", False, True,
      [{"verdict": "refuted", "well_evidenced": True, "closes_path": False, "reason": "precondition unverified"},
-      {"verdict": "stands", "well_evidenced": True, "closes_path": None, "checked": ["x"]}],
-     "potential"),
-    ("high with only 2 stands -> potential (needs 3rd)",
-     "high", False, True,
-     [{"verdict": "stands", "well_evidenced": True, "closes_path": None, "checked": ["x"]},
-      {"verdict": "stands", "well_evidenced": True, "closes_path": None, "checked": ["y"]}],
+      {"verdict": "stands", "closes_path": None, "checked": ["x"]}],
      "potential"),
     ("all refuted but none well-evidenced -> potential",
      "medium", False, True,
@@ -1145,7 +1171,8 @@ def run_self_test() -> int:
             }
             (eng / "findings" / "findings.jsonl").write_text(json.dumps(rec) + "\n", encoding="utf-8")
             (eng / "exploitation" / f"{fid}.prosecutor.json").write_text(
-                json.dumps({"proposed_severity": sev, "static_unambiguous": static_unamb}), encoding="utf-8")
+                json.dumps({"finding_id": fid, "proposed_severity": sev,
+                            "static_unambiguous": static_unamb}), encoding="utf-8")
             for i, v in enumerate(verdicts, 1):
                 v = dict(v, finding_id=fid, label=str(i))
                 (eng / "exploitation" / f"{fid}.skeptic-{i}.json").write_text(
@@ -1172,10 +1199,11 @@ def run_self_test() -> int:
             "evidence": [{"type": "dynamic"}],
         }) + "\n", encoding="utf-8")
         (eng / "exploitation" / f"{fid}.prosecutor.json").write_text(
-            json.dumps({"proposed_severity": "medium", "static_unambiguous": False}), encoding="utf-8")
+            json.dumps({"finding_id": fid, "proposed_severity": "medium",
+                        "static_unambiguous": False}), encoding="utf-8")
         (eng / "exploitation" / f"{fid}.skeptic-a.json").write_text(
             json.dumps({"finding_id": fid, "label": "a", "verdict": "stands",
-                        "well_evidenced": True, "closes_path": None, "checked": ["x"]}),
+                        "closes_path": None, "checked": ["x"]}),
             encoding="utf-8")
         (eng / "exploitation" / f"{fid}.skeptic-b.json").write_text("{not valid json", encoding="utf-8")
 
@@ -1525,11 +1553,12 @@ def run_self_test() -> int:
             "evidence": [{"type": "dynamic"}],
         }])
         (eng / "exploitation" / f"{fid}.prosecutor.json").write_text(
-            json.dumps({"proposed_severity": "medium", "static_unambiguous": False}), encoding="utf-8")
+            json.dumps({"finding_id": fid, "proposed_severity": "medium",
+                        "static_unambiguous": False}), encoding="utf-8")
         for i in (1, 2):
             (eng / "exploitation" / f"{fid}.skeptic-{i}.json").write_text(json.dumps({
                 "finding_id": fid, "label": str(i), "verdict": "stands",
-                "well_evidenced": True, "closes_path": None, "checked": ["x"],
+                "closes_path": None, "checked": ["x"],
             }), encoding="utf-8")
         cmd_decide(argparse.Namespace(engagement=eng, finding_id=fid, severity=None, dry_run=False))
         _ensure_phase_recorded(eng, "panel", "orchestrator")
@@ -1656,6 +1685,104 @@ def run_self_test() -> int:
         by_id = {r["finding_id"]: r for r in records}
         ok = rc == 2 and by_id["AND-SCT-003"].get("status") == "candidate"
         print(f"self-test [{'ok' if ok else 'FAIL'}] shortcut refuses a medium finding and writes nothing")
+        if not ok:
+            failures += 1
+
+    # Issue #58: decide enforces the same validation gate as check-panel.
+    with tempfile.TemporaryDirectory() as tmp:
+        eng = Path(tmp) / "engagement-decide-gate"
+        (eng / "findings").mkdir(parents=True)
+        (eng / "exploitation").mkdir(parents=True)
+        scope_path(eng).write_text(
+            "# Scope\n- Authorization: own-app\n- Coverage: full-audit\n"
+            "- Target: com.example.app\n- Dynamic testing: none\n", encoding="utf-8")
+        fid = "AND-GAT-001"
+        save_findings(eng, [{
+            "finding_id": fid, "status": "under-review", "severity_initial": "medium",
+            "evidence": [{"type": "dynamic"}],
+        }])
+        (eng / "exploitation" / f"{fid}.prosecutor.json").write_text(
+            json.dumps({"finding_id": fid, "proposed_severity": "medium",
+                        "static_unambiguous": False}), encoding="utf-8")
+        (eng / "exploitation" / f"{fid}.skeptic-a.json").write_text(json.dumps({
+            "finding_id": fid, "label": "a", "verdict": "stands",
+            "closes_path": None, "checked": ["x"],
+        }), encoding="utf-8")
+
+        def decide_refused() -> bool:
+            try:
+                with contextlib.redirect_stdout(io.StringIO()), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    cmd_decide(argparse.Namespace(
+                        engagement=eng, finding_id=fid, severity=None, dry_run=False))
+                return False
+            except SystemExit:
+                return True
+
+        refused = decide_refused()
+        after, _ = load_findings(eng)
+        ok = refused and after[0].get("status") == "under-review" \
+            and after[0].get("final_severity") in (None, "medium") \
+            and "final_severity" not in after[0]
+        print(f"self-test [{'ok' if ok else 'FAIL'}] decide refuses an insufficient panel and writes nothing")
+        if not ok:
+            failures += 1
+
+        (eng / "exploitation" / f"{fid}.skeptic-b.json").write_text(json.dumps({
+            "finding_id": fid, "label": "b", "verdict": "stands",
+            "closes_path": None, "checked": ["y"],
+        }), encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            panel_ok = cmd_check_panel(argparse.Namespace(engagement=eng, finding_id=fid, min=None)) == 0
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            cmd_decide(argparse.Namespace(
+                engagement=eng, finding_id=fid, severity=None, dry_run=False))
+        after, _ = load_findings(eng)
+        ok = panel_ok and after[0].get("status") == "confirmed"
+        print(f"self-test [{'ok' if ok else 'FAIL'}] check-panel and decide accept the same valid panel")
+        if not ok:
+            failures += 1
+
+        fid_bad = "AND-GAT-002"
+        records, _ = load_findings(eng)
+        records.append({
+            "finding_id": fid_bad, "status": "under-review", "severity_initial": "medium",
+            "evidence": [{"type": "dynamic"}],
+        })
+        save_findings(eng, records)
+        (eng / "exploitation" / f"{fid_bad}.prosecutor.json").write_text(
+            json.dumps({"finding_id": fid_bad, "proposed_severity": "medium",
+                        "static_unambiguous": False}), encoding="utf-8")
+        for label in ("a", "b"):
+            (eng / "exploitation" / f"{fid_bad}.skeptic-{label}.json").write_text(json.dumps({
+                "finding_id": fid_bad, "label": label, "verdict": "stands",
+                "well_evidenced": True, "closes_path": None, "checked": ["x"],
+            }), encoding="utf-8")
+        try:
+            with contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                cmd_decide(argparse.Namespace(
+                    engagement=eng, finding_id=fid_bad, severity=None, dry_run=False))
+            refused_bad = False
+        except SystemExit:
+            refused_bad = True
+        (eng / "exploitation" / f"{fid_bad}.skeptic-b.json").write_text(json.dumps({
+            "finding_id": fid_bad, "label": "b", "verdict": "maybe",
+            "checked": ["x"],
+        }), encoding="utf-8")
+        refused_schema = False
+        try:
+            with contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                cmd_decide(argparse.Namespace(
+                    engagement=eng, finding_id=fid_bad, severity=None, dry_run=False))
+        except SystemExit:
+            refused_schema = True
+        after, _ = load_findings(eng)
+        bad_rec = next(r for r in after if r["finding_id"] == fid_bad)
+        ok = refused_bad and refused_schema and bad_rec.get("status") == "under-review" \
+            and "final_severity" not in bad_rec
+        print(f"self-test [{'ok' if ok else 'FAIL'}] decide refuses an invalid verdict schema and writes nothing")
         if not ok:
             failures += 1
 

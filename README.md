@@ -307,7 +307,7 @@ python3 scripts/orchestrate.py shortcut    engagement-<slug>/ <low-id>... --reas
 python3 scripts/orchestrate.py under-review engagement-<slug>/ <finding_id>  # candidate -> under-review (auto-runs dedup)
 python3 scripts/orchestrate.py next        engagement-<slug>/ --ids           # deterministic panel queue
 python3 scripts/orchestrate.py check-panel engagement-<slug>/ <finding_id> [--min N]  # validate verdict files before decide
-python3 scripts/orchestrate.py decide      engagement-<slug>/ <finding_id>    # apply the decision rule
+python3 scripts/orchestrate.py decide      engagement-<slug>/ <finding_id>    # apply the decision rule (same panel gate; refuses an invalid/incomplete panel)
 python3 scripts/orchestrate.py consolidate engagement-<slug>/ <finding_id>   # prosecutor + skeptics + decision
 python3 scripts/orchestrate.py validate    engagement-<slug>/ --coverage      # pipeline invariants + coverage gate
 python3 scripts/orchestrate.py --self-test                                    # decision-rule + coverage self-tests
