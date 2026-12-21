@@ -51,8 +51,10 @@ URL = re.compile(r"https?://[^\s\"'<>]{4,200}", re.I)
 DOMAIN = re.compile(r"\b((?:[a-z0-9-]+\.)+(?:com|net|org|io|dev|app|co|br|cn|ru|xyz|me|info|cloud|site|tv|ai))\b", re.I)
 PRINTABLE = re.compile(rb"[\x20-\x7e]{4,}")
 DESCRIPTOR = re.compile(r"L([A-Za-z][\w$]*(?:/[\w$]+)*);")
-TAG = re.compile(r"<(provider|service|receiver|activity|uses-permission)\b([^>]*)>", re.I)
+TAG = re.compile(r"<(provider|service|receiver|activity|uses-permission|application)\b([^>]*)>", re.I)
 ATTR = re.compile(r"android:(\w+)\s*=\s*\"([^\"]*)\"")
+ACTION = re.compile(r"<action\b[^>]*android:name\s*=\s*\"([^\"]+)\"", re.I)
+META_DATA = re.compile(r"<meta-data\b([^>]*)>", re.I)
 
 
 # --------------------------------------------------------------------------- #
@@ -196,8 +198,19 @@ def read_target(target: Path) -> dict:
 def parse_manifest(text: str) -> dict:
     components: list[dict] = []
     permissions: list[dict] = []
+    startup_initializers: list[dict] = []
+    application: dict = {}
     if not text:
-        return {"components": components, "permissions": permissions}
+        return {"components": components, "permissions": permissions,
+                "startup_initializers": startup_initializers, "application": application}
+    for meta in META_DATA.finditer(text):
+        attrs = {name.lower(): value for name, value in ATTR.findall(meta.group(1))}
+        if attrs.get("value") == "androidx.startup" and attrs.get("name"):
+            line = text.count("\n", 0, meta.start()) + 1
+            startup_initializers.append({
+                "name": attrs["name"], "value": attrs["value"],
+                "line": line, "evidence": f"AndroidManifest.xml:{line}",
+            })
     for match in TAG.finditer(text):
         tag = match.group(1).lower()
         attrs = {name.lower(): value for name, value in ATTR.findall(match.group(2))}
@@ -207,13 +220,29 @@ def parse_manifest(text: str) -> dict:
             if name:
                 permissions.append({"name": name, "line": line})
             continue
+        if tag == "application":
+            application = {"name": attrs.get("name"), "process": attrs.get("process"),
+                           "line": line}
+            continue
+        block_end = text.find(f"</{tag}>", match.end())
+        snippet = text[match.end(): block_end if block_end != -1 else match.end() + 800]
+        actions = []
+        for action in ACTION.finditer(snippet):
+            if action.group(1) not in actions:
+                actions.append(action.group(1))
         components.append({
             "type": tag,
             "name": attrs.get("name"),
             "authorities": attrs.get("authorities"),
+            "process": attrs.get("process"),
+            "exported": attrs.get("exported"),
+            "permission": attrs.get("permission"),
+            "direct_boot_aware": attrs.get("directbootaware"),
+            "actions": actions[:10],
             "line": line,
         })
-    return {"components": components, "permissions": permissions}
+    return {"components": components, "permissions": permissions,
+            "startup_initializers": startup_initializers, "application": application}
 
 
 def endpoint_index(texts: list[tuple[str, str]], dex_strings: list[str]) -> dict[str, str]:
@@ -391,6 +420,64 @@ def attribute(data: dict, rules: list[dict]) -> tuple[list[dict], list[str]]:
             if any(_domain_match(host, [domain]) for host in endpoints)
         })[:10]
 
+        # Issue #74: static init surfaces per SDK (runs_at_app_start candidates).
+        token_hits = [pkg.lower() for pkg in rule["packages"]] + [c.lower() for c in rule["classes"]]
+        startup = [
+            item for item in manifest.get("startup_initializers", [])
+            if any(token in item["name"].lower() for token in token_hits)
+        ]
+        application = manifest.get("application") or {}
+        application_classes = []
+        if application.get("name") and any(
+            token in application["name"].lower() or token in str(application.get("process") or "").lower()
+            for token in token_hits
+        ):
+            application_classes.append({
+                "name": application["name"],
+                "evidence": f"AndroidManifest.xml:{application.get('line')}",
+            })
+        meta_inf_services = [
+            p for p in paths
+            if p.lower().startswith("meta-inf/services/")
+            and any(token in p.lower() for token in token_hits)
+        ]
+        init_components = []
+        for component in components:
+            init_components.append({
+                "type": component.get("type"),
+                "name": component.get("name"),
+                "authorities": component.get("authorities"),
+                "actions": component.get("actions", []),
+                "process": component.get("process"),
+                "exported": component.get("exported"),
+                "evidence": f"AndroidManifest.xml:{component.get('line')}",
+            })
+        providers = [c for c in init_components if c["type"] == "provider"]
+        receivers = [c for c in init_components if c["type"] == "receiver"]
+        services = [c for c in init_components if c["type"] == "service"]
+        # Providers/ContentProviders and androidx.startup run during process
+        # start; services/receivers are not automatically run at app start.
+        if startup or providers or application_classes:
+            runs_at_start: object = True
+            start_confidence = "high"
+        elif receivers or services or meta_inf_services:
+            runs_at_start = "unknown"
+            start_confidence = "low"
+        else:
+            runs_at_start = False
+            start_confidence = "low"
+        init_surface = {
+            "startup_initializers": startup,
+            "providers": providers,
+            "receivers": receivers,
+            "services": services,
+            "application_classes": application_classes,
+            "meta_inf_services": meta_inf_services[:10],
+            "runs_at_app_start": runs_at_start,
+            "confidence": start_confidence,
+            "static_candidate": "SDK-10" if runs_at_start is True else None,
+        }
+
         records.append({
             "sdk_id": rule["id"],
             "name": rule["name"],
@@ -406,6 +493,7 @@ def attribute(data: dict, rules: list[dict]) -> tuple[list[dict], list[str]]:
             "endpoints": sdk_endpoints,
             "version": version,
             "version_indeterminate": version is None,
+            "init_surface": init_surface,
             "parent": rule.get("parent"),
         })
         matched_ids.add(rule["id"])
@@ -492,6 +580,23 @@ def write_outputs(engagement: Path, data: dict, records: list[dict],
                 if item.get("line"):
                     location += f":{item['line']}"
                 lines.append(f"  - {item['kind']} `{item['value']}` {('— ' + location) if location else ''}".rstrip())
+            init_surface = record.get("init_surface") or {}
+            lines.append(f"- Static init surface: runs_at_app_start={init_surface.get('runs_at_app_start')} "
+                         f"(confidence {init_surface.get('confidence')}), "
+                         f"providers={len(init_surface.get('providers', []))}, "
+                         f"receivers={len(init_surface.get('receivers', []))}, "
+                         f"services={len(init_surface.get('services', []))}, "
+                         f"startup_initializers={len(init_surface.get('startup_initializers', []))}")
+            if init_surface.get("providers"):
+                lines.append("- Init providers: " + ", ".join(
+                    f"`{p.get('name') or p.get('authorities')}` ({p.get('evidence')})"
+                    for p in init_surface["providers"]))
+            if init_surface.get("startup_initializers"):
+                lines.append("- androidx.startup initializers: " + ", ".join(
+                    f"`{i['name']}` ({i['evidence']})" for i in init_surface["startup_initializers"]))
+            if init_surface.get("application_classes"):
+                lines.append("- Application classes: " + ", ".join(
+                    f"`{a['name']}` ({a['evidence']})" for a in init_surface["application_classes"]))
             if record["components"]:
                 lines.append("- Components: " + ", ".join(
                     f"{c['type']} `{c.get('name') or c.get('authorities')}`" for c in record["components"]
@@ -518,6 +623,9 @@ def write_outputs(engagement: Path, data: dict, records: list[dict],
         "by_confidence": dict(Counter(r["confidence"] for r in records)),
         "by_category": dict(Counter(r["category"] or "unknown" for r in records)),
         "suppressed_parents": suppressed,
+        "sdk_runs_at_app_start": sorted(
+            r["sdk_id"] for r in records
+            if (r.get("init_surface") or {}).get("runs_at_app_start") is True),
         "permissions": [p["name"] for p in manifest["permissions"]],
         "warnings": data["warnings"],
         "min_confidence": min_confidence,
@@ -550,13 +658,25 @@ def run_self_test() -> int:
         files = {
             "AndroidManifest.xml": (
                 "<manifest>"
+                "<application android:name=\"com.example.App\">"
                 "<provider android:name=\"com.google.firebase.provider.FirebaseInitProvider\" "
-                "android:authorities=\"com.google.firebase.provider.FirebaseInitProvider\"/>"
+                "android:authorities=\"com.google.firebase.provider.FirebaseInitProvider\" "
+                "android:process=\":main\"/>"
+                "<provider android:name=\"androidx.startup.InitializationProvider\" "
+                "android:authorities=\"com.example.androidx-startup\">"
+                "<meta-data android:name=\"com.google.firebase.FirebaseInitializer\" "
+                "android:value=\"androidx.startup\"/>"
+                "</provider>"
+                "<receiver android:name=\"com.appsflyer.AppsFlyer\">"
+                "<intent-filter><action android:name=\"com.appsflyer.AF_BROADCAST\"/></intent-filter>"
+                "</receiver>"
                 "<service android:name=\"com.appsflyer.AppsFlyer\"/>"
+                "</application>"
                 "<uses-permission android:name=\"com.google.android.gms.permission.AD_ID\"/>"
                 "<uses-permission android:name=\"com.android.vending.BILLING\"/>"
                 "</manifest>"
             ),
+            "META-INF/services/com.google.firebase.spi.Initializer": "com.google.firebase.FirebaseInitializer\n",
             "smali/com/google/firebase/FirebaseApp.smali": "FirebaseApp\n",
             "smali/com/appsflyer/AppsFlyerLib.smali": "AppsFlyerLib\n",
             "smali/com/google/android/gms/ads/MobileAds.smali": "MobileAds\n",
@@ -602,6 +722,19 @@ def run_self_test() -> int:
               f"ids={sorted(by_id)} suppressed={suppressed}")
         check("app-owned package is not attributed to an SDK",
               "com.example" not in json.dumps(records))
+        fb_init = by_id["firebase"].get("init_surface", {})
+        check("Firebase init_surface lists provider + androidx.startup initializer with evidence",
+              fb_init.get("runs_at_app_start") is True
+              and fb_init.get("confidence") == "high"
+              and any("FirebaseInitProvider" in (p.get("name") or "") for p in fb_init.get("providers", []))
+              and any("FirebaseInitializer" in i["name"] for i in fb_init.get("startup_initializers", []))
+              and fb_init.get("static_candidate") == "SDK-10",
+              str(fb_init))
+        af_init = by_id["appsflyer"].get("init_surface", {})
+        check("receiver/service-only SDK records unknown app-start status and receiver actions",
+              af_init.get("runs_at_app_start") == "unknown"
+              and any(rec.get("actions") for rec in af_init.get("receivers", [])),
+              str(af_init))
 
         engagement = Path(tmp) / "engagement-sdk"
         written, jsonl, md, meta = write_outputs(engagement, data, records, suppressed, "low")
