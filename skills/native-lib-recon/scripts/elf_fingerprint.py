@@ -18,8 +18,10 @@ Outputs into ``<engagement>/findings/``:
     native-libs.md          human-readable inventory and per-library notes
     native-libs.meta.json   input mode, ABI counts, degraded-input warnings
 
-Only ELF is parsed. Mach-O (iOS .dylib / app binaries) is recorded as skipped
-with a warning: this bundle's MVP does not claim to analyse it.
+ELF and a minimal standard-library Mach-O parser (thin/fat headers, arch,
+LC_LOAD_DYLIB/LC_ID_DYLIB, LC_RPATH, LC_CODE_SIGNATURE, LC_ENCRYPTION_INFO) are
+supported; deeper Mach-O symbols/Ghidra/Swift/ObjC metadata are reported as
+degraded rather than skipped silently (issue #76).
 """
 
 from __future__ import annotations
@@ -78,6 +80,168 @@ LICENSE = re.compile(r"(?:Copyright|Licensed under|SPDX-License-Identifier|Apach
 
 class ElfError(ValueError):
     pass
+
+
+class MachOError(ValueError):
+    pass
+
+
+CPU_TYPES_MACHO = {
+    7: "x86", 0x01000007: "x86_64", 12: "arm", 0x0100000c: "arm64",
+    0x0200000c: "arm64_32", 18: "ppc", 0x01000012: "ppc64",
+}
+MACHO_FILETYPES = {1: "MH_OBJECT", 2: "MH_EXECUTE", 6: "MH_DYLIB", 7: "MH_DYLINKER",
+                   8: "MH_BUNDLE", 10: "MH_DSYM", 11: "MH_KEXT_BUNDLE"}
+MACHO_LC_ID_DYLIB = 0xD
+MACHO_LC_LOAD_DYLIB = 0xC
+MACHO_LC_LOAD_WEAK_DYLIB = 0x80000018
+MACHO_LC_REEXPORT_DYLIB = 0x8000001F
+MACHO_LC_RPATH = 0x8000001C
+MACHO_LC_CODE_SIGNATURE = 0x1D
+MACHO_LC_ENCRYPTION_INFO = 0x21
+MACHO_LC_ENCRYPTION_INFO_64 = 0x2C
+MH_PIE = 0x200000
+MH_ALLOW_STACK_EXECUTION = 0x20000
+
+
+def is_macho_magic(data: bytes) -> bool:
+    return len(data) >= 4 and data[:4] in {
+        b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe",
+        b"\xfe\xed\xfa\xcf", b"\xfe\xed\xfa\xce",
+        b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf",
+    }
+
+
+def _parse_macho_thin(data: bytes) -> dict:
+    magic = data[:4]
+    endian = "<" if magic in {b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe"} else ">"
+    is64 = magic in {b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf"}
+    header_size = 32 if is64 else 28
+    if len(data) < header_size:
+        raise MachOError("truncated Mach-O header")
+    if is64:
+        _, cputype, cpusubtype, filetype, ncmds, sizeofcmds, flags, _ = struct.unpack_from(
+            endian + "IiiIIIII", data, 0)
+    else:
+        _, cputype, cpusubtype, filetype, ncmds, sizeofcmds, flags = struct.unpack_from(
+            endian + "IiiIIII", data, 0)
+    arch = CPU_TYPES_MACHO.get(cputype, f"cpu_{cputype}")
+    dylibs: list[str] = []
+    rpaths: list[str] = []
+    soname = ""
+    code_signature = False
+    encrypted = False
+    encryption_info: dict | None = None
+    offset = header_size
+    parsed_cmds = 0
+    for _ in range(max(0, int(ncmds))):
+        if offset + 8 > len(data):
+            break
+        cmd, cmdsize = struct.unpack_from(endian + "II", data, offset)
+        if cmdsize < 8 or offset + cmdsize > len(data):
+            break
+        if cmd in {MACHO_LC_ID_DYLIB, MACHO_LC_LOAD_DYLIB,
+                   MACHO_LC_LOAD_WEAK_DYLIB, MACHO_LC_REEXPORT_DYLIB}:
+            if cmd + 12 <= cmdsize:
+                name_off = struct.unpack_from(endian + "I", data, offset + 8)[0]
+                name = _cstr(data, offset + name_off) if 0 < name_off < cmdsize else ""
+                if cmd == MACHO_LC_ID_DYLIB:
+                    soname = name
+                elif name and name not in dylibs:
+                    dylibs.append(name)
+        elif cmd == MACHO_LC_RPATH:
+            if cmdsize >= 12:
+                path_off = struct.unpack_from(endian + "I", data, offset + 8)[0]
+                path = _cstr(data, offset + path_off) if 0 < path_off < cmdsize else ""
+                if path and path not in rpaths:
+                    rpaths.append(path)
+        elif cmd == MACHO_LC_CODE_SIGNATURE:
+            code_signature = True
+        elif cmd in {MACHO_LC_ENCRYPTION_INFO, MACHO_LC_ENCRYPTION_INFO_64}:
+            if cmdsize >= 20:
+                cryptoff, cryptsize, cryptid = struct.unpack_from(endian + "III", data, offset + 8)
+                encryption_info = {"cryptoff": cryptoff, "cryptsize": cryptsize, "cryptid": cryptid}
+                encrypted = cryptid != 0
+        parsed_cmds += 1
+        offset += cmdsize
+    strings_blob = b"\n".join(match.group() for match in PRINTABLE.finditer(data[:MAX_STRING_SCAN_BYTES]))
+    canary = b"__stack_chk_fail" in data or b"__stack_chk_guard" in data
+    arc = True if (b"_objc_release" in data or b"objc_release" in data) else None
+    return {
+        "magic": "64" if is64 else "32",
+        "arch": arch,
+        "cpusubtype": cpusubtype,
+        "filetype": MACHO_FILETYPES.get(filetype, f"MH_{filetype}"),
+        "soname": soname,
+        "dylibs": sorted(dylibs),
+        "rpaths": sorted(rpaths),
+        "code_signature": code_signature,
+        "encrypted": encrypted,
+        "encryption_info": encryption_info,
+        "pie": bool(flags & MH_PIE),
+        "nx": not bool(flags & MH_ALLOW_STACK_EXECUTION),
+        "canary": canary,
+        "arc": arc,
+        "ncmds": int(ncmds),
+        "parsed_cmds": parsed_cmds,
+        "_strings_blob": strings_blob.decode("utf-8", "replace"),
+    }
+
+
+def parse_macho(data: bytes) -> dict:
+    """Parse a thin or universal/fat Mach-O binary (stdlib only, issue #76)."""
+    if not is_macho_magic(data):
+        raise MachOError("not a Mach-O file")
+    if len(data) < 8:
+        raise MachOError("truncated Mach-O header")
+    magic_be = struct.unpack_from(">I", data, 0)[0]
+    if magic_be in {0xCAFEBABE, 0xCAFEBABF}:
+        is64_fat = magic_be == 0xCAFEBABF
+        nfat = struct.unpack_from(">I", data, 4)[0]
+        if nfat <= 0 or nfat > 64:
+            raise MachOError(f"invalid fat arch count {nfat}")
+        slices: list[dict] = []
+        offset = 8
+        for _ in range(nfat):
+            if is64_fat:
+                if offset + 32 > len(data):
+                    raise MachOError("truncated fat64 arch table")
+                cputype, cpusubtype, _off, size, _align, _res = struct.unpack_from(">iiQQII", data, offset)
+                offset += 32
+            else:
+                if offset + 20 > len(data):
+                    raise MachOError("truncated fat arch table")
+                cputype, cpusubtype, _off, size, _align = struct.unpack_from(">iiIII", data, offset)
+                offset += 20
+            if size == 0 or _off + size > len(data):
+                raise MachOError("fat slice out of bounds")
+            slice_info = _parse_macho_thin(data[_off:_off + size])
+            slice_info["fat_cputype"] = CPU_TYPES_MACHO.get(cputype, str(cputype))
+            slices.append(slice_info)
+        first = slices[0]
+        archs = sorted({s["arch"] for s in slices})
+        dylibs = sorted({d for s in slices for d in s["dylibs"]})
+        rpaths = sorted({r for s in slices for r in s["rpaths"]})
+        info = {k: v for k, v in first.items() if not k.startswith("_")}
+        info.update({
+            "format": "macho-fat",
+            "archs": archs,
+            "slices": [{k: v for k, v in s.items() if not k.startswith("_")} for s in slices],
+            "dylibs": dylibs,
+            "rpaths": rpaths,
+            "code_signature": any(s["code_signature"] for s in slices),
+            "encrypted": any(s["encrypted"] for s in slices),
+            "pie": all(s["pie"] for s in slices),
+            "nx": all(s["nx"] for s in slices),
+            "canary": any(s["canary"] for s in slices),
+            "arc": any(s["arc"] for s in slices),
+            "_strings_blob": "\n".join(s["_strings_blob"] for s in slices),
+        })
+        return info
+    thin = _parse_macho_thin(data)
+    thin["format"] = "macho"
+    thin["archs"] = [thin["arch"]]
+    return thin
 
 
 # --------------------------------------------------------------------------- #
@@ -418,13 +582,22 @@ def iter_libraries(target: Path) -> tuple[list[tuple[str, bytes]], str, list[str
         return [(target.name, target.read_bytes())], "single-library", warnings
     if target.is_dir():
         libs: list[tuple[str, bytes]] = []
-        for path in sorted(target.rglob("*.so")):
+        for path in sorted(target.rglob("*")):
+            if not path.is_file():
+                continue
             rel = path.relative_to(target).as_posix()
+            suffix = path.suffix.lower()
+            wants = suffix in {".so", ".dylib"} or "Frameworks" in path.parts \
+                or (rel.startswith("Payload/") and suffix == "")
+            if not wants:
+                continue
             try:
                 if path.stat().st_size > MAX_LIBRARY_BYTES:
                     warnings.append(f"skipped oversized library: {rel}")
                     continue
-                libs.append((rel, path.read_bytes()))
+                data = path.read_bytes()
+                if suffix == ".so" or is_macho_magic(data):
+                    libs.append((rel, data))
             except OSError as exc:
                 warnings.append(f"cannot read {rel}: {exc}")
         return libs, "decompiled-tree", warnings
@@ -436,14 +609,19 @@ def iter_libraries(target: Path) -> tuple[list[tuple[str, bytes]], str, list[str
                     if info.is_dir():
                         continue
                     name = info.filename
-                    if not name.lower().endswith(".so"):
-                        if name.endswith((".dylib", ".a")) or "Frameworks/" in name:
-                            warnings.append(f"non-ELF native artifact (Mach-O/static lib) skipped (out of MVP scope): {name}")
+                    suffix = Path(name).suffix.lower()
+                    wants = suffix in {".so", ".dylib"} or "Frameworks/" in name \
+                        or (name.startswith("Payload/") and suffix == "")
+                    if not wants:
+                        if suffix in {".a"}:
+                            warnings.append(f"static native artifact skipped: {name}")
                         continue
                     if info.file_size > MAX_LIBRARY_BYTES:
                         warnings.append(f"skipped oversized library: {name}")
                         continue
-                    libs.append((name, zf.read(info)))
+                    data = zf.read(info)
+                    if suffix == ".so" or is_macho_magic(data):
+                        libs.append((name, data))
         except (zipfile.BadZipFile, OSError) as exc:
             raise SystemExit(f"error: cannot open archive {target}: {exc}") from exc
         return libs, "raw-archive", warnings
@@ -507,30 +685,66 @@ def load_order_signals(elf: dict, known_libs: set[str] | None = None) -> list[di
     return signals
 
 
+def _entry_soname(entry: dict) -> str:
+    if entry.get("_kind") == "elf":
+        return (entry.get("_elf") or {}).get("soname") or ""
+    macho = entry.get("macho") or {}
+    return macho.get("soname") or ""
+
+
 def inventory(target: Path, rules: dict) -> dict:
     libs, input_mode, warnings = iter_libraries(target)
     parsed: list[dict] = []
     skipped: list[str] = []
     for rel, data in libs:
-        try:
-            elf = parse_elf(data)
-        except ElfError as exc:
-            skipped.append(f"{rel}: {exc}")
-            continue
         abi = _abi_of(rel)
         paths = [rel]
-        entry = {
-            "sha256": hashlib.sha256(data).hexdigest(),
-            "size": len(data),
-            "abis": [abi],
-            "paths": paths,
-            "elf": {k: v for k, v in elf.items() if not k.startswith("_")},
-            "strings": classify_strings(elf["_strings"]),
-            "fingerprints": match_fingerprints(elf, paths, rules),
-            "risk_tags": match_risk_signals(data, elf, rules),
-            "_elf": elf,
-        }
-        parsed.append(entry)
+        if data[:4] == b"\x7fELF":
+            try:
+                elf = parse_elf(data)
+            except ElfError as exc:
+                skipped.append(f"{rel}: {exc}")
+                continue
+            entry = {
+                "format": "elf",
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "size": len(data),
+                "abis": [abi],
+                "paths": paths,
+                "elf": {k: v for k, v in elf.items() if not k.startswith("_")},
+                "strings": classify_strings(elf["_strings"]),
+                "fingerprints": match_fingerprints(elf, paths, rules),
+                "risk_tags": match_risk_signals(data, elf, rules),
+                "_kind": "elf",
+                "_elf": elf,
+            }
+            parsed.append(entry)
+            continue
+        if is_macho_magic(data):
+            try:
+                macho = parse_macho(data)
+            except (MachOError, struct.error) as exc:
+                skipped.append(f"{rel}: Mach-O parse failed/degraded: {exc}")
+                continue
+            strings = _strings(data)
+            pseudo = {"soname": macho.get("soname") or Path(rel).name, "_all_symbols": [],
+                      "_strings": strings}
+            clean_macho = {k: v for k, v in macho.items() if not k.startswith("_")}
+            entry = {
+                "format": "macho",
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "size": len(data),
+                "abis": list(macho.get("archs") or [macho.get("arch", "unknown")]),
+                "paths": paths,
+                "macho": clean_macho,
+                "strings": classify_strings(strings),
+                "fingerprints": match_fingerprints(pseudo, paths, rules),
+                "risk_tags": match_risk_signals(data, pseudo, rules),
+                "_kind": "macho",
+            }
+            parsed.append(entry)
+            continue
+        skipped.append(f"{rel}: not an ELF or Mach-O file")
     if skipped:
         warnings.extend(skipped[:10])
 
@@ -543,38 +757,58 @@ def inventory(target: Path, rules: dict) -> dict:
             existing["abis"] = sorted(set(existing["abis"]) | set(entry["abis"]))
             existing["paths"] = sorted(set(existing["paths"]) | set(entry["paths"]))
             continue
-        entry["_elf"] = entry["_elf"]
         unique[key] = entry
 
     records: list[dict] = []
-    for index, entry in enumerate(sorted(unique.values(), key=lambda e: (e["elf"]["soname"] or "", e["paths"][0])), 1):
-        elf = entry.pop("_elf")
+    ordered = sorted(unique.values(), key=lambda e: (_entry_soname(e), e["paths"][0]))
+    for index, entry in enumerate(ordered, 1):
+        kind = entry.pop("_kind")
         entry["library_id"] = f"LIB-{index:04d}"
-        entry["soname"] = elf["soname"] or Path(entry["paths"][0]).name
-        entry["jni_entrypoints"] = elf["jni_entrypoints"]
-        entry["has_jni_onload"] = elf["has_jni_onload"]
-        entry["exported_symbols"] = elf["exported_symbols"]
-        known_libs = {r.get("soname") for r in records if r.get("soname")}
-        known_libs |= {Path(p).name for r in records for p in r.get("paths", [])}
-        # Include the current record in the known set.
-        known_libs.add(entry["soname"])
-        known_libs |= {Path(p).name for p in entry.get("paths", [])}
-        entry["load_order"] = {
-            "rpath": elf.get("rpath", []),
-            "runpath": elf.get("runpath", []),
-            "needed": elf.get("needed", []),
-            "namespace_isolation": "unknown",
-            "signals": load_order_signals(elf, known_libs),
-        }
-        entry["warnings"] = []
-        if entry["load_order"]["signals"]:
-            entry["warnings"].append(
-                "load-order/hardening candidates present (see load_order.signals); "
-                "namespace isolation is not statically detectable from ELF alone")
-        if not elf["has_sections"]:
-            entry["warnings"].append("no section headers: hardening/symbols partially degraded")
-        if not elf["soname"]:
-            entry["warnings"].append("no DT_SONAME: name taken from the file path")
+        if kind == "elf":
+            elf = entry.pop("_elf")
+            entry["soname"] = elf["soname"] or Path(entry["paths"][0]).name
+            entry["jni_entrypoints"] = elf["jni_entrypoints"]
+            entry["has_jni_onload"] = elf["has_jni_onload"]
+            entry["exported_symbols"] = elf["exported_symbols"]
+            known_libs = {r.get("soname") for r in records if r.get("soname")}
+            known_libs |= {Path(p).name for r in records for p in r.get("paths", [])}
+            known_libs.add(entry["soname"])
+            known_libs |= {Path(p).name for p in entry.get("paths", [])}
+            entry["load_order"] = {
+                "rpath": elf.get("rpath", []),
+                "runpath": elf.get("runpath", []),
+                "needed": elf.get("needed", []),
+                "namespace_isolation": "unknown",
+                "signals": load_order_signals(elf, known_libs),
+            }
+            entry["warnings"] = []
+            if entry["load_order"]["signals"]:
+                entry["warnings"].append(
+                    "load-order/hardening candidates present (see load_order.signals); "
+                    "namespace isolation is not statically detectable from ELF alone")
+            if not elf["has_sections"]:
+                entry["warnings"].append("no section headers: hardening/symbols partially degraded")
+            if not elf["soname"]:
+                entry["warnings"].append("no DT_SONAME: name taken from the file path")
+        else:
+            macho = entry["macho"]
+            entry["soname"] = macho.get("soname") or Path(entry["paths"][0]).name
+            entry["jni_entrypoints"] = []
+            entry["has_jni_onload"] = False
+            entry["exported_symbols"] = None
+            entry["load_order"] = {
+                "rpath": macho.get("rpaths", []),
+                "runpath": [],
+                "needed": macho.get("dylibs", []),
+                "namespace_isolation": "unknown",
+                "signals": [],
+            }
+            entry["warnings"] = [
+                "Mach-O inventory is degraded: symbols/Ghidra/full Swift/ObjC metadata need external "
+                "tools (nm/otool/analyzeHeadless) and were not parsed by the stdlib pre-pass"
+            ]
+            if macho.get("encrypted"):
+                entry["warnings"].append("Mach-O slice is encrypted (LC_ENCRYPTION_INFO cryptid != 0)")
         records.append(entry)
 
     by_abi: Counter = Counter()
@@ -651,28 +885,47 @@ def write_outputs(engagement: Path, result: dict, min_confidence: str) -> tuple[
         lines.append("| id | soname | ABIs | size | NX | RELRO | BIND_NOW | canary | FORTIFY | stack/vendor | risks |")
         lines.append("|---|---|---|---|---|---|---|---|---|---|---|")
         for record in records:
-            elf = record["elf"]
+            fmt = record.get("format", "elf")
+            if fmt == "elf":
+                elf = record["elf"]
+                nx, relro, bind_now = elf["nx"], elf["relro"], elf["bind_now"]
+                canary, fortify = elf["canary"], elf["fortify"]
+            else:
+                macho = record.get("macho", {})
+                nx, relro, bind_now = macho.get("nx"), "n/a", "n/a"
+                canary, fortify = macho.get("canary"), None
             stacks = ", ".join(f"{f['name']} ({f['confidence']})" for f in record["fingerprints"][:3]) or "unknown"
             load_order_ids = [s["id"] for s in (record.get("load_order") or {}).get("signals", [])]
             risks = ", ".join(([r["id"] for r in record["risk_tags"]] + load_order_ids)[:4]) or "—"
             lines.append(
                 f"| {record['library_id']} | `{record['soname']}` | {', '.join(record['abis'])} | "
-                f"{record['size']} | {_fmt_bool(elf['nx'])} | {elf['relro']} | "
-                f"{_fmt_bool(elf['bind_now'])} | {_fmt_bool(elf['canary'])} | "
-                f"{_fmt_bool(elf['fortify'])} | {stacks} | {risks} |"
+                f"{record['size']} | {_fmt_bool(nx)} | {relro} | "
+                f"{_fmt_bool(bind_now)} | {_fmt_bool(canary)} | "
+                f"{_fmt_bool(fortify)} | {stacks} | {risks} |"
             )
         lines.append("")
         for record in records:
-            elf = record["elf"]
+            fmt = record.get("format", "elf")
             lines.append(f"## {record['library_id']} — `{record['soname']}`")
             lines.append("")
+            lines.append(f"- Format: {fmt}")
             lines.append(f"- Paths: {', '.join(f'`{p}`' for p in record['paths'])}")
             lines.append(f"- SHA-256: `{record['sha256']}`")
-            lines.append(f"- ELF: {elf['class']} {elf['machine']} {elf['type']}, "
-                         f"PIE={_fmt_bool(elf['pie'])}, stripped={_fmt_bool(elf['stripped'])}, "
-                         f"build-id={elf['build_id'] or '—'}")
-            lines.append(f"- NEEDED: {', '.join(elf['needed']) or '—'}")
-            lines.append(f"- RUNPATH: {', '.join(elf['runpath']) or '—'}")
+            if fmt == "elf":
+                elf = record["elf"]
+                lines.append(f"- ELF: {elf['class']} {elf['machine']} {elf['type']}, "
+                             f"PIE={_fmt_bool(elf['pie'])}, stripped={_fmt_bool(elf['stripped'])}, "
+                             f"build-id={elf['build_id'] or '—'}")
+                lines.append(f"- NEEDED: {', '.join(elf['needed']) or '—'}")
+                lines.append(f"- RUNPATH: {', '.join(elf['runpath']) or '—'}")
+            else:
+                macho = record.get("macho", {})
+                lines.append(f"- Mach-O: {macho.get('format', 'macho')} architectures={', '.join(macho.get('archs', []))} "
+                             f"type={macho.get('filetype')}, PIE={_fmt_bool(macho.get('pie'))}, "
+                             f"NX={_fmt_bool(macho.get('nx'))}, code-signature={_fmt_bool(macho.get('code_signature'))}, "
+                             f"encrypted={_fmt_bool(macho.get('encrypted'))}, ARC={macho.get('arc')}")
+                lines.append(f"- Dylibs: {', '.join(macho.get('dylibs', [])) or '—'}")
+                lines.append(f"- RPATH: {', '.join(macho.get('rpaths', [])) or '—'}")
             lines.append(f"- Exported symbols: {record['exported_symbols']}; JNI_OnLoad: {_fmt_bool(record['has_jni_onload'])}")
             if record["jni_entrypoints"]:
                 lines.append(f"- JNI entrypoints: {', '.join(f'`{s}`' for s in record['jni_entrypoints'])}")
@@ -895,7 +1148,7 @@ def run_self_test() -> int:
             zf.writestr("Payload/App.app/Frameworks/libx.dylib", b"\xcf\xfa\xed\xfe")
         result = inventory(apk, rules)
         check("dedupe across ABIs yields one library with both ABIs",
-              result["libraries_found"] == 3 and result["libraries_unique"] == 1
+              result["libraries_found"] == 4 and result["libraries_unique"] == 1
               and result["records"][0]["abis"] == ["arm64-v8a", "x86_64"],
               f"{result['libraries_found']} / {result['libraries_unique']} / {result['records'][0]['abis'] if result['records'] else None}")
         check("non-ELF .so and Mach-O are warned, not silently dropped",
@@ -922,6 +1175,69 @@ def run_self_test() -> int:
               {"relative-runpath", "missing-bind-now", "missing-relro", "unexpected-needed"} <= order_ids
               and all(s.get("dt_tag") and s.get("value") and s.get("evidence") for s in order_signals),
               str(sorted(order_ids)))
+
+    # Issue #76: synthetic Mach-O thin + fat fixtures.
+    def _build_macho64(arch: int = 0x0100000C, flags: int = MH_PIE,
+                       encrypted: bool = False) -> bytes:
+        def pad8(blob: bytes) -> bytes:
+            return blob + b"\x00" * ((8 - len(blob) % 8) % 8)
+        commands = bytearray()
+        id_name = b"@rpath/libdemo.dylib\x00"
+        load_name = b"/usr/lib/libSystem.B.dylib\x00"
+        rpath = b"@loader_path/Frameworks\x00"
+        for cmd, name in ((MACHO_LC_ID_DYLIB, id_name), (MACHO_LC_LOAD_DYLIB, load_name)):
+            payload = struct.pack("<IIIIII", cmd, 24 + len(pad8(name)), 24, 0, 0x10000, 0x10000) + pad8(name)
+            commands.extend(payload)
+        rpayload = struct.pack("<III", MACHO_LC_RPATH, 12 + len(pad8(rpath)), 12) + pad8(rpath)
+        commands.extend(rpayload)
+        commands.extend(struct.pack("<IIII", MACHO_LC_CODE_SIGNATURE, 16, 0, 0))
+        if encrypted:
+            commands.extend(struct.pack("<IIIIII", MACHO_LC_ENCRYPTION_INFO_64, 24, 0, 0, 1, 0))
+        header = struct.pack("<IiiIIIII", 0xFEEDFACF, arch, 0, 6, 0, 0, flags, 0)
+        ncmds = 5 if encrypted else 4
+        header = struct.pack("<IiiIIIII", 0xFEEDFACF, arch, 0, 6, ncmds, len(commands), flags, 0)
+        return header + bytes(commands) + b"\x00__stack_chk_fail\x00_objc_release\x00"
+
+    thin_raw = _build_macho64()
+    thin_info = parse_macho(thin_raw)
+    check("Mach-O thin header/load commands parse (arch, dylibs, rpath, code-signature, PIE/NX/canary/ARC)",
+          thin_info["arch"] == "arm64" and thin_info["soname"] == "@rpath/libdemo.dylib"
+          and "/usr/lib/libSystem.B.dylib" in thin_info["dylibs"]
+          and thin_info["rpaths"] and thin_info["code_signature"]
+          and thin_info["pie"] and thin_info["nx"] and thin_info["canary"]
+          and thin_info["arc"] is True,
+          str(thin_info))
+    slice_arm = _build_macho64(0x0100000C)
+    slice_x86 = _build_macho64(0x01000007)
+    fat_header = struct.pack(">II", 0xCAFEBABE, 2)
+    off1 = 8 + 2 * 20
+    off2 = off1 + len(slice_arm)
+    fat_raw = (fat_header
+               + struct.pack(">iiIII", 0x0100000C, 0, off1, len(slice_arm), 0)
+               + struct.pack(">iiIII", 0x01000007, 0, off2, len(slice_x86), 0)
+               + slice_arm + slice_x86)
+    fat_info = parse_macho(fat_raw)
+    check("Mach-O fat/universal binary reports both architectures",
+          fat_info.get("format") == "macho-fat"
+          and set(fat_info.get("archs", [])) == {"arm64", "x86_64"},
+          str(fat_info.get("archs")))
+    with tempfile.TemporaryDirectory() as tmp:
+        ipa = Path(tmp) / "demo.ipa"
+        with zipfile.ZipFile(ipa, "w") as zf:
+            zf.writestr("Payload/App.app/Frameworks/libdemo.dylib", thin_raw)
+            zf.writestr("Payload/App.app/App", fat_raw)
+        macho_result = inventory(ipa, rules)
+        formats = {r.get("format") for r in macho_result["records"]}
+        check("Mach-O IPA produces inventory records with degraded warning",
+              macho_result["records"] and formats == {"macho", "macho"}
+              and any("Mach-O" in w or "degraded" in w for r in macho_result["records"]
+                      for w in r["warnings"]),
+              str(formats))
+        engagement = Path(tmp) / "engagement-macho"
+        mrecords, mjsonl, mmd, mmeta = write_outputs(engagement, macho_result, "low")
+        mtext = mmd.read_text(encoding="utf-8")
+        check("Mach-O inventory writes JSONL/markdown/meta with arch and degraded notes",
+              mrecords and mjsonl.is_file() and "Mach-O:" in mtext and "degraded" in mtext)
 
     print(f"\n{len(rules['fingerprints'])} fingerprint(s), {len(rules['risk_signals'])} risk signal(s); "
           f"{'all checks passed' if not failures else f'{failures} check(s) failed'}")

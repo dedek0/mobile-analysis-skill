@@ -73,3 +73,12 @@ Step 0 authorizes the user's app, not necessarily the SDK vendor's IP. Prefer
 behaviour analysis and responsible disclosure over key extraction, DRM
 circumvention or repacking. Never modify or redistribute a third-party library.
 A packer is a blocker, not an invitation to dump memory.
+
+
+## Mach-O / iOS coverage boundaries (issue #76)
+
+`elf_fingerprint.py` accepts IPA/Frameworks/dylib/Mach-O inputs and records thin/fat architectures, `LC_LOAD_DYLIB`/`LC_ID_DYLIB`, `LC_RPATH`, `LC_CODE_SIGNATURE`, `LC_ENCRYPTION_INFO(_64)`, and PIE/NX/canary/ARC presence. Coverage boundaries:
+
+- Symbols/exports, Swift demangling, ObjC metadata and bitcode/LLVM sections need external tools (`nm`, `otool`, `analyzeHeadless`/Ghidra); the stdlib pre-pass reports these as **degraded** notes, never as "no issues".
+- Encrypted App Store slices (`cryptid != 0`) cannot be analysed statically from the IPA; record the blocked coverage.
+- Thin/fat headers are parsed; malformed/truncated Mach-O entries are skipped with a Mach-O warning, not silently dropped.

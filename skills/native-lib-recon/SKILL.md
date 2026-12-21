@@ -68,7 +68,7 @@ It **is not** an unpacker or a binary-diffing framework. It adds no agent to the
    ```
    It writes `findings/native-libs.{jsonl,md,meta.json}`. Record the pre-pass with `orchestrate.py phase engagement-<slug>/ prepass:native-lib-recon --by scripts/elf_fingerprint.py --meta findings/native-libs.meta.json` (issue #68); degraded-input warnings surface in the attestation/Appendix C. Read `input_mode`,
    `by_abi`, `warnings` and `skipped`: a raw archive is not degraded for ELF
-   (libraries are complete ZIP entries), but Mach-O is skipped and recorded.
+   (libraries are complete ZIP entries). Mach-O/universal binaries (`.dylib`, app executables, frameworks) are parsed with the stdlib thin/fat parser for arch, dylibs, RPATH, code signature, encryption info and PIE/NX/canary/ARC flags; symbol/Ghidra/Swift/ObjC metadata is marked **degraded** rather than skipped (issue #76).
    Dedupe is by sha256 across ABIs; one record per unique library.
 4. **Claim IDs, then spawn.** Claim one `NLB` block:
    ```bash
