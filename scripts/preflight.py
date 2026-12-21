@@ -61,7 +61,9 @@ ANDROID_RULES: list[tuple[str, str, str]] = [
     ("flutter", r"^lib/[^/]+/libflutter\.so$", "libflutter.so"),
     ("cordova-ionic", r"^assets/www/(cordova\.js|index\.html)$", "assets/www web root"),
     ("react-native-hermes", r"^lib/[^/]+/libhermes[a-z]*\.so$", "libhermes*.so"),
-    ("react-native-jsc", r"^lib/[^/]+/libreactnative\.so$", "libreactnative.so"),
+    # Issue #80: libreactnative.so is the RN core library and ships in Hermes
+    # builds too; JSC needs a real JavaScriptCore engine marker.
+    ("react-native-jsc", r"^lib/[^/]+/libjsc[a-z0-9_-]*\.so$", "libjsc*.so"),
 ]
 
 ANDROID_OVERLAYS: list[tuple[str, str, str]] = [
@@ -125,6 +127,17 @@ def detect(entries: list[str], read_bytes) -> dict:
             if any(rx.match(n) for n in names):
                 overlays.append(overlay)
 
+    # A plain-JS (non-Hermes) RN bundle with no engine .so is still RN. Check
+    # before the generic native fallback so classes.dex does not mask it.
+    if platform == "android" and not stacks:
+        for n in names:
+            if n == "assets/index.android.bundle":
+                head = read_bytes(n, 8)
+                if head and not head.startswith(HERMES_MAGIC):
+                    stacks.append({"name": "react-native-jsc", "confidence": "medium",
+                                   "markers": ["assets/index.android.bundle without Hermes magic"]})
+                    break
+
     if not stacks:
         if platform == "android" and any(re.match(r"^classes\d*\.dex$", n) for n in names):
             stacks.append({"name": FALLBACK_STACKS["android"], "confidence": "low",
@@ -132,13 +145,6 @@ def detect(entries: list[str], read_bytes) -> dict:
         elif platform == "ios" and any(n.startswith("Payload/") and n.endswith("Info.plist") for n in names):
             stacks.append({"name": FALLBACK_STACKS["ios"], "confidence": "low",
                            "markers": ["Payload/*.app/Info.plist, no framework marker"]})
-
-    # A JS (non-Hermes) RN bundle without libreactnative.so is still RN.
-    if platform == "android" and not stacks:
-        for n in names:
-            if n == "assets/index.android.bundle":
-                stacks.append({"name": "react-native-jsc", "confidence": "medium",
-                               "markers": ["assets/index.android.bundle without Hermes magic"]})
 
     stacks.sort(key=lambda s: ({"high": 0, "medium": 1, "low": 2}[s["confidence"]], s["name"]))
     embedded = detect_embedded_modules(entries, names, platform)
@@ -664,10 +670,17 @@ def run_self_test() -> int:
             "AndroidManifest.xml": b"\x03\x00",
             "classes.dex": b"dex\n",
             "lib/arm64-v8a/libhermesvm.so": b"\x7fELF",
+            "lib/arm64-v8a/libreactnative.so": b"\x7fELF",
             "lib/arm64-v8a/libexpo-modules-core.so": b"\x7fELF",
             "assets/index.android.bundle": HERMES_MAGIC + b"\x00" * 64,
         }, ("android", "react-native-hermes", ["expo"])),
         ("rn-jsc.apk", {
+            "classes.dex": b"dex\n",
+            "lib/arm64-v8a/libreactnative.so": b"\x7fELF",
+            "lib/arm64-v8a/libjsc.so": b"\x7fELF",
+            "assets/index.android.bundle": js_bundle,
+        }, ("android", "react-native-jsc", [])),
+        ("rn-jsc-fallback.apk", {
             "classes.dex": b"dex\n",
             "lib/arm64-v8a/libreactnative.so": b"\x7fELF",
             "assets/index.android.bundle": js_bundle,
@@ -715,6 +728,10 @@ def run_self_test() -> int:
         check(f"{name}: platform {fp['platform']} == {platform}", fp["platform"] == platform)
         check(f"{name}: stack {got_stack} == {stack}", got_stack == stack)
         check(f"{name}: overlays {fp['overlays']} == {overlays}", fp["overlays"] == overlays)
+        if name == "rn-hermes-expo.apk":
+            names = [s["name"] for s in fp["stacks"]]
+            check("rn-hermes-expo.apk: libhermes + libreactnative reports only react-native-hermes",
+                  names == ["react-native-hermes"])
 
         routing = routing_for(fp["platform"], fp["stacks"], fp["overlays"])
         if platform == "android":
@@ -738,6 +755,10 @@ def run_self_test() -> int:
                   and "Ask the user in Phase 1/2" in report_md)
         if name == "native.apk":
             check("native.apk: no spurious embedded module", fp["embedded_modules"] == [])
+        if name == "rn-jsc-fallback.apk":
+            check("rn-jsc-fallback.apk: plain JS bundle without Hermes magic maps to react-native-jsc fallback",
+                  fp["stacks"][0]["name"] == "react-native-jsc"
+                  and fp["stacks"][0]["confidence"] == "medium")
 
     # AAB feature module and secondary APK packaged in assets (issue #67)
     embedded_artifact = tmp / "aab-embedded.aab"
