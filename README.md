@@ -472,6 +472,7 @@ mobile-analysis-skill/
 │   ├── render_report.py                   # deterministic four-file report render from report-model.json (issue #64)
 │   ├── verify_report.py                   # verify rendered reports against report-model.json (counts, IDs, cards, CVSS; issue #66)
 │   ├── prompt_builder.py                  # absolute-path spawn prompt with assigned ID range (issue #71)
+│   ├── narrative_batch.py                 # budgeted narrative batches + transcript/decision cache (issue #85 M3)
 │   ├── check_report_parity.py             # EN vs PT-BR report parity check
 │   ├── install.py                         # install the toolkit into claude / opencode
 │   └── sync_opencode_agents.py            # regenerate .opencode/agents/ from agents/

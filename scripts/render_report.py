@@ -16,6 +16,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import html
 import json
 import re
@@ -150,9 +151,7 @@ def load_metadata(engagement: Path) -> dict:
     }
 
 
-def load_narrative(engagement: Path, fid: str) -> dict | None:
-    path = engagement / "report" / "narrative" / f"{fid}.json"
-    data = load_json(path)
+def validate_narrative_data(data: object) -> dict | None:
     if not isinstance(data, dict):
         return None
     allowed = ("summary", "why_it_matters", "panel_verdict_sentence")
@@ -165,6 +164,55 @@ def load_narrative(engagement: Path, fid: str) -> dict | None:
             return None
         out[key] = value.strip()
     return out or None
+
+
+def narrative_cache_key(engagement: Path, entry: dict) -> str:
+    transcript = engagement / "exploitation" / f"{entry.get('finding_id')}.md"
+    transcript_bytes = transcript.read_bytes() if transcript.exists() else b""
+    stable = {
+        "finding_id": entry.get("finding_id"),
+        "title": entry.get("title"),
+        "status": entry.get("status"),
+        "final_severity": entry.get("final_severity"),
+        "severity_initial": entry.get("severity_initial"),
+        "cvss_vector": entry.get("cvss_vector"),
+        "transcript_sha256": hashlib.sha256(transcript_bytes).hexdigest(),
+    }
+    return hashlib.sha256(json.dumps(stable, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+def narrative_cache_path(engagement: Path) -> Path:
+    return engagement / "report" / "narrative" / "_cache.json"
+
+
+def load_narrative_cache(engagement: Path) -> dict:
+    data = load_json(narrative_cache_path(engagement))
+    return data if isinstance(data, dict) else {}
+
+
+def save_narrative_cache(engagement: Path, cache: dict) -> None:
+    path = narrative_cache_path(engagement)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(cache, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+                     encoding="utf-8")
+
+
+def load_narrative(engagement: Path, entry: dict, cache: dict) -> dict | None:
+    fid = str(entry.get("finding_id"))
+    path = engagement / "report" / "narrative" / f"{fid}.json"
+    key = narrative_cache_key(engagement, entry)
+    if path.exists():
+        validated = validate_narrative_data(load_json(path))
+        if validated is not None:
+            cache[fid] = {"key": key, "narrative": validated}
+            return validated
+        return None
+    cached = cache.get(fid)
+    if isinstance(cached, dict) and cached.get("key") == key:
+        validated = validate_narrative_data(cached.get("narrative"))
+        if validated is not None:
+            return validated
+    return None
 
 
 def ordered_findings(model: dict) -> tuple[list[dict], list[dict]]:
@@ -238,8 +286,10 @@ def build_context(engagement: Path, model: dict) -> dict:
     metadata = load_metadata(engagement)
     scope = scope_fields(engagement)
     active, false_positives = ordered_findings(model)
-    narratives = {f["finding_id"]: load_narrative(engagement, f["finding_id"])
+    narrative_cache = load_narrative_cache(engagement)
+    narratives = {f["finding_id"]: load_narrative(engagement, f, narrative_cache)
                   for f in model.get("findings", []) or []}
+    save_narrative_cache(engagement, narrative_cache)
     counts = model.get("counts", {}) or {}
     severity_counts = {s: int((counts.get("severity_counts") or {}).get(s, 0))
                        for s in SEVERITY_ORDER}
@@ -959,6 +1009,15 @@ def run_self_test() -> int:
             and "AND-RND-001" in texts["final-report.en.md"] \
             and "AND-RND-001" in texts["final-report.pt-BR.html"]
         print(f"self-test [{'ok' if ok else 'FAIL'}] rendered reports keep anchors, facts and same IDs in both languages")
+        if not ok:
+            failures += 1
+
+        # Incremental narrative cache: deleting the narrative file reuses cached narrative.
+        (eng / "report" / "narrative" / "AND-RND-001.json").unlink()
+        render(eng)
+        cached_md = (eng / "report" / "final-report.en.md").read_text(encoding="utf-8")
+        ok = "Bad bridge exposes tokens." in cached_md
+        print(f"self-test [{'ok' if ok else 'FAIL'}] narrative cache reuses validated narrative after reopen/revise")
         if not ok:
             failures += 1
 

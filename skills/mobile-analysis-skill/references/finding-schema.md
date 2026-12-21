@@ -69,6 +69,7 @@ engagement-<slug>/
 │   ├── decision-summary.json
 │   ├── coverage-summary.json
 │   └── evidence/<finding_id>/...
+├── report/narrative/<finding_id>.json  # optional narrative + _cache.json; batches/ planned prompts
 ├── exploitation/
 │   ├── <finding_id>.md                   # consolidated transcript: prosecutor case + skeptic verdicts + decision
 │   ├── <finding_id>.prosecutor.json      # machine-readable prosecutor verdict (read by scripts/orchestrate.py decide)
