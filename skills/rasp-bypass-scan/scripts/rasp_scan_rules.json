@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "Deterministic RASP control-site signals for rasp_scan.py. Signals are candidates, not findings: every hit must be verified by the resilience specialist against the live code path before it enters findings.jsonl.",
+  "description": "Deterministic RASP control-site signals for rasp_scan.py. Signals are candidates, not findings: every hit must be verified by the resilience specialist against the live code path before it enters the specialist's findings/by-agent/<agent-id>.jsonl (merged via orchestrate.py collect).",
   "rules": [
     {
       "id": "AND-ROOT-ROOTBEER",

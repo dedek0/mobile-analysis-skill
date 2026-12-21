@@ -9,6 +9,8 @@ deterministic and is currently left to the orchestrating model's memory:
 * ``status``        — print the pipeline state of an engagement;
 * ``phase``         — record a pipeline phase in ``findings/phases.jsonl``,
                       the coverage ledger ``validate --coverage`` checks;
+* ``collect``       — validate per-agent ``findings/by-agent/<agent>.jsonl`` files and
+                      merge new records into ``findings.jsonl`` atomically (issue #82);
 * ``dedup``         — merge candidate findings that share a fingerprint;
 * ``merge``         — merge explicit near-duplicate findings into a canonical one;
 * ``under-review``  — flip ``candidate`` -> ``under-review`` atomically;
@@ -79,7 +81,13 @@ except ImportError:  # pragma: no cover - Windows fallback
     fcntl = None
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from validate_findings import fingerprint  # noqa: E402  (single source of truth)
+from validate_findings import (  # noqa: E402  (single source of truth)
+    Report,
+    discover_reference_dirs,
+    fingerprint,
+    load_known_ref_ids,
+    validate_record,
+)
 
 TERMINAL = {"confirmed", "potential", "informational", "false-positive"}
 SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
@@ -1183,6 +1191,174 @@ def cmd_skeptic_write(args: argparse.Namespace) -> int:
     if overwrote:
         print(f"note: overwrote existing label {label!r}; previous files saved as *.bak")
     return 0
+
+
+def _read_reservations(engagement: Path) -> list[dict]:
+    res_path = engagement / "findings" / "reservations.jsonl"
+    if not res_path.exists():
+        return []
+    out: list[dict] = []
+    for raw in res_path.read_text(encoding="utf-8").splitlines():
+        if not raw.strip():
+            continue
+        try:
+            item = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(item, dict):
+            out.append(item)
+    return out
+
+
+def _reservation_owner(engagement: Path) -> dict[str, str]:
+    owners: dict[str, str] = {}
+    for reservation in _read_reservations(engagement):
+        owner = str(reservation.get("agent") or reservation.get("claimed_by") or "")
+        for fid in reservation.get("ids", []):
+            if owner:
+                owners[str(fid)] = owner
+    return owners
+
+
+def cmd_collect(args: argparse.Namespace) -> int:
+    """Merge findings/by-agent/*.jsonl into findings.jsonl atomically (issue #82)."""
+    engagement = args.engagement.resolve()
+    ensure_authorized(engagement, "collect per-agent findings")
+    if fcntl is None:
+        raise SystemExit("error: `collect` needs file locking (fcntl), unavailable on this platform")
+
+    findings_dir = engagement / "findings"
+    by_agent_dir = findings_dir / "by-agent"
+    if not by_agent_dir.is_dir():
+        print("no findings/by-agent/ directory found; nothing to collect")
+        return 0
+
+    problems = 0
+    collected = 0
+    updated = 0
+    skipped = 0
+
+    def problem(where: str, message: str) -> None:
+        nonlocal problems
+        print(f"error: {where}: {message}", file=sys.stderr)
+        problems += 1
+
+    with open(findings_dir / ".collect.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        existing_records, warnings = load_findings(engagement)
+        for w in warnings:
+            if "not found" not in w:
+                print(f"warning: {w}", file=sys.stderr)
+        existing_by_id = {
+            str(rec.get("finding_id")): rec for rec in existing_records if rec.get("finding_id")
+        }
+        known_refs = load_known_ref_ids(discover_reference_dirs())
+        owner_by_id = _reservation_owner(engagement)
+
+        items: list[dict] = []
+        for path in sorted(by_agent_dir.glob("*.jsonl")):
+            writer = path.stem
+            for line_no, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+                if not raw.strip():
+                    continue
+                where = f"findings/by-agent/{path.name}:{line_no}"
+                try:
+                    record = json.loads(raw)
+                except json.JSONDecodeError as exc:
+                    problem(where, f"agent={writer}: invalid JSON: {exc.msg}")
+                    continue
+                if not isinstance(record, dict):
+                    problem(where, f"agent={writer}: line is not a JSON object")
+                    continue
+                report = Report()
+                validate_record(record, where, engagement, known_refs, report)
+                if report.warnings:
+                    for warning in report.warnings:
+                        problem(where, f"agent={writer}: {warning}")
+                    continue
+                if writer != "dynamic-runtime-verifier" \
+                        and record.get("agent") != writer:
+                    problem(
+                        where,
+                        f"agent={writer}: record agent {record.get('agent')!r} does not match "
+                        f"the per-agent file name {writer!r}",
+                    )
+                    continue
+                items.append({
+                    "writer": writer, "path": path, "line_no": line_no, "where": where,
+                    "record": record,
+                })
+
+        counts: dict[str, int] = {}
+        for item in items:
+            fid = str(item["record"].get("finding_id"))
+            counts[fid] = counts.get(fid, 0) + 1
+        for fid, count in counts.items():
+            if count > 1:
+                for item in items:
+                    if str(item["record"].get("finding_id")) == fid:
+                        problem(
+                            item["where"],
+                            f"agent={item['writer']}: finding_id collision {fid!r} appears "
+                            f"{count} times across per-agent files",
+                        )
+                items = [item for item in items if str(item["record"].get("finding_id")) != fid]
+
+        new_records: list[dict] = []
+        updates: dict[str, dict] = {}
+        for item in items:
+            record = item["record"]
+            writer = item["writer"]
+            fid = str(record.get("finding_id"))
+            where = item["where"]
+            existing = existing_by_id.get(fid)
+            if existing is not None:
+                if record == existing:
+                    skipped += 1
+                    continue
+                if writer == "dynamic-runtime-verifier":
+                    merged = dict(existing)
+                    merged_evidence = _union_evidence(
+                        existing.get("evidence", []), record.get("evidence", []))
+                    changed = merged_evidence != existing.get("evidence", [])
+                    merged["evidence"] = merged_evidence
+                    if record.get("reproduction_dynamic") not in (None, "") \
+                            and record.get("reproduction_dynamic") != existing.get("reproduction_dynamic"):
+                        merged["reproduction_dynamic"] = record.get("reproduction_dynamic")
+                        changed = True
+                    if changed:
+                        updates[fid] = merged
+                        updated += 1
+                    else:
+                        skipped += 1
+                    continue
+                problem(
+                    where,
+                    f"agent={writer}: finding_id collision {fid!r} already exists in "
+                    "findings.jsonl with different content",
+                )
+                continue
+
+            owner = owner_by_id.get(fid)
+            allowed_owners = {writer, str(record.get("agent", ""))}
+            if owner and owner not in allowed_owners:
+                problem(
+                    where,
+                    f"agent={writer}: finding_id {fid!r} is reserved for {owner!r} "
+                    "in reservations.jsonl (collision)",
+                )
+                continue
+            new_records.append(record)
+            existing_by_id[fid] = record
+
+        if updates or new_records:
+            records_to_save = [updates.get(str(r.get("finding_id")), r) for r in existing_records]
+            records_to_save.extend(new_records)
+            save_findings(engagement, records_to_save)
+            collected = len(new_records)
+
+    print(f"collected {collected} new, {updated} updated, {skipped} skipped; {problems} problem(s)")
+    return 1 if problems else 0
 
 
 def _claim(records: list[dict], reservations: list[dict], prefix: str, count: int, agent: str | None) -> tuple[list[str], dict]:
@@ -2666,6 +2842,149 @@ def run_self_test() -> int:
         if not ok:
             failures += 1
 
+    # Issue #82: per-agent findings files + atomic/idempotent collect.
+    with tempfile.TemporaryDirectory() as tmp:
+        from concurrent.futures import ThreadPoolExecutor
+
+        eng = Path(tmp) / "engagement-collect"
+        by_agent = eng / "findings" / "by-agent"
+        by_agent.mkdir(parents=True)
+        scope_path(eng).write_text(
+            "# Scope\n- Authorization: own-app\n- Coverage: full-audit\n"
+            "- Target: com.example.app\n- Dynamic testing: none\n", encoding="utf-8")
+
+        def make_record(fid: str, agent: str, idx: int, **overrides) -> dict:
+            record = {
+                "finding_id": fid,
+                "title": f"title {idx}",
+                "agent": agent,
+                "platform": "android",
+                "ref_ids": ["MAN-01"],
+                "masvs": [],
+                "cwe": "CWE-200",
+                "cvss_vector": "CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+                "category": "test",
+                "component": f"Component{idx}",
+                "sink": f"Sink{idx}",
+                "attacker_model": "physical",
+                "evidence": [{"type": "static", "detail": "d"}],
+                "severity_initial": "medium",
+                "confidence_initial": "static-only",
+                "status": "candidate",
+                "final_severity": None,
+                "final_rating_reason": None,
+                "notes": "",
+            }
+            record.update(overrides)
+            return record
+
+        def write_agent(idx: int) -> None:
+            agent = f"agent-{idx}"
+            (by_agent / f"{agent}.jsonl").write_text(
+                json.dumps(make_record(f"AND-COL-00{idx + 1}", agent, idx)) + "\n",
+                encoding="utf-8",
+            )
+
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            list(pool.map(write_agent, range(5)))
+        rc = cmd_collect(argparse.Namespace(engagement=eng))
+        records, _ = load_findings(eng)
+        ok = (rc == 0 and len(list(by_agent.glob("*.jsonl"))) == 5
+              and len(records) == 5
+              and {r["finding_id"] for r in records} ==
+              {f"AND-COL-00{i + 1}" for i in range(5)})
+        print(f"self-test [{'ok' if ok else 'FAIL'}] collect merges N parallel per-agent files with no lost records")
+        if not ok:
+            failures += 1
+
+        rc = cmd_collect(argparse.Namespace(engagement=eng))
+        records, _ = load_findings(eng)
+        ok = rc == 0 and len(records) == 5
+        print(f"self-test [{'ok' if ok else 'FAIL'}] re-running collect is idempotent (no duplicates)")
+        if not ok:
+            failures += 1
+
+        bad_path = by_agent / "agent-bad.jsonl"
+        bad_path.write_text(
+            json.dumps(make_record("AND-COL-010", "agent-bad", 10)) + "\n"
+            + '{"finding_id": "AND-COL-011", "title": "broken"}\n',
+            encoding="utf-8",
+        )
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc = cmd_collect(argparse.Namespace(engagement=eng))
+        records, _ = load_findings(eng)
+        ids = {r["finding_id"] for r in records}
+        ok = (rc != 0 and "findings/by-agent/agent-bad.jsonl:2" in err.getvalue()
+              and "agent=agent-bad" in err.getvalue()
+              and "AND-COL-010" in ids and "AND-COL-011" not in ids)
+        print(f"self-test [{'ok' if ok else 'FAIL'}] collect reports malformed records with agent/file/line and merges valid ones")
+        if not ok:
+            failures += 1
+        bad_path.unlink()
+
+        (by_agent / "agent-x.jsonl").write_text(
+            json.dumps(make_record("AND-COL-020", "agent-x", 20)) + "\n", encoding="utf-8")
+        (by_agent / "agent-y.jsonl").write_text(
+            json.dumps(make_record("AND-COL-020", "agent-y", 21)) + "\n", encoding="utf-8")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc = cmd_collect(argparse.Namespace(engagement=eng))
+        records, _ = load_findings(eng)
+        ok = (rc != 0 and "finding_id collision" in err.getvalue()
+              and "AND-COL-020" not in {r["finding_id"] for r in records})
+        print(f"self-test [{'ok' if ok else 'FAIL'}] collect rejects finding_id collision across per-agent files")
+        if not ok:
+            failures += 1
+        (by_agent / "agent-x.jsonl").unlink()
+        (by_agent / "agent-y.jsonl").unlink()
+
+        (eng / "findings" / "reservations.jsonl").write_text(json.dumps({
+            "prefix": "AND-RES", "agent": "owner-agent", "ids": ["AND-RES-001"], "count": 1,
+        }) + "\n", encoding="utf-8")
+        intruder = by_agent / "intruder.jsonl"
+        intruder.write_text(
+            json.dumps(make_record("AND-RES-001", "intruder", 30)) + "\n", encoding="utf-8")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc = cmd_collect(argparse.Namespace(engagement=eng))
+        records, _ = load_findings(eng)
+        ok = (rc != 0 and "reserved for 'owner-agent'" in err.getvalue()
+              and "AND-RES-001" not in {r["finding_id"] for r in records})
+        print(f"self-test [{'ok' if ok else 'FAIL'}] collect rejects finding_id reserved for another agent")
+        if not ok:
+            failures += 1
+        intruder.unlink()
+
+        # Dynamic verifier enriches an existing finding through its own per-agent file.
+        base = make_record("AND-DYN-001", "storage-crypto-auditor", 40)
+        existing_records, _ = load_findings(eng)
+        save_findings(eng, existing_records + [base])
+        dyn = make_record(
+            "AND-DYN-001", "storage-crypto-auditor", 40,
+            evidence=[{"type": "static", "detail": "d"},
+                      {"type": "dynamic", "detail": "hook output"}],
+            reproduction_dynamic="frida -U -f com.example.app",
+        )
+        (by_agent / "dynamic-runtime-verifier.jsonl").write_text(
+            json.dumps(dyn) + "\n", encoding="utf-8")
+        rc = cmd_collect(argparse.Namespace(engagement=eng))
+        records, _ = load_findings(eng)
+        dyn_rec = next(r for r in records if r["finding_id"] == "AND-DYN-001")
+        ok = (rc == 0 and sum(1 for r in records if r["finding_id"] == "AND-DYN-001") == 1
+              and len(dyn_rec.get("evidence", [])) == 2
+              and dyn_rec.get("reproduction_dynamic") == "frida -U -f com.example.app")
+        print(f"self-test [{'ok' if ok else 'FAIL'}] collect merges dynamic verifier evidence into an existing finding")
+        if not ok:
+            failures += 1
+        rc = cmd_collect(argparse.Namespace(engagement=eng))
+        records, _ = load_findings(eng)
+        dyn_rec = next(r for r in records if r["finding_id"] == "AND-DYN-001")
+        ok = rc == 0 and len(dyn_rec.get("evidence", [])) == 2
+        print(f"self-test [{'ok' if ok else 'FAIL'}] dynamic evidence enrichment is idempotent on re-collect")
+        if not ok:
+            failures += 1
+
     return 1 if failures else 0
 
 
@@ -2721,6 +3040,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--done", action="store_true", help="record the phase as done (the default; explicit form used in remediation messages)")
     sp.add_argument("--by", help="who ran it: an agent name (e.g. mobile-recon-triage) or a script path")
     sp.set_defaults(func=cmd_phase)
+
+    sp = sub.add_parser("collect",
+                        help="validate findings/by-agent/*.jsonl and merge into findings.jsonl atomically")
+    engagement_arg(sp)
+    sp.set_defaults(func=cmd_collect)
 
     sp = sub.add_parser("dedup", help="merge candidate findings that share a fingerprint")
     engagement_arg(sp)

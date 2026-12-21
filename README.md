@@ -289,7 +289,7 @@ The LLM still spawns the subagents (only a live harness can do that). Everything
 
 ```bash
 python3 scripts/orchestrate.py authorize engagement-<slug>/ --basis own-app --target <app> --detail "<the user's words>" --dynamic none
-python3 scripts/orchestrate.py status|phase|claim|dedup|merge|shortcut|under-review|next|skeptic-write|check-panel|decide|reopen|revise|panel-status|consolidate|validate ...
+python3 scripts/orchestrate.py status|phase|claim|collect|dedup|merge|shortcut|under-review|next|skeptic-write|check-panel|decide|reopen|revise|panel-status|consolidate|validate ...
 python3 scripts/orchestrate.py --self-test
 ```
 
@@ -301,6 +301,7 @@ python3 scripts/orchestrate.py authorize engagement-<slug>/ --basis own-app --ta
 python3 scripts/orchestrate.py status      engagement-<slug>/                 # pipeline state + panel queue
 python3 scripts/orchestrate.py phase      engagement-<slug>/ preflight --done --by scripts/preflight.py   # coverage ledger
 python3 scripts/orchestrate.py claim       engagement-<slug>/ AND-ADV --count 10 --for network-backend-auditor  # one range per specialist
+python3 scripts/orchestrate.py collect     engagement-<slug>/                 # validate findings/by-agent/*.jsonl and merge into findings.jsonl atomically
 python3 scripts/orchestrate.py dedup       engagement-<slug>/                 # merge candidates by fingerprint
 python3 scripts/orchestrate.py merge       engagement-<slug>/ <canonical-id> <dup-id>... --reason "<why>"  # near-duplicates the fingerprint missed
 python3 scripts/orchestrate.py shortcut    engagement-<slug>/ <low-id>... --reason "<why>"  # low/info straight to informational
@@ -319,7 +320,9 @@ python3 scripts/orchestrate.py --self-test                                    # 
 
 </details>
 
-`authorize` writes the Step 0 record (`scope.md`, including `Coverage: full-audit | targeted-check`); the mutating commands (`claim`, `dedup`, `merge`, `shortcut`, `under-review`, `skeptic-write`, `decide`, `reopen`, `revise`, `consolidate`, `phase`) refuse to run without a valid one — `status`, `next` and `check-panel` are read-only and exempt — and `validate` counts a missing or invalid record as a problem.
+`authorize` writes the Step 0 record (`scope.md`, including `Coverage: full-audit | targeted-check`); the mutating commands (`claim`, `collect`, `dedup`, `merge`, `shortcut`, `under-review`, `skeptic-write`, `decide`, `reopen`, `revise`, `consolidate`, `phase`) refuse to run without a valid one — `status`, `next` and `check-panel` are read-only and exempt — and `validate` counts a missing or invalid record as a problem.
+
+Specialists never append to the shared `findings.jsonl` concurrently: each writes only its own `findings/by-agent/<agent-id>.jsonl`. `collect` validates every line against `finding-schema.md`, checks `finding_id` collisions across per-agent files, existing `findings.jsonl` and `reservations.jsonl`, reports malformed records with `agent/file/line` (not merging them while valid records still merge), and appends to `findings.jsonl` atomically under a lock, idempotent by `finding_id`. `dynamic-runtime-verifier` writes updated copies of existing findings in its own file; `collect` unions their `evidence` and `reproduction_dynamic` idempotently.
 
 Terminal findings are not locked forever: `reopen` moves one back to `under-review` (clearing `final_severity`/`final_rating_reason`) so a late skeptic or corrected premise can be re-decided, and `revise` changes `final_severity`/`final_rating_reason` with an explicit reason. Every transition (decide/shortcut/under-review/reopen/revise) is appended to `findings/history.jsonl`. `decide` stores a `panel_fingerprint` (sha256 + mtime of the prosecutor/skeptic JSON files); if any verdict file changes afterwards, `validate` fails and requires reopen + re-decision. `severity_initial` is never modified.
 
@@ -535,7 +538,7 @@ The HTML is fully self-contained: download it and open it locally; no server, ne
 **Output** (in `engagement-<slug>/`):
 
 - `scope.md`, `preflight.json`, `target-profile.md` — authorization/coverage record, stack/tool routing, attack-surface map.
-- `findings/findings.jsonl`, `findings/taint.jsonl` — candidate findings and deterministic taint/Hermes traces.
+- `findings/findings.jsonl`, `findings/by-agent/<agent-id>.jsonl`, `findings/taint.jsonl` — merged findings (from per-agent files), per-specialist outputs and deterministic taint/Hermes traces.
 - `exploitation/<id>.md` + `*.prosecutor.json` / `*.skeptic-*.json` — panel transcript and machine-readable verdicts.
 - `report/final-report.{en,pt-BR}.{html,md}` — the deliverable. The HTML is navigable: `#f-<finding_id>` anchors, cross-links from the summary/top-3/plan/coverage table, severity-colored cards, open Confirmed/Potential cards with explicit preconditions and exploit steps, CWE + CVSS 3.1 per finding, zero JavaScript.
 

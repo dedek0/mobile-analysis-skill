@@ -1,6 +1,6 @@
 # Finding Schema
 
-Every specialist agent emits findings in this exact shape so the exploitation panel and report synthesizer can process them mechanically. Write findings as a JSON array (or JSON objects appended to a shared `findings.jsonl`) under the engagement's working directory (see `SKILL.md` for where that is). One object per candidate issue; do not pre-merge duplicates inside a record, the orchestrator's `dedup`/`merge` handles them before the panel.
+Every specialist agent emits findings in this exact shape so the exploitation panel and report synthesizer can process them mechanically. Each specialist writes one JSON object per line to its **own** per-agent file `findings/by-agent/<agent-id>.jsonl` under the engagement's working directory (never directly to the shared `findings.jsonl` — parallel specialists would race on it). The orchestrator then runs `python3 scripts/orchestrate.py collect engagement-<slug>/`, which validates each record against this schema, checks ID collisions (per-agent files, existing `findings.jsonl`, `reservations.jsonl`), rejects malformed records with `agent/file/line`, and merges valid records atomically and idempotently by `finding_id`. One object per candidate issue; do not pre-merge duplicates inside a record, the orchestrator's `dedup`/`merge` handles them before the panel.
 
 ```json
 {
@@ -35,7 +35,7 @@ Every specialist agent emits findings in this exact shape so the exploitation pa
 
 ## Field notes
 - `finding_id`: `<PLATFORM>-<DOMAIN>-<NNN>` (e.g. `AND-STO-014`, `IOS-CRY-003`, `BOTH-OAU-007`). `PLATFORM` is `AND`, `IOS`, or `BOTH`. `DOMAIN` is 2 to 6 uppercase letters or digits, and it is an open list: the domains used by the existing agents are valid, and a new one may be introduced if no existing domain fits. `NNN` is a 3-digit sequence per prefix, allocated within the engagement (see Allocation below). Keep the ID stable once assigned: downstream agents reference it.
-- Allocation: the orchestrating session assigns IDs deterministically by running `python3 scripts/orchestrate.py claim engagement-<slug>/ <PLATFORM>-<DOMAIN> --count N --for <specialist>` **once per specialist range** (not one shared block per domain) before spawning the specialists, and passes each agent its assigned IDs in its prompt. `--for` records the range owner; `--agent` records the claimant when it differs (the record then carries `claimed_by`). `claim` reserves IDs atomically (a lock file plus `findings/reservations.jsonl`) so parallel agents never collide, and it never reuses a number, even for a finding that was later merged or rejected. If an agent is not given explicit IDs, it falls back to reading `findings.jsonl` for the next free number — in which case the orchestrating session resolves any collision by keeping the earlier record and re-numbering the later one, with a note in its `notes`.
+- Allocation: the orchestrating session assigns IDs deterministically by running `python3 scripts/orchestrate.py claim engagement-<slug>/ <PLATFORM>-<DOMAIN> --count N --for <specialist>` **once per specialist range** (not one shared block per domain) before spawning the specialists, and passes each agent its assigned IDs in its prompt. `--for` records the range owner; `--agent` records the claimant when it differs (the record then carries `claimed_by`). `claim` reserves IDs atomically (a lock file plus `findings/reservations.jsonl`) so parallel agents never collide, and it never reuses a number, even for a finding that was later merged or rejected. If an agent is not given explicit IDs, it falls back to reading `findings.jsonl` and `findings/by-agent/*.jsonl` for the next free number — in which case the orchestrating session resolves any collision by keeping the earlier record and re-numbering the later one, with a note in its `notes`. `collect` also rejects a record whose `finding_id` is reserved in `reservations.jsonl` for a different agent.
 - `category`: a short lowercase string. Values used by the existing agents include `webview`, `storage`, `crypto`, `manifest`, `oauth`, `deeplink`, `clipboard`, `resilience`, `network`, `supply-chain`, and `logic`. A new value is valid if it describes the finding in one or two words.
 - `evidence[].type`: exactly `static`, `dynamic`, or `poc`. Never add a new type.
 - `evidence[].artifact`: a **local** artifact is engagement-relative and must start with `findings/evidence/<finding_id>/` (e.g. `findings/evidence/AND-WEB-002/jadx_snippet.txt`; an optional `:L<line>` suffix is allowed). `validate_findings.py` warns on the legacy `evidence/<finding_id>/...` shape even when the file is found under `findings/`; run `python3 scripts/validate_findings.py engagement-<slug>/ --fix-paths` to rewrite those records in place. When `detail` cites `file:line`, the artifact must contain that location (`file:line`, `line N`, or a line-number marker); `validate_findings.py` warns `E-ARTIFACT-LINE` when a text artifact does not. External URLs are not local artifacts and are left alone.
@@ -59,7 +59,9 @@ engagement-<slug>/
 ├── scope.md                 # authorization record (see SKILL.md Step 0)
 ├── target-profile.md        # recon-triage output
 ├── findings/
-│   ├── findings.jsonl       # one finding object per line, append-only
+│   ├── findings.jsonl       # merged record, one finding object per line, append-only
+│   ├── by-agent/<agent-id>.jsonl  # each specialist writes only its own file
+│   ├── reservations.jsonl   # atomic finding-ID reservations
 │   ├── history.jsonl        # every decision/reopen/revise transition (timestamp, from/to, reason, actor)
 │   ├── decision-summary.json
 │   ├── coverage-summary.json
@@ -74,4 +76,4 @@ engagement-<slug>/
     ├── final-report.pt-BR.md
     └── final-report.pt-BR.html
 ```
-Agents append to `findings.jsonl` rather than rewriting it, so parallel specialist runs never clobber each other. The report-synthesizer is the only agent that reads the whole file to dedupe and roll up.
+Specialists write only their own `findings/by-agent/<agent-id>.jsonl` file, so parallel runs never touch the same file; `orchestrate.py collect` merges them into `findings.jsonl` atomically under a lock and idempotently by `finding_id`. `dynamic-runtime-verifier` writes an updated copy of an existing finding (same `finding_id`) in its own file; `collect` unions `evidence` and updates `reproduction_dynamic` without overwriting status/severity/confidence. The report-synthesizer is the only agent that reads the whole merged file to dedupe and roll up.
