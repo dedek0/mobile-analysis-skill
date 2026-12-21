@@ -18,6 +18,7 @@ deterministic and is currently left to the orchestrating model's memory:
                       decision rule to the structured verdicts, and write the result;
 * ``reopen``        — move a terminal finding back to ``under-review`` (with history);
 * ``revise``        — change a terminal finding's final severity/reason (with history);
+* ``panel-status``  — inventory every finding's panel state, pending counts;
 * ``consolidate``   — merge prosecutor case + skeptic verdicts + decision into the
                       canonical ``exploitation/<id>.md``;
 * ``shortcut``      — route low/info findings straight to ``informational``;
@@ -428,6 +429,132 @@ def panel_progress(engagement: Path, rec: dict) -> dict:
     }
 
 
+SHORTCUT_REASON_PREFIX = "routed straight to informational per SKILL.md low-severity shortcut"
+
+
+def read_history(engagement: Path) -> list[dict]:
+    source = history_path(engagement)
+    if not source.exists():
+        return []
+    out: list[dict] = []
+    for raw in source.read_text(encoding="utf-8").splitlines():
+        if not raw.strip():
+            continue
+        try:
+            item = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(item, dict):
+            out.append(item)
+    return out
+
+
+def recorded_shortcut(rec: dict, history: list[dict]) -> bool:
+    """True when an informational record came from the documented low/info shortcut."""
+    if rec.get("status") != "informational":
+        return False
+    if rec.get("merged_into"):
+        return True
+    if str(rec.get("final_rating_reason", "")).strip().startswith("merged into "):
+        return True
+    if str(rec.get("final_rating_reason", "")).strip().startswith(SHORTCUT_REASON_PREFIX):
+        return True
+    return any(item.get("finding_id") == rec.get("finding_id")
+               and item.get("action") == "shortcut" for item in history)
+
+
+def build_panel_status(engagement: Path, records: list[dict]) -> dict:
+    """Inventory the panel state of every finding (issue #69)."""
+    history = read_history(engagement)
+    entries: list[dict] = []
+    for rec in records:
+        fid = str(rec.get("finding_id", "?"))
+        status = rec.get("status")
+        progress = panel_progress(engagement, rec)
+        merged = bool(rec.get("merged_into")) or str(
+            rec.get("final_rating_reason", "")).strip().startswith("merged into ")
+        problems: list[str] = []
+        if status in ("candidate", "under-review"):
+            panel_state = "pending"
+        elif merged:
+            panel_state = "merged"
+        elif status == "informational":
+            panel_state = "shortcut" if recorded_shortcut(rec, history) else "invalid"
+            if panel_state == "invalid":
+                problems.append("informational finding has no recorded low/info shortcut or merge")
+        elif status in TERMINAL:
+            problems, _proposed, _valid, _required = validate_panel(engagement, fid, rec)
+            changes = panel_fingerprint_changes(engagement, rec)
+            if changes:
+                problems = list(problems) + [
+                    f"panel files changed after decision ({', '.join(changes)}); reopen and re-decide"
+                ]
+            panel_state = "valid" if not problems else "invalid"
+        else:
+            panel_state = "invalid"
+            problems.append(f"status {status!r} is not in the schema enum")
+        entries.append({
+            "finding_id": fid,
+            "status": status,
+            "severity_initial": rec.get("severity_initial"),
+            "final_severity": rec.get("final_severity"),
+            "panel": panel_state,
+            "prosecutor": progress["prosecutor"],
+            "skeptics": progress["skeptics"],
+            "required": progress["required"],
+            "problems": problems,
+        })
+
+    pending = [entry for entry in entries if entry["panel"] == "pending"]
+    invalid = [entry for entry in entries if entry["panel"] == "invalid"]
+    return {
+        "engagement": engagement.name,
+        "records_total": len(entries),
+        "pending_count": len(pending),
+        "invalid_count": len(invalid),
+        "ready": not pending and not invalid,
+        "pending_candidates": [entry["finding_id"] for entry in pending],
+        "invalid_panels": [entry["finding_id"] for entry in invalid],
+        "findings": entries,
+    }
+
+
+def _record_panel_if_ready(engagement: Path, records: list[dict], by: str = "orchestrator") -> bool:
+    """Record the Phase 4 panel row only when nothing is pending/invalid."""
+    status = build_panel_status(engagement, records)
+    if not status["ready"]:
+        return False
+    return _ensure_phase_recorded(engagement, "panel", by)
+
+
+def cmd_panel_status(args: argparse.Namespace) -> int:
+    engagement = args.engagement.resolve()
+    records, warnings = load_findings(engagement)
+    for w in warnings:
+        print(f"warning: {w}", file=sys.stderr)
+    status = build_panel_status(engagement, records)
+    if getattr(args, "json", False):
+        print(json.dumps(status, indent=2, ensure_ascii=False))
+        return 0
+    print(f"engagement: {status['engagement']}")
+    print(f"findings: {status['records_total']}  pending: {status['pending_count']}  "
+          f"invalid: {status['invalid_count']}  ready: {'yes' if status['ready'] else 'no'}")
+    print()
+    print("finding          status         panel     prosecutor  skeptics  required  problems")
+    print("---------------  -------------  --------  ----------  --------  --------  --------")
+    for entry in status["findings"]:
+        problems = "; ".join(entry["problems"])
+        print(f"{entry['finding_id']:<15}  {str(entry['status']):<13}  "
+              f"{entry['panel']:<8}  {'y' if entry['prosecutor'] else 'n':<10}  "
+              f"{entry['skeptics']}/{entry['required']:<7}  {entry['required']:<8}  {problems}")
+    if status["pending_candidates"]:
+        print()
+        print("pending candidates: " + ", ".join(status["pending_candidates"]))
+    if status["invalid_panels"]:
+        print("invalid panels: " + ", ".join(status["invalid_panels"]))
+    return 0
+
+
 # --------------------------------------------------------------------------- #
 # commands
 # --------------------------------------------------------------------------- #
@@ -653,7 +780,10 @@ def cmd_shortcut(args: argparse.Namespace) -> int:
 
     save_findings(engagement, records)
     print(f"routed {len(ids)} finding(s) straight to informational")
-    print("note: shortcut skips the panel; validate --coverage still expects a 'panel' row for a full audit")
+    if _record_panel_if_ready(engagement, records, "orchestrator"):
+        print("recorded phase 'panel' done (by: orchestrator; all findings terminal/shortcut)")
+    else:
+        print("note: shortcut skips the panel; validate --coverage still expects a 'panel' row for a full audit")
     return 0
 
 
@@ -1228,8 +1358,12 @@ def cmd_decide(args: argparse.Namespace) -> int:
         reason=reason, actor=getattr(args, "actor", "orchestrator"),
     )
     print("  wrote status / final_severity / final_rating_reason")
-    if _ensure_phase_recorded(engagement, "panel", "orchestrator"):
+    if _record_panel_if_ready(engagement, records, "orchestrator"):
         print("  recorded phase 'panel' done (by: orchestrator)")
+    elif phase_states(engagement).get("panel", {}).get("state") != "done":
+        status = build_panel_status(engagement, records)
+        print(f"  note: phase 'panel' not recorded yet ({status['pending_count']} pending candidate(s), "
+              f"{status['invalid_count']} invalid panel(s))")
     return 0
 
 
@@ -1346,7 +1480,8 @@ def cmd_consolidate(args: argparse.Namespace) -> int:
 
     pmd.write_text(out, encoding="utf-8")
     print(f"wrote consolidated transcript to {pmd}")
-    if rec and rec.get("status") in TERMINAL and _ensure_phase_recorded(engagement, "panel", "orchestrator"):
+    if rec and rec.get("status") in TERMINAL and _record_panel_if_ready(
+            engagement, records, "orchestrator"):
         print("recorded phase 'panel' done (by: orchestrator)")
     return 0
 
@@ -1363,6 +1498,28 @@ def cmd_phase(args: argparse.Namespace) -> int:
         return 2
     state = "start" if args.start else "done"
     by = args.by or "orchestrating-session"
+    if args.phase == "panel" and state == "done":
+        records, warnings = load_findings(engagement)
+        for w in warnings:
+            print(f"warning: {w}", file=sys.stderr)
+        status = build_panel_status(engagement, records)
+        if not status["ready"]:
+            print(
+                "error: refusing to record phase 'panel' done: "
+                f"{status['pending_count']} pending candidate(s), "
+                f"{status['invalid_count']} invalid panel(s)",
+                file=sys.stderr,
+            )
+            if status["pending_candidates"]:
+                print("  pending candidates: " + ", ".join(status["pending_candidates"]),
+                      file=sys.stderr)
+            if status["invalid_panels"]:
+                print("  invalid panels: " + ", ".join(status["invalid_panels"]),
+                      file=sys.stderr)
+            print("  finish the panel (decide/shortcut), then record the phase "
+                  "(orchestrate.py phase <engagement>/ panel --done --by orchestrator)",
+                  file=sys.stderr)
+            return 1
     if args.phase == "recon-triage" and state == "done" and "mobile-recon-triage" not in by:
         print("warning: recon-triage recorded as done by someone other than the mobile-recon-triage "
               "agent; an orchestrator-authored target-profile is a coverage gap (issue #13)",
@@ -1478,6 +1635,18 @@ def _validate_coverage(engagement: Path, records: list[dict]) -> int:
         print("error: REQUIRED specialists never recorded as run (issue #13):")
         for a in missing:
             print(f"  - {a}  (record with: orchestrate.py phase <engagement>/ specialists --done --by {a})")
+        problems += 1
+
+    panel_status = build_panel_status(engagement, records)
+    if panel_status["pending_count"]:
+        print(f"error: Phase 4 panel still has {panel_status['pending_count']} pending candidate(s) "
+              f"for a full audit: {', '.join(panel_status['pending_candidates'])} "
+              "(run decide/shortcut, then: orchestrate.py phase <engagement>/ panel --done --by orchestrator)")
+        problems += 1
+    if panel_status["invalid_count"]:
+        print(f"error: Phase 4 panel has {panel_status['invalid_count']} invalid panel(s): "
+              f"{', '.join(panel_status['invalid_panels'])} "
+              "(fix or reopen + re-decide; check: orchestrate.py panel-status <engagement>/)")
         problems += 1
 
     if states.get("panel", {}).get("state") != "done":
@@ -1862,9 +2031,11 @@ def run_self_test() -> int:
             "- Target: com.example.app\n- Dynamic testing: none\n", encoding="utf-8")
         save_findings(eng, [
             {"finding_id": "AND-TNT-001", "status": "candidate", "agent": "taint-flow-analyst",
-             "component": "WebActivity", "sink": "loadUrl", "ref_ids": ["TNT-01"]},
+             "component": "WebActivity", "sink": "loadUrl", "ref_ids": ["TNT-01"],
+             "severity_initial": "low"},
             {"finding_id": "AND-TNT-002", "status": "candidate", "agent": "taint-flow-analyst",
-             "component": "WebActivity", "sink": "loadUrl", "ref_ids": ["TNT-01"]},
+             "component": "WebActivity", "sink": "loadUrl", "ref_ids": ["TNT-01"],
+             "severity_initial": "low"},
         ])
 
         cmd_under_review(argparse.Namespace(engagement=eng, ids=["AND-TNT-001"], all=False, dry_run=False))
@@ -1907,6 +2078,25 @@ def run_self_test() -> int:
         out = buf.getvalue()
         ok = rc != 0 and "panel --done --by orchestrator" in out
         print(f"self-test [{'ok' if ok else 'FAIL'}] validate --coverage fails while the panel is unrecorded (with the remediation command)")
+        if not ok:
+            failures += 1
+
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc_refuse = cmd_phase(argparse.Namespace(
+                engagement=eng, phase="panel", start=False, done=True, by="orchestrator"))
+        ok = (rc_refuse != 0 and "refusing to record phase 'panel' done" in err.getvalue()
+              and "panel" not in phase_states(eng))
+        print(f"self-test [{'ok' if ok else 'FAIL'}] phase panel --done is refused while a candidate is still open")
+        if not ok:
+            failures += 1
+
+        rc = cmd_shortcut(argparse.Namespace(
+            engagement=eng, ids=["AND-TNT-001"], reason="cosmetic low-risk note", dry_run=False))
+        panel_status = build_panel_status(eng, load_findings(eng)[0])
+        ok = (rc == 0 and panel_status["ready"]
+              and phase_states(eng).get("panel", {}).get("state") == "done")
+        print(f"self-test [{'ok' if ok else 'FAIL'}] panel row is recorded once all findings are terminal/shortcut")
         if not ok:
             failures += 1
 
@@ -2397,6 +2587,85 @@ def run_self_test() -> int:
         if not ok:
             failures += 1
 
+    # Issue #69: panel-status inventory + Phase 4 completion gate.
+    with tempfile.TemporaryDirectory() as tmp:
+        eng = Path(tmp) / "engagement-panel-status"
+        (eng / "findings").mkdir(parents=True)
+        (eng / "exploitation").mkdir(parents=True)
+        scope_path(eng).write_text(
+            "# Scope\n- Authorization: own-app\n- Coverage: full-audit\n"
+            "- Target: com.example.app\n- Dynamic testing: none\n", encoding="utf-8")
+        save_findings(eng, [
+            {"finding_id": "AND-PST-001", "status": "candidate", "severity_initial": "low",
+             "evidence": [{"type": "static", "notes": ""}]},
+            {"finding_id": "AND-PST-002", "status": "informational", "severity_initial": "low",
+             "final_severity": "low",
+             "final_rating_reason": SHORTCUT_REASON_PREFIX + ": cosmetic"},
+            {"finding_id": "AND-PST-003", "status": "potential", "severity_initial": "medium",
+             "final_severity": "medium", "evidence": [{"type": "dynamic"}]},
+        ])
+        status = build_panel_status(eng, load_findings(eng)[0])
+        by_id = {entry["finding_id"]: entry for entry in status["findings"]}
+        ok = (status["pending_count"] == 1 and status["invalid_count"] == 1
+              and not status["ready"]
+              and status["pending_candidates"] == ["AND-PST-001"]
+              and status["invalid_panels"] == ["AND-PST-003"]
+              and by_id["AND-PST-001"]["panel"] == "pending"
+              and by_id["AND-PST-002"]["panel"] == "shortcut"
+              and by_id["AND-PST-003"]["panel"] == "invalid")
+        print(f"self-test [{'ok' if ok else 'FAIL'}] panel-status inventories pending/shortcut/invalid panel states")
+        if not ok:
+            failures += 1
+
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = cmd_panel_status(argparse.Namespace(engagement=eng, json=True))
+        parsed = json.loads(buf.getvalue())
+        ok = (rc == 0 and parsed["pending_count"] == 1
+              and parsed["invalid_panels"] == ["AND-PST-003"])
+        print(f"self-test [{'ok' if ok else 'FAIL'}] panel-status --json prints machine-readable inventory")
+        if not ok:
+            failures += 1
+
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc_refuse = cmd_phase(argparse.Namespace(
+                engagement=eng, phase="panel", start=False, done=True, by="orchestrator"))
+        ok = (rc_refuse != 0 and "1 pending candidate(s)" in err.getvalue()
+              and "1 invalid panel(s)" in err.getvalue()
+              and "panel" not in phase_states(eng))
+        print(f"self-test [{'ok' if ok else 'FAIL'}] phase panel --done is refused with pending and invalid panels")
+        if not ok:
+            failures += 1
+
+        # Make the candidate terminal via the recorded low shortcut and give the
+        # potential record a valid panel, then the phase can be recorded.
+        cmd_shortcut(argparse.Namespace(
+            engagement=eng, ids=["AND-PST-001"], reason="informational note", dry_run=False))
+        (eng / "exploitation" / "AND-PST-003.prosecutor.json").write_text(json.dumps({
+            "finding_id": "AND-PST-003", "proposed_severity": "medium",
+            "static_unambiguous": False}), encoding="utf-8")
+        for label in ("a", "b"):
+            (eng / "exploitation" / f"AND-PST-003.skeptic-{label}.json").write_text(json.dumps({
+                "finding_id": "AND-PST-003", "label": label, "verdict": "refuted",
+                "well_evidenced": False, "closes_path": None, "reason": "doubt",
+            }), encoding="utf-8")
+        status = build_panel_status(eng, load_findings(eng)[0])
+        ok = (status["ready"] and status["pending_count"] == 0
+              and status["invalid_count"] == 0
+              and {e["finding_id"]: e["panel"] for e in status["findings"]} == {
+                  "AND-PST-001": "shortcut", "AND-PST-002": "shortcut", "AND-PST-003": "valid"})
+        print(f"self-test [{'ok' if ok else 'FAIL'}] panel-status reports ready when every finding is terminal/shortcut")
+        if not ok:
+            failures += 1
+
+        rc = cmd_phase(argparse.Namespace(
+            engagement=eng, phase="panel", start=False, done=True, by="orchestrator"))
+        ok = rc == 0 and phase_states(eng).get("panel", {}).get("state") == "done"
+        print(f"self-test [{'ok' if ok else 'FAIL'}] phase panel --done succeeds once every finding is terminal with a valid panel")
+        if not ok:
+            failures += 1
+
     return 1 if failures else 0
 
 
@@ -2484,6 +2753,12 @@ def build_parser() -> argparse.ArgumentParser:
     engagement_arg(sp)
     sp.add_argument("--ids", action="store_true", help="print only finding ids")
     sp.set_defaults(func=cmd_next)
+
+    sp = sub.add_parser("panel-status",
+                        help="inventory every finding's panel state and pending counts")
+    engagement_arg(sp)
+    sp.add_argument("--json", action="store_true", help="print machine-readable JSON")
+    sp.set_defaults(func=cmd_panel_status)
 
     sp = sub.add_parser("check-panel", help="validate a finding's structured panel before decide")
     engagement_arg(sp)

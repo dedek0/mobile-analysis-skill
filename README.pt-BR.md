@@ -289,7 +289,7 @@ O LLM ainda cria os subagentes (só um harness vivo consegue fazer isso). Tudo o
 
 ```bash
 python3 scripts/orchestrate.py authorize engagement-<slug>/ --basis own-app --target <app> --detail "<the user's words>" --dynamic none
-python3 scripts/orchestrate.py status|phase|claim|dedup|merge|shortcut|under-review|next|skeptic-write|check-panel|decide|reopen|revise|consolidate|validate ...
+python3 scripts/orchestrate.py status|phase|claim|dedup|merge|shortcut|under-review|next|skeptic-write|check-panel|decide|reopen|revise|panel-status|consolidate|validate ...
 python3 scripts/orchestrate.py --self-test
 ```
 
@@ -311,6 +311,7 @@ python3 scripts/orchestrate.py check-panel engagement-<slug>/ <finding_id> [--mi
 python3 scripts/orchestrate.py decide      engagement-<slug>/ <finding_id>    # apply the decision rule (mesmo portão do painel; recusa painel inválido/incompleto)
 python3 scripts/orchestrate.py reopen      engagement-<slug>/ <finding_id> --reason "<why>"  # terminal -> under-review, histórico registrado
 python3 scripts/orchestrate.py revise      engagement-<slug>/ <finding_id> [--severity X] --reason "<why>"  # revisa severidade/motivo terminal
+python3 scripts/orchestrate.py panel-status engagement-<slug>/ [--json]       # inventário de painéis pendentes/válidos/inválidos
 python3 scripts/orchestrate.py consolidate engagement-<slug>/ <finding_id>   # prosecutor + skeptics + decision
 python3 scripts/orchestrate.py validate    engagement-<slug>/ --coverage      # pipeline invariants + coverage gate
 python3 scripts/orchestrate.py --self-test                                    # decision-rule + coverage self-tests
@@ -324,8 +325,8 @@ Achados terminais não ficam travados para sempre: `reopen` move um de volta par
 
 Dois gates mantêm um engagement honesto sobre o que realmente rodou (issue #13):
 
-- `phase` acrescenta a `findings/phases.jsonl`, o ledger de cobertura. Registre cada fase ao terminar (`recon-triage --by mobile-recon-triage`, `preflight --by scripts/preflight.py`, `taint-prepass --by scripts/taint_engine.py`, uma entrada `specialists --by <agent-id>` por especialista REQUIRED, `dynamic --by dynamic-runtime-verifier`). O `decide` registra `panel --by orchestrator` automaticamente; registre `report --by orchestrator` depois que o sintetizador retornar.
-- `validate --coverage` falha um engagement `full-audit` cujo ledger não tenha Fase 1/1b/taint-prepass, qualquer especialista REQUIRED da tabela de roteamento de `preflight.json`, a linha `panel` da Fase 4, ou (quando já existem arquivos de relatório) a linha `report` da Fase 5. Uma linha `report` ausente é apenas um aviso antes de o sintetizador produzir os arquivos. Também avisa sobre achados escritos pelo orquestrador, preflights `--allow-missing` e fases dinâmicas não registradas. `decision_summary.py` renderiza o mesmo ledger em `findings/coverage-summary.json`, que o relatório mostra como uma tabela de **atestação de cobertura** por fase (`done` / `missing` / `skipped-declined` / `degraded`), idêntica nos dois idiomas e verificada por `check_report_parity.py`.
+- `phase` acrescenta a `findings/phases.jsonl`, o ledger de cobertura. Registre cada fase ao terminar (`recon-triage --by mobile-recon-triage`, `preflight --by scripts/preflight.py`, `taint-prepass --by scripts/taint_engine.py`, uma entrada `specialists --by <agent-id>` por especialista REQUIRED, `dynamic --by dynamic-runtime-verifier`). O `decide`/`shortcut` registra `panel --by orchestrator` automaticamente só quando todo achado está terminal com painel válido (ou shortcut low/info registrado) e `next` não tem nada pendente; `phase panel --done` recusa caso contrário. `panel-status [--json]` inventaria cada achado como `pending`/`valid`/`invalid`/`shortcut`/`merged`. Registre `report --by orchestrator` depois que o sintetizador retornar.
+- `validate --coverage` falha um engagement `full-audit` cujo ledger não tenha Fase 1/1b/taint-prepass, qualquer especialista REQUIRED da tabela de roteamento de `preflight.json`, a linha `panel` da Fase 4, ou (quando já existem arquivos de relatório) a linha `report` da Fase 5 — e também falha enquanto houver candidato pendente ou painel terminal inválido. Uma linha `report` ausente é apenas um aviso antes de o sintetizador produzir os arquivos. Também avisa sobre achados escritos pelo orquestrador, preflights `--allow-missing` e fases dinâmicas não registradas. `decision_summary.py` renderiza o mesmo ledger em `findings/coverage-summary.json`, que o relatório mostra como uma tabela de **atestação de cobertura** por fase (`done` / `missing` / `skipped-declined` / `degraded`), idêntica nos dois idiomas e verificada por `check_report_parity.py`.
 
 `under-review` também roda `dedup` automaticamente quando o ledger não tem entrada de dedup, então o painel nunca começa com achados não deduplicados.
 
