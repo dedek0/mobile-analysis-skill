@@ -336,6 +336,15 @@
 
 <div class="classification">{{CLASSIFICATION_VALUE}}</div>
 
+<section id="dashboard" data-fact="dashboard">
+  <h2>{{S_DASHBOARD}}</h2>
+  <div class="card">
+    <div id="scope-badges" data-fact="scope-badges"><!-- scope badges: {{AUTHORIZATION_ONE_LINE}}, coverage, dynamic, embedded module scope --></div>
+    <div data-fact="status-counts"><!-- STATUS_COUNT_TEMPLATE_START: one badge per status (confirmed/potential/informational/false-positive/candidate/under-review) with 1 label format; separate from severity --></div>
+    <div data-fact="severity-counts"><!-- SEVERITY_COUNT_TEMPLATE_START: one badge per severity (critical/high/medium/low/info), false positives excluded; separate from status --></div>
+  </div>
+</section>
+
 <nav class="toc">
   <a href="#exec-summary">{{S_EXEC}}</a>
   <a href="#scope">{{S_SCOPE}}</a>
@@ -411,6 +420,7 @@
 
 <section id="coverage">
   <h2>{{S_COVERAGE}}</h2>
+  <div class="card"><h3>{{L_COVERAGE_GAPS}}</h3><!-- COVERAGE_GAP_START: model.coverage_gaps[] (decompiler skipped methods, pre-pass zeros, dynamic declined, bundle warnings); COVERAGE_GAP_END --></div>
   <table>
     <thead><tr><th>{{H_COVERAGE_AREA}}</th><th>{{H_COVERAGE_STATUS}}</th><th>{{H_COVERAGE_FINDINGS}}</th></tr></thead>
     <tbody>
@@ -424,6 +434,7 @@
 
 <section id="findings-summary">
   <h2>{{S_SUMMARY}}</h2>
+  <div class="filterbar"><!-- FILTER_BAR_START: search input + status/severity/attribution selects; all rows visible without JS, small inline script only filters; FILTER_BAR_END --></div>
   <table>
     <thead>
       <tr><th>{{H_NUM}}</th><th>{{H_FINDING}}</th><th>{{H_SEVERITY}}</th><th>{{H_STATUS}}</th><th>{{H_ATTACKER}}</th><th>{{H_CVSS}}</th><th>{{H_ATTRIBUTION}}</th><th>{{H_REFS}}</th></tr>
@@ -451,6 +462,16 @@
   </table>
 </section>
 
+<section id="attribution-split">
+  <h2>{{S_ATTRIBUTION}}</h2>
+  <div class="card"><!-- ATTRIBUTION_SPLIT_START: first-party finding IDs vs embedded-module groups (owner/module/package/version) + scope decision; ATTRIBUTION_SPLIT_END --></div>
+</section>
+
+<section id="divergences">
+  <h2>{{S_DIVERGENCES}}</h2>
+  <div class="card"><!-- DIVERGENCE_ROW_START: finding link + code + message (CVSS severity note, false-positive with severity, panel ordering, prosecutor vs skeptic); DIVERGENCE_ROW_END --></div>
+</section>
+
 <section id="confirmed">
   <h2>{{S_CONFIRMED}}</h2>
   <!-- FINDING_CARD_TEMPLATE_START: one open <details class="finding"> per Confirmed finding.
@@ -476,6 +497,8 @@
       <!-- SEVERITY_NOTE_START: keep only when the CVSS band and the panel severity differ by one band or more. -->
       <div class="severity-note"><strong>{{L_SEVERITY_NOTE}}:</strong> {{SEVERITY_NOTE_TEXT}}</div>
       <!-- SEVERITY_NOTE_END -->
+      <h4>{{L_LOCATIONS}}</h4>
+      <!-- LOCATION_ITEM_START: type + file:line + symbol from model.locations[]; LOCATION_ITEM_END -->
       <h4>{{L_DESCRIPTION}}</h4>
       <p>{{description_in_target_apps_own_terms}}</p>
       <h4>{{L_PRECONDITIONS}}</h4>
@@ -497,6 +520,8 @@
         <li><code>{{artifact_path}}</code> {{sha256_or_dash}}</li>
         <!-- EVIDENCE_TEMPLATE_END -->
       </ul>
+      <h4>{{L_PANEL_VOTES}}</h4>
+      <!-- PANEL_VOTE_START: one li per skeptic (label, verdict, well_evidenced, closes_path, decisive reason); PANEL_VOTE_END -->
       <h4>{{L_PANEL}}</h4>
       <blockquote>
         <p>{{two_or_three_sentence_summary_of_the_refutation_that_failed}}</p>
