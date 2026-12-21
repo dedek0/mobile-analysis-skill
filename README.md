@@ -591,6 +591,8 @@ Only against a target you're actually authorized to test. See [Authorization & L
 
 ## Contributing
 
+Offline regression tests for the panel/report hardening live in `tests/test_regressions.py` (run with `python3 tests/test_regressions.py`; wired into CI).
+
 Issues and PRs welcome: new checklist IDs as platforms evolve, additional framework-specific coverage, sharper adversarial-panel prompts, or corrections to anything that over- or under-claims. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the agent file format, the Claude Code ↔ opencode tool-grant mapping, the checklist workflow and the full local test matrix. `agents/*.md` is canonical — after editing one, run:
 
 ```bash
