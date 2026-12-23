@@ -631,6 +631,7 @@ def render_html(model: dict, ctx: dict, lang: str) -> str:
         parts.append("</ul>")
     parts.append("</section>")
 
+    active_ids = {f["finding_id"] for f in ctx["active"]}
     parts.append(f"<section id=\"coverage\"><h2>{esc(t(L, 'S_COVERAGE', lang))}</h2>")
     if model.get("coverage_gaps"):
         parts.append(f"<div class=\"card\"><h3>{esc(t(L, 'L_COVERAGE_GAPS', lang, 'Coverage gaps'))}</h3><ul>"
@@ -643,8 +644,11 @@ def render_html(model: dict, ctx: dict, lang: str) -> str:
         control = str(row.get("control"))
         ids = row.get("finding_ids", []) or []
         status = "tested" if ids else "not-tested"
-        links = ", ".join(f'<a href="#f-{esc(fid)}">{esc(fid)}</a>' for fid in ids) \
-            or esc(t(L, "NONE_IDENTIFIED", lang))
+        links = ", ".join(
+            f'<a href="#f-{esc(fid)}">{esc(fid)}</a>' if fid in active_ids
+            else f'<code>{esc(fid)}</code>'
+            for fid in ids
+        ) or esc(t(L, "NONE_IDENTIFIED", lang))
         parts.append(
             f'<tr data-fact="coverage" data-control="{esc(control)}" data-coverage="{esc(status)}">'
             f"<td>{esc(control)}</td><td>{esc(status)}</td><td>{links}</td></tr>")
@@ -710,7 +714,6 @@ def render_html(model: dict, ctx: dict, lang: str) -> str:
 </script>
 </section>""")
 
-    active_ids = {f["finding_id"] for f in ctx["active"]}
     attribution = model.get("attribution", {}) or {}
     parts.append(f"<section id=\"attribution-split\"><h2>{esc(t(L, 'S_ATTRIBUTION', lang, 'Attribution split'))}</h2><div class=\"card\">"
                  f"<p><strong>{esc(t(L, 'L_ATTRIBUTION_SCOPE', lang))}:</strong> "
