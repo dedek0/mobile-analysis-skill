@@ -32,6 +32,8 @@ Two surfaces share a theme (untrusted data entering the app through a side chann
 - Does the app read the clipboard silently on launch/foreground, including SDK behavior (CLP-08)? This is a privacy-leaning finding (unexpected harvest), not just a secrets one.
 - Android `ClipData` carrying `content://` URIs with `FLAG_GRANT_READ_URI_PERMISSION`: check whether the grant is scoped to what's actually needed or hands out broader read access than the clipboard operation requires (CLP-11).
 - **Clipboard-hijack**: if the app has any flow where a user copies a value (crypto address, IBAN, reference code) and the app later pastes/displays it elsewhere without re-confirming it matches what was copied, that's CLP-09/CLP-10, a classic address-swap attack vector. Check whether the app re-displays enough of the value (or a checksum) for the user to catch a swap.
+- **Other URI/payload surfaces**: coordinate with `android-ipc-ui-auditor`/`ios-platform-attack-auditor` for NFC NDEF/tag URIs, BLE/USB payload trust and passkey callback/RP binding (`ADV-26..31`, `ADV-55..57`, `OAU-27..33`) instead of duplicating them; a deep link/clipboard payload that reaches a sink still cites the matching `DLK-*`/`CLP-*` plus the sink's TNT id.
+- **MASVS-PRIVACY**: clipboard/URI data with PII or secrets should carry the secondary `MASVS-PRIVACY-1/-2/-4` mapping from `finding-schema.md` alongside the primary category.
 - Universal Clipboard/Handoff sync to other devices for sensitive content (CLP-06), third-party keyboard exposure on secure fields (CLP-12), drag-and-drop/share-sheet/text-selection leaks (CLP-13), cleanup on background/logout if the app itself wrote the secret (CLP-14).
 
 ## Output

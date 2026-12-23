@@ -99,6 +99,17 @@ Review the authorization flow end to end with Burp/mitmproxy and code review. Ke
 | OAU-25 | Google/Facebook SDK use: `serverClientId`, token audience at backend, `FacebookSdk` client token embedded | Token substitution | Backend verify |
 | OAU-26 | Tampering matrix with Burp: remove state, swap code, swap redirect, replay, downgrade PKCE, change `response_mode` | Document each | |
 
+### C1. Passkeys / WebAuthn / FIDO2 (OAU-27..33)
+| ID | Check | How | Vulnerable | Fix |
+|---|---|---|---|---|
+| OAU-27 | Credential Manager / WebAuthn / ASAuthorizationPlatformPublicKeyCredentialProvider usage and RP ID/origin validation | Review `androidx.credentials` / `ASAuthorizationPlatformPublicKeyCredentialProvider` / `navigator.credentials` calls and relying-party ID checks | Weak/attacker-controlled RP ID or origin; credential offered to wrong origin | Exact RP ID + Digital Asset Links/associated-domain binding; server validates origin |
+| OAU-28 | Challenge creation/validation and credential lists (`allowCredentials`/`excludeCredentials`, resident keys) | Inspect registration/assertion request construction and pending challenge binding | Predictable/reused challenge; missing single-use binding; over-broad allowCredentials | Server-issued random single-use challenge bound to session; least-privilege credential lists |
+| OAU-29 | User-verification (UV) and user-presence policy | Review `userVerification` / `UV` policy, biometric/passcode fallback and server requirements | `discouraged`/client-only check for sensitive operations; downgrade accepted by server | Server-enforced `required`/risk-based UV; bind result to pending ceremony |
+| OAU-30 | Attestation and sign-counter policy | Review attestation preferences and authenticator counter handling on server | Attestation accepted blindly; cloned-authenticator counter regression ignored | Explicit attestation policy where needed; monitor counter anomalies |
+| OAU-31 | Digital Asset Links / associated domains for passkeys and app↔web RP binding | Inspect `assetlinks.json` linkage, `com.apple.developer.associated-domains` (`webcredentials:`), sync/backup behavior | Unverified RP/app binding; passkeys synced/backed up contrary to policy | Verified DAL/associated domains; document sync/backup expectations |
+| OAU-32 | Passkey downgrade/fallback and account recovery | Test passkey failure/cancellation path to OTP/password/recovery and attempt downgrade | Silent fallback to weaker OTP/password or recovery flow bypassing passkey protections | Risk-aware fallback, rate-limited recovery, server-side ceremony enforcement |
+| OAU-33 | CredentialProviderService / manifest exposure and permissions | Cross-check MAN-20/ADV-19 with platform passkey provider registration, exported flags and permissions | Exported/over-permissioned credential provider or misleading autofill surface | Least-privilege provider config, signature/permission gating, verified origin association |
+
 ## D. Deep links / Universal links (MST-BOTH-DLK)
 | ID | Check | Fix |
 |---|---|---|

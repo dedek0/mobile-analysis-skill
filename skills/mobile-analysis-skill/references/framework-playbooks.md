@@ -88,6 +88,10 @@ Same shape as above minus the Hermes tooling: `assets/index.android.bundle` is p
 
 **Stack-specific checklist**: ATS exceptions (`NSAllowsArbitraryLoads`), embedded `embedded.mobileprovision` (TestFlight/dev build in the wild — ADV-54), non-App-Store distribution (ADV-54), URL schemes in `Info.plist` mirroring the Android deep-link work.
 
+## Jetpack Compose / SwiftUI (UI toolkits, not a separate stack)
+
+Apps built with Jetpack Compose or SwiftUI still route as **Android** / **iOS** — do not skip the manifest/plist, IPC, WebView, resilience or storage specialists just because the view layer is declarative. The checks move from XML view attributes to code/modifiers: `FLAG_SECURE` / `WindowCompat` equivalents map to **ADV-16** / **STO-08**; overlay/tapjacking (`filterTouchesWhenObscured` equivalents and `setHideOverlayWindows`) maps to **ADV-03**; Compose semantics/accessibility or SwiftUI accessibility modifiers vs `importantForAccessibility` map to **ADV-05**; navigation/deep-link handlers (`NavHost`, `onNewIntent`, `scene(_:openURLContexts:)`, `.onOpenURL`) map to **DLK-*** / **TNT-01**; state restoration and backup behavior map to **STO-06** / **MAN-02**. Grep/read the activity/window and navigation code, not only `res/layout` or storyboards, when assessing those rows.
+
 ## Kotlin Multiplatform / pure native
 
 No bundle to chase: the DEX *is* the app. The only KMP-specific care is that shared business logic may sit in a `*.klib`-derived part of the DEX with expect/actual indirection — trace it like any Kotlin. Everything else is the standard Android flow.
