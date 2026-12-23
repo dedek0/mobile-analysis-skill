@@ -59,7 +59,7 @@ If the Phase 1b preflight (`scripts/preflight.py`, "Stack & tooling preflight (P
 ## Tooling gaps
 <any extraction/decompile step that failed because a tool was missing, and what that limits>
 ## Corrections (by specialist)
-<!-- Specialists append one entry per disproved recon claim: the original claim, the evidence that disproves it, and who verified it. Do not edit or delete earlier entries; report-synthesizer renders this section in Appendix C. -->
+<!-- Specialists append one entry per disproved recon claim: the original claim, the evidence that disproves it, and who verified it. Do not edit or delete earlier entries; the deterministic report pipeline renders this section in Appendix C (via build_report_model.py/render_report.py). -->
 ```
 
 ## What you do NOT do

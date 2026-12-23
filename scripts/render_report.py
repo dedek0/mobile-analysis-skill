@@ -497,7 +497,13 @@ def render_markdown(model: dict, ctx: dict, lang: str) -> str:
         lines.append(f"- Bundle pre-pass `{prepass.get('phase')}`: input_mode="
                      f"`{prepass.get('input_mode')}`, warnings="
                      f"{'; '.join(prepass.get('warnings') or []) or 'none'}")
-    lines.append(f"- **{t(L, 'L_RECON_CORRECTIONS', lang)}:** {NEUTRAL[lang]['not_recorded']}")
+    corrections = model.get("recon_corrections") or []
+    if corrections:
+        lines.append(f"- **{t(L, 'L_RECON_CORRECTIONS', lang)}:**")
+        for entry in corrections:
+            lines.append(f"  - {entry}")
+    else:
+        lines.append(f"- **{t(L, 'L_RECON_CORRECTIONS', lang)}:** {NEUTRAL[lang]['not_recorded']}")
     lines.append(f"- **{t(L, 'L_INCONSISTENCIES', lang)}:** "
                  f"{len(model.get('divergences', []) or [])} divergence flag(s)")
     lines.append("")
@@ -879,7 +885,13 @@ def render_html(model: dict, ctx: dict, lang: str) -> str:
         parts.append(f"<p>Bundle pre-pass <code>{esc(prepass.get('phase'))}</code>: "
                      f"input_mode=<code>{esc(prepass.get('input_mode'))}</code>, warnings="
                      f"{esc('; '.join(prepass.get('warnings') or []) or 'none')}</p>")
-    parts.append(f"<p><strong>{esc(t(L, 'L_RECON_CORRECTIONS', lang))}:</strong> {esc(NEUTRAL[lang]['not_recorded'])}</p>")
+    corrections = model.get("recon_corrections") or []
+    if corrections:
+        items = "".join(f"<li>{esc(entry)}</li>" for entry in corrections)
+        parts.append(f"<p><strong>{esc(t(L, 'L_RECON_CORRECTIONS', lang))}:</strong></p>"
+                     f"<ul>{items}</ul>")
+    else:
+        parts.append(f"<p><strong>{esc(t(L, 'L_RECON_CORRECTIONS', lang))}:</strong> {esc(NEUTRAL[lang]['not_recorded'])}</p>")
     parts.append(f"<p><strong>{esc(t(L, 'L_INCONSISTENCIES', lang))}:</strong> "
                  f"{len(model.get('divergences', []) or [])} divergence flag(s)</p>")
     parts.append("</div></section>")
@@ -974,6 +986,7 @@ def run_self_test() -> int:
             "masvs_rows": [{"control": "MASVS-PLATFORM", "finding_ids": ["AND-RND-001"]},
                            {"control": "MASVS-STORAGE", "finding_ids": []}],
             "coverage_gaps": ["dynamic testing declined by the user at Step 0"],
+            "recon_corrections": ["preflight said native-android — found Hermes bundle (verified by mobile-recon-triage)"],
             "phases": [{"phase": "recon-triage", "state": "done", "by": "mobile-recon-triage"}],
             "self_check": {"ok": True, "problems": []},
         }
@@ -994,7 +1007,10 @@ def run_self_test() -> int:
               and "1. Open link (WebActivity.java:10)." in texts["final-report.pt-BR.md"]
               and "Bad bridge exposes tokens." in texts["final-report.en.md"]
               and "a" * 64 in texts["final-report.en.html"]
-              and "jadx 1.5.0" in texts["final-report.en.md"])
+              and "jadx 1.5.0" in texts["final-report.en.md"]
+              and "preflight said native-android" in texts["final-report.en.md"]
+              and "<li>preflight said native-android" in texts["final-report.en.html"]
+              and "preflight said native-android" in texts["final-report.pt-BR.md"])
         print(f"self-test [{'ok' if ok else 'FAIL'}] render_report generates four valid EN/PT files from the model with zero LLM calls")
         if not ok:
             failures += 1
@@ -1031,6 +1047,17 @@ def run_self_test() -> int:
         md_en = (eng / "report" / "final-report.en.md").read_text(encoding="utf-8")
         ok = "AND-RND-999" not in md_en and "No narrative was supplied" in md_en
         print(f"self-test [{'ok' if ok else 'FAIL'}] narrative with invented IDs/numbers is rejected for a neutral fallback")
+        if not ok:
+            failures += 1
+
+        model["recon_corrections"] = []
+        (eng / "findings" / "report-model.json").write_text(json.dumps(model), encoding="utf-8")
+        render(eng)
+        md_en = (eng / "report" / "final-report.en.md").read_text(encoding="utf-8")
+        html_en = (eng / "report" / "final-report.en.html").read_text(encoding="utf-8")
+        ok = ("**Recon corrections:** not recorded" in md_en
+              and "Recon corrections:</strong> not recorded" in html_en)
+        print(f"self-test [{'ok' if ok else 'FAIL'}] empty recon corrections render the neutral label")
         if not ok:
             failures += 1
 
