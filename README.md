@@ -65,6 +65,7 @@ This is a hardened, restructured fork of [`harshdhamaniya/mobile-security-skill`
 - **Complementary race-condition scan** — deterministic concurrency candidates plus a bounded, opt-in concurrent replay. [Details](#complementary-bundle-race-condition-scan).
 - **Complementary native-lib recon** — ELF inventory, hardening, JNI/vendor fingerprint and targeted RE. [Details](#complementary-bundle-native-lib-recon).
 - **Complementary SDK audit** — per-SDK inventory, attribution, behaviour, supply chain and privacy gaps. [Details](#complementary-bundle-sdk-audit).
+- **Complementary API surface scan** — client-derived backend/API inventory, contract/secret/trust candidates and server-side confirmation plans. [Details](#complementary-bundle-api-surface-scan).
 
 It has been run end-to-end against a deliberately vulnerable training APK — see [Credits](#credits).
 
@@ -208,6 +209,21 @@ python3 skills/sdk-audit/scripts/sdk_inventory.py <apk|aab|ipa|decompiled-dir> \
 ```
 
 The inventory is deterministic and stdlib-only. Behaviour (identifiers, location, contacts, installed apps, clipboard, endpoints) is attributed at runtime by `dynamic-runtime-verifier` using stack traces, including **consent/ATT ordering**; a non-firing hook is never treated as absence. Compliance output (Play Data Safety, Apple privacy manifest, TCF, ATT, LGPD/GDPR/COPPA) is a technical gap report, not legal advice, and a low-confidence attribution can never carry a CVE. Composes with `native-lib-recon` for the binary layer. Details: [`SKILL.md`](skills/sdk-audit/SKILL.md), [`sdk-audit.md`](skills/sdk-audit/references/sdk-audit.md), [`behaviour-playbook.md`](skills/sdk-audit/references/behaviour-playbook.md), [`compliance-playbook.md`](skills/sdk-audit/references/compliance-playbook.md) and [`finding-guide.md`](skills/sdk-audit/references/finding-guide.md).
+
+
+### Complementary bundle: API surface scan
+
+`skills/api-surface-scan/` maps the backend surface the client artifact reveals and turns it into server-side verification candidates for `network-backend-auditor`. It is a **static-only v1** pre-pass (zero network requests): it inventories first-party hosts/endpoints, API versions, protocols (WS/MQTT/gRPC/SSE), GraphQL/OpenAPI references, cloud identifiers, masked secrets with blast-radius classes, object-identifier/trust parameters, hidden/legacy paths and deep-link server surfaces; classifies environment and first-party vs SDK/tracker attribution (with an explicit `--first-party` allow-list and optional `--sdk-inventory`); and records degraded/invisible-layer warnings honestly. Every row is an `API-01..20` candidate with source refs plus a confirmation and refutation plan — never a verdict; `network-backend-auditor` files at most one finding per root cause citing `API-*` + matching `ADV-*` refs, and only authorized in-scope testing plus the Phase 4 panel can confirm it.
+
+```bash
+python3 scripts/install.py --target opencode --skill mobile-analysis-skill --skill api-surface-scan
+python3 skills/api-surface-scan/scripts/surface_scan.py --self-test
+python3 skills/api-surface-scan/scripts/surface_scan.py <decompiled-dir|apk|aab|ipa> \
+    --engagement engagement-<slug>/ --min-confidence low [--js-target <decompiled-js-dir>] \
+    [--sdk-inventory findings/sdk-inventory.jsonl] [--first-party example.com]
+```
+
+It writes `findings/api-surface.{jsonl,md,meta.json}`; record the pre-pass with `orchestrate.py phase engagement-<slug>/ prepass:api-surface-scan --by scripts/surface_scan.py --meta findings/api-surface.meta.json` (required by `validate --coverage` when the bundle is declared). Owning the APK does not authorize the backend: any live check needs the host on the scope allow-list and stays with `dynamic-runtime-verifier`/the user. Details: [`SKILL.md`](skills/api-surface-scan/SKILL.md), [`api-surface.md`](skills/api-surface-scan/references/api-surface.md) and [`finding-guide.md`](skills/api-surface-scan/references/finding-guide.md).
 
 ## Requirements (install before running)
 

@@ -96,6 +96,9 @@ jobs:
       - name: Self-test the SDK inventory/attribution pre-pass (issue #47)
         run: python3 skills/sdk-audit/scripts/sdk_inventory.py --self-test
 
+      - name: Self-test the client-derived API surface pre-pass (issue #116)
+        run: python3 skills/api-surface-scan/scripts/surface_scan.py --self-test
+
       - name: Install into a scratch project (bundle must be self-contained)
         run: |
           python3 scripts/install.py --target opencode --scope project --project "$RUNNER_TEMP/proj" --no-agents

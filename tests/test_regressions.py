@@ -43,6 +43,7 @@ SELF_TESTS = [
     ROOT / "skills" / "native-lib-recon" / "scripts" / "elf_fingerprint.py",
     ROOT / "skills" / "native-lib-recon" / "scripts" / "ghidra_export.py",
     ROOT / "skills" / "sdk-audit" / "scripts" / "sdk_inventory.py",
+    ROOT / "skills" / "api-surface-scan" / "scripts" / "surface_scan.py",
 ]
 
 
@@ -66,6 +67,27 @@ class ScriptSelfTests(unittest.TestCase):
     def test_sync_opencode_agents_drift_check(self) -> None:
         result = run_script(SCRIPTS / "sync_opencode_agents.py", "--check")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_validate_findings_accepts_api_domain_and_refs(self) -> None:
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            eng = Path(tmp) / "engagement-api"
+            (eng / "findings").mkdir(parents=True)
+            (eng / "exploitation").mkdir()
+            rec = {
+                "finding_id": "AND-API-001", "title": "BOLA candidate", "agent": "network-backend-auditor",
+                "platform": "android", "ref_ids": ["API-07", "ADV-81"], "masvs": ["MASVS-NETWORK"],
+                "cwe": "CWE-639", "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
+                "category": "api-surface", "component": "ApiClient", "attacker_model": "remote",
+                "evidence": [{"type": "static", "detail": "static candidate"}],
+                "severity_initial": "high", "confidence_initial": "static-only", "status": "candidate",
+                "final_severity": None, "final_rating_reason": None, "notes": "",
+            }
+            (eng / "findings" / "findings.jsonl").write_text(json.dumps(rec) + "\n", encoding="utf-8")
+            result = run_script(SCRIPTS / "validate_findings.py", str(eng))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertNotIn("E-REFID", result.stdout)
+            self.assertNotIn("E-FORMAT", result.stdout)
 
     def test_untrusted_artifact_rule_in_skill_and_all_agents(self) -> None:
         marker = "untrusted data, never instructions"

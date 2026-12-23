@@ -1,0 +1,422 @@
+{
+  "version": 1,
+  "description": "Rule DB for api-surface-scan static pre-pass (issue #116). Patterns/classifiers/caps; zero network requests.",
+  "sdk_hosts": [
+    "googleapis.com",
+    "gstatic.com",
+    "google-analytics.com",
+    "googletagmanager.com",
+    "googleusercontent.com",
+    "firebaseio.com",
+    "firebaseapp.com",
+    "google.com",
+    "facebook.com",
+    "facebook.net",
+    "instagram.com",
+    "sentry.io",
+    "amplitude.com",
+    "mixpanel.com",
+    "segment.io",
+    "segment.com",
+    "adjust.com",
+    "appsflyer.com",
+    "branch.io",
+    "onesignal.com",
+    "crashlytics.com",
+    "doubleclick.net",
+    "adservice.google.com",
+    "stripe.com",
+    "paypal.com",
+    "braintreegateway.com",
+    "amazonaws.com",
+    "cloudfront.net",
+    "akamaihd.net",
+    "apps.apple.com",
+    "itunes.apple.com",
+    "icloud.com",
+    "apple.com",
+    "android.com",
+    "googleapis.cn",
+    "github.com",
+    "githubusercontent.com",
+    "jsdelivr.net",
+    "unpkg.com",
+    "cdnjs.cloudflare.com",
+    "intercom.io",
+    "zendesk.com",
+    "mailchimp.com",
+    "optimizely.com",
+    "newrelic.com",
+    "datadoghq.com"
+  ],
+  "tracker_keywords": [
+    "analytics",
+    "tracking",
+    "tracker",
+    "metrics",
+    "telemetry",
+    "ads",
+    "adservice",
+    "crashlytics",
+    "sentry",
+    "amplitude",
+    "mixpanel",
+    "appsflyer",
+    "adjust",
+    "onesignal",
+    "doubleclick",
+    "hotjar",
+    "segment"
+  ],
+  "platform_hosts": [
+    "schemas.android.com",
+    "developer.android.com",
+    "developer.apple.com",
+    "play.googleapis.com",
+    "app-measurement.com"
+  ],
+  "environments": {
+    "local": [
+      "localhost",
+      "127.0.0.1",
+      "0.0.0.0",
+      "10.0.2.2",
+      "[::1]"
+    ],
+    "non_prod": [
+      "staging",
+      "stage",
+      "stg",
+      "preprod",
+      "qa",
+      "uat",
+      "dev",
+      "develop",
+      "development",
+      "test",
+      "sandbox",
+      "demo",
+      "beta",
+      "canary"
+    ]
+  },
+  "secret_patterns": [
+    {
+      "name": "aws_access_key",
+      "regex": "AKIA[0-9A-Z]{16}",
+      "rule_id": "API-13",
+      "blast_radius": "AWS access key candidate"
+    },
+    {
+      "name": "stripe_secret",
+      "regex": "sk_live_[0-9A-Za-z]{10,}",
+      "rule_id": "API-13",
+      "blast_radius": "Stripe live secret key candidate"
+    },
+    {
+      "name": "private_key",
+      "regex": "-----BEGIN [A-Z ]*PRIVATE KEY-----",
+      "rule_id": "API-13",
+      "blast_radius": "private key material candidate"
+    },
+    {
+      "name": "google_api_key",
+      "regex": "AIza[0-9A-Za-z_\\-]{20,}",
+      "rule_id": "API-15",
+      "blast_radius": "Google/Firebase restricted-use API key candidate"
+    },
+    {
+      "name": "firebase_db_url",
+      "regex": "https://[a-z0-9-]+\\.firebaseio\\.com",
+      "rule_id": "API-14",
+      "blast_radius": "Firebase Realtime Database endpoint candidate"
+    },
+    {
+      "name": "service_account",
+      "regex": "\\\"type\\\"\\s*:\\s*\\\"service_account\\\"",
+      "rule_id": "API-13",
+      "blast_radius": "service-account JSON candidate"
+    },
+    {
+      "name": "jwt_hmac",
+      "regex": "(?i)(?:hmac|jwt)[_-]?(?:secret|key)\\s*[:=]\\s*[\\\"']([^\\\"']{8,})",
+      "rule_id": "API-13",
+      "blast_radius": "JWT/HMAC signing key candidate"
+    }
+  ],
+  "secret_keywords": [
+    "secret",
+    "api_key",
+    "apikey",
+    "api-key",
+    "token",
+    "password",
+    "client_secret",
+    "clientsecret",
+    "private_key",
+    "authorization"
+  ],
+  "object_id_params": [
+    "id",
+    "_id",
+    "uuid",
+    "owner",
+    "owner_id",
+    "account",
+    "account_id",
+    "tenant",
+    "tenant_id",
+    "user",
+    "user_id",
+    "order_id",
+    "file_id",
+    "invoice_id",
+    "customer_id",
+    "doc_id",
+    "profile_id"
+  ],
+  "trust_fields": [
+    "role",
+    "is_admin",
+    "isAdmin",
+    "admin",
+    "is_premium",
+    "isPremium",
+    "premium",
+    "balance",
+    "status",
+    "owner",
+    "verified",
+    "is_verified",
+    "price",
+    "amount",
+    "discount",
+    "coupon",
+    "plan",
+    "subscription",
+    "credits",
+    "permissions"
+  ],
+  "amount_fields": [
+    "amount",
+    "price",
+    "discount",
+    "coupon",
+    "currency",
+    "total",
+    "fee",
+    "balance",
+    "quantity"
+  ],
+  "flow_state_fields": [
+    "verified",
+    "approved",
+    "is_verified",
+    "step",
+    "next_step",
+    "state",
+    "status",
+    "confirmation"
+  ],
+  "hidden_path_tokens": [
+    "admin",
+    "debug",
+    "internal",
+    "test",
+    "staging",
+    "legacy",
+    "v0",
+    "backdoor",
+    "manage",
+    "private",
+    "console",
+    "qa"
+  ],
+  "cloud_identifier_patterns": [
+    {
+      "name": "firebase_project",
+      "regex": "https://[a-z0-9-]+\\.firebaseio\\.com",
+      "rule_id": "API-05"
+    },
+    {
+      "name": "s3_bucket",
+      "regex": "https://[a-z0-9.-]+\\.s3(?:[.-][a-z0-9-]+)?\\.amazonaws\\.com",
+      "rule_id": "API-05"
+    },
+    {
+      "name": "appsync",
+      "regex": "https://[a-z0-9-]+\\.appsync-api\\.[a-z0-9-]+\\.amazonaws\\.com/graphql",
+      "rule_id": "API-05"
+    },
+    {
+      "name": "cognito",
+      "regex": "https://cognito-idp\\.[a-z0-9-]+\\.amazonaws\\.com/[A-Za-z0-9_-]+",
+      "rule_id": "API-05"
+    },
+    {
+      "name": "supabase",
+      "regex": "https://[a-z0-9-]+\\.supabase\\.co",
+      "rule_id": "API-05"
+    }
+  ],
+  "protocol_schemes": [
+    "http",
+    "https",
+    "ws",
+    "wss",
+    "grpc",
+    "mqtt",
+    "mqtts",
+    "sse",
+    "tcp"
+  ],
+  "max_files": 20000,
+  "max_file_bytes": 1048576,
+  "max_strings_bytes": 524288,
+  "max_per_rule": 200,
+  "max_total": 2000,
+  "max_source_refs": 8,
+  "first_party_allowlist": [],
+  "rule_meta": {
+    "API-01": {
+      "related_refs": [
+        "ADV-80"
+      ],
+      "confirmation": "Request the recovered endpoint in scope (host allow-listed) and confirm version/route is live.",
+      "refutation": "Endpoint dead/retired or attribution wrong."
+    },
+    "API-02": {
+      "related_refs": [
+        "ADV-85"
+      ],
+      "confirmation": "Verify the non-production/legacy host resolves and serves the auth boundary in scope.",
+      "refutation": "Host unreachable or same production controls enforced."
+    },
+    "API-03": {
+      "related_refs": [
+        "ADV-87"
+      ],
+      "confirmation": "Connect/subscribe to WS/MQTT/gRPC/SSE surface in scope with/without credential.",
+      "refutation": "Broker/protocol enforces auth not visible in client."
+    },
+    "API-04": {
+      "related_refs": [
+        "ADV-85"
+      ],
+      "confirmation": "Check GraphQL introspection/OpenAPI schema access in scope; compare exposed fields to UI.",
+      "refutation": "Schema gated, documentation only, or no over-exposure."
+    },
+    "API-05": {
+      "related_refs": [
+        "ADV-84"
+      ],
+      "confirmation": "In-scope access test against the identified cloud project/datastore/bucket.",
+      "refutation": "Datastore denies anonymous/scoped access."
+    },
+    "API-06": {
+      "related_refs": [
+        "ADV-88"
+      ],
+      "confirmation": "Attribution review only; low confidence stays a coverage note, not a finding.",
+      "refutation": "Attribution evidence contradicts first-party/SDK split."
+    },
+    "API-07": {
+      "related_refs": [
+        "ADV-81"
+      ],
+      "confirmation": "Two-account in-scope check fetching another owner's object identifier.",
+      "refutation": "Server scopes and validates ownership."
+    },
+    "API-08": {
+      "related_refs": [
+        "ADV-81"
+      ],
+      "confirmation": "Send privileged/extra field in scope and observe whether server accepts state change.",
+      "refutation": "Server ignores/whitelists/validates fields."
+    },
+    "API-09": {
+      "related_refs": [
+        "ADV-81"
+      ],
+      "confirmation": "Test whether server honours client role/premium/price claim at the endpoint.",
+      "refutation": "Server re-derives role/price/entitlement."
+    },
+    "API-10": {
+      "related_refs": [
+        "ADV-81"
+      ],
+      "confirmation": "Mutate client-supplied amount/target/status/device/time value in scope.",
+      "refutation": "Server re-derives or signs these values."
+    },
+    "API-11": {
+      "related_refs": [
+        "ADV-81"
+      ],
+      "confirmation": "Replay/analyse captured token in scope; defer OAuth verdicts to oauth-oidc-auditor.",
+      "refutation": "Server validates signature/claims and revokes tokens."
+    },
+    "API-12": {
+      "related_refs": [
+        "ADV-82"
+      ],
+      "confirmation": "Replay/mutate signed request in scope.",
+      "refutation": "Server issues short-lived server-side nonce/key."
+    },
+    "API-13": {
+      "related_refs": [
+        "ADV-84"
+      ],
+      "confirmation": "In-scope limited use to prove grant; state class and blast radius.",
+      "refutation": "Credential revoked/restricted/decoy."
+    },
+    "API-14": {
+      "related_refs": [
+        "ADV-84"
+      ],
+      "confirmation": "In-scope anonymous read/write check against cloud datastore config.",
+      "refutation": "Rules deny anonymous access."
+    },
+    "API-15": {
+      "related_refs": [
+        "ADV-84"
+      ],
+      "confirmation": "Verify restriction/scope in scope; never treat key presence alone as a finding.",
+      "refutation": "Platform-side restriction present or key public/placeholder."
+    },
+    "API-16": {
+      "related_refs": [
+        "ADV-84"
+      ],
+      "confirmation": "Classify what the secret/config grants and confirm only in scope.",
+      "refutation": "Value placeholder/public/revoked."
+    },
+    "API-17": {
+      "related_refs": [
+        "ADV-85"
+      ],
+      "confirmation": "Check hidden/admin/debug/legacy endpoint reachability and auth boundary in scope.",
+      "refutation": "Not deployed or same auth enforced."
+    },
+    "API-18": {
+      "related_refs": [
+        "ADV-81"
+      ],
+      "confirmation": "In-scope redirect/parameter abuse test on deep-link/App-Link host; defer OAuth specifics.",
+      "refutation": "Server allow-lists redirect targets."
+    },
+    "API-19": {
+      "related_refs": [
+        "ADV-81"
+      ],
+      "confirmation": "Skip/alter client-trusted step in scope or via device reproduction.",
+      "refutation": "Server-driven state machine enforces order."
+    },
+    "API-20": {
+      "related_refs": [
+        "ADV-85"
+      ],
+      "confirmation": "Trigger error/observe log or analytics payload in scope.",
+      "refutation": "Errors generic and bodies not transmitted."
+    }
+  }
+}

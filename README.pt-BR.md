@@ -65,6 +65,7 @@ Este é um fork endurecido e reestruturado de [`harshdhamaniya/mobile-security-s
 - **Bundle complementar de scan de condições de corrida** — candidatos determinísticos de concorrência mais um replay concorrente limitado e opt-in. [Detalhes](#bundle-complementar-scan-de-condições-de-corrida).
 - **Bundle complementar de recon de bibliotecas nativas** — inventário ELF, hardening, JNI/fingerprint de vendor e RE direcionado. [Detalhes](#bundle-complementar-recon-de-bibliotecas-nativas).
 - **Bundle complementar de auditoria de SDKs** — inventário, atribuição, comportamento, supply chain e lacunas de privacidade por SDK. [Detalhes](#bundle-complementar-auditoria-de-sdks).
+- **Bundle complementar de scan de superfície de API** — inventário backend/API derivado do cliente, candidatos de contrato/segredo/confiança e planos de confirmação server-side. [Detalhes](#bundle-complementar-scan-de-superfície-de-api).
 
 Ele foi executado de ponta a ponta contra um APK de treinamento deliberadamente vulnerável — veja [Créditos](#créditos).
 
@@ -208,6 +209,21 @@ python3 skills/sdk-audit/scripts/sdk_inventory.py <apk|aab|ipa|decompiled-dir> \
 ```
 
 O inventário é determinístico e stdlib-only. Comportamento (identificadores, localização, contatos, apps instalados, clipboard, endpoints) é atribuído em runtime pelo `dynamic-runtime-verifier` com stack traces, incluindo a **ordem consentimento/ATT**; um hook que não dispara nunca é tratado como ausência. A saída de compliance (Play Data Safety, privacy manifest da Apple, TCF, ATT, LGPD/GDPR/COPPA) é um relatório técnico de lacunas, não aconselhamento jurídico, e uma atribuição de baixa confiança nunca pode carregar CVE. Compõe com o `native-lib-recon` para a camada binária. Detalhes: [`SKILL.md`](skills/sdk-audit/SKILL.md), [`sdk-audit.md`](skills/sdk-audit/references/sdk-audit.md), [`behaviour-playbook.md`](skills/sdk-audit/references/behaviour-playbook.md), [`compliance-playbook.md`](skills/sdk-audit/references/compliance-playbook.md) e [`finding-guide.md`](skills/sdk-audit/references/finding-guide.md).
+
+
+### Bundle complementar: scan de superfície de API
+
+`skills/api-surface-scan/` mapeia a superfície de backend que o artefato cliente revela e a transforma em candidatos de verificação server-side para o `network-backend-auditor`. É um pré-passo **estático na v1** (zero requisições de rede): inventaria hosts/endpoints de primeira parte, versões de API, protocolos (WS/MQTT/gRPC/SSE), referências GraphQL/OpenAPI, identificadores de nuvem, segredos mascarados com classes de blast radius, parâmetros de identificador de objeto/confiança, caminhos ocultos/legados e superfícies de deep link; classifica ambiente e atribuição primeira parte vs SDK/tracker (com allow-list `--first-party` e `--sdk-inventory` opcional); e registra honestamente warnings de camadas degradadas/invisíveis. Cada linha é um candidato `API-01..20` com source refs e plano de confirmação/refutação — nunca um veredito; o `network-backend-auditor` produz no máximo um achado por causa raiz citando `API-*` + `ADV-*`, e só teste autorizado no escopo mais o painel da Fase 4 confirma.
+
+```bash
+python3 scripts/install.py --target opencode --skill mobile-analysis-skill --skill api-surface-scan
+python3 skills/api-surface-scan/scripts/surface_scan.py --self-test
+python3 skills/api-surface-scan/scripts/surface_scan.py <decompiled-dir|apk|aab|ipa> \
+    --engagement engagement-<slug>/ --min-confidence low [--js-target <decompiled-js-dir>] \
+    [--sdk-inventory findings/sdk-inventory.jsonl] [--first-party example.com]
+```
+
+Escreve `findings/api-surface.{jsonl,md,meta.json}`; registre o pré-passo com `orchestrate.py phase engagement-<slug>/ prepass:api-surface-scan --by scripts/surface_scan.py --meta findings/api-surface.meta.json` (exigido por `validate --coverage` quando o bundle é declarado). Ser dono do APK não autoriza o backend: qualquer checagem ao vivo exige o host na allow-list do escopo e fica com o `dynamic-runtime-verifier`/o usuário. Detalhes: [`SKILL.md`](skills/api-surface-scan/SKILL.md), [`api-surface.md`](skills/api-surface-scan/references/api-surface.md) e [`finding-guide.md`](skills/api-surface-scan/references/finding-guide.md).
 
 ## Requisitos (instale antes de rodar)
 
