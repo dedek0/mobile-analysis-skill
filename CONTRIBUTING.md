@@ -86,6 +86,14 @@ grounded in. When adding a check:
 4. Keep the report mapping (`masvs`, `ref_ids`, CWE/CVSS guidance) consistent
    with `finding-schema.md` and `severity-rating.md`.
 
+**Detection eval fixtures.** A new checklist row, deterministic rule or bundle
+pre-pass should add or extend a tiny synthetic fixture under
+`tests/fixtures/apps/` with its `expected.json` (`deterministic` vs
+`llm_pipeline` sections + optional `must_not_find` precision guards). Run
+`python3 tests/test_evals.py` and see
+[`tests/fixtures/apps/README.md`](tests/fixtures/apps/README.md) for the format
+and the optional manual LLM end-to-end procedure.
+
 A **complementary bundle** may keep its checklist in its own
 `<bundle>/references/` instead: `validate_findings.py` indexes the base
 references plus every sibling `*/references/` directory (and any
@@ -134,6 +142,8 @@ python3 scripts/prompt_builder.py --self-test
 python3 scripts/narrative_batch.py --self-test
 python3 scripts/decompile_coverage.py --self-test
 python3 tests/test_regressions.py
+python3 tests/test_evals.py --self-test
+python3 tests/test_evals.py
 python3 scripts/preflight.py --self-test
 python3 scripts/check_report_parity.py --self-test
 python3 scripts/check_docs_parity.py --self-test

@@ -1,0 +1,50 @@
+{
+  "fixture": "rn-hermes-mini",
+  "platform": "android",
+  "stack": "react-native-hermes",
+  "routing_required_contains": [
+    "taint-flow-analyst"
+  ],
+  "deterministic": {
+    "taint": {
+      "producer": "scripts/taint_engine.py",
+      "tool": "semgrep",
+      "js_target": "js",
+      "refs": [
+        "TNT-01",
+        "TNT-08"
+      ]
+    },
+    "bundle_prepasses": [
+      {
+        "bundle": "api-surface-scan",
+        "producer": "skills/api-surface-scan/scripts/surface_scan.py",
+        "js_target": "js",
+        "rules": [
+          "API-01",
+          "API-04",
+          "API-09",
+          "API-16"
+        ]
+      }
+    ]
+  },
+  "must_not_find": [
+    {
+      "producer": "api-surface-scan",
+      "where": {
+        "host": "app.firebaseio.com"
+      },
+      "field": "attribution",
+      "equals": "first_party"
+    }
+  ],
+  "llm_pipeline": {
+    "ref_ids": [
+      "ADV-105"
+    ],
+    "producers": [
+      "supply-chain-framework-auditor"
+    ]
+  }
+}
