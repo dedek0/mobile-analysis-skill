@@ -44,6 +44,10 @@ BUNDLES: dict[str, dict[str, str]] = {
         "meta": "sdk-inventory.meta.json",
         "prepass": "sdk_inventory.py",
     },
+    "api-surface-scan": {
+        "meta": "api-surface.meta.json",
+        "prepass": "surface_scan.py",
+    },
 }
 BASE_BUNDLE = "mobile-analysis-skill"
 SCOPE_KEYS = {"bundle", "bundles", "declared bundles", "targeted concern", "in scope"}
@@ -134,7 +138,7 @@ def run_self_test() -> int:
     sample = (
         "# Scope\n"
         "- Bundle: race-condition-scan\n"
-        "- Bundles: sdk-audit, native-lib-recon\n"
+        "- Bundles: sdk-audit, native-lib-recon, api-surface-scan\n"
         "- Targeted concern: RASP bypass (rasp-bypass-scan)\n"
         "- In scope: sdk-audit\n"
         "- Out of scope: none\n"
