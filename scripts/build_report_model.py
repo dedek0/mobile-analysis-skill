@@ -489,11 +489,19 @@ def build_model(engagement: Path) -> dict:
         "scope_decision": embedded_scope_decision(scope_text),
     }
 
+    def masvs_matches(control: str, values: list) -> bool:
+        """Match a category row for both category-level and control-level IDs."""
+        for value in values or []:
+            text = str(value)
+            if text == control or text.startswith(control + "-"):
+                return True
+        return False
+
     masvs_rows = [
         {
             "control": control,
             "finding_ids": sorted(
-                f["finding_id"] for f in findings if control in (f.get("masvs") or [])
+                f["finding_id"] for f in findings if masvs_matches(control, f.get("masvs") or [])
             ),
         }
         for control in MASVS_CONTROLS
@@ -691,7 +699,7 @@ def run_self_test() -> int:
             {"finding_id": "AND-MOD-001", "title": "confirmed bug", "agent": "webview-security-auditor",
              "platform": "android", "status": "confirmed", "severity_initial": "high",
              "final_severity": "high", "attacker_model": "remote", "cwe": "CWE-749",
-             "cvss_vector": high_vector, "masvs": ["MASVS-PLATFORM"], "ref_ids": ["WEB-02"],
+             "cvss_vector": high_vector, "masvs": ["MASVS-PLATFORM", "MASVS-PLATFORM-2"], "ref_ids": ["WEB-02"],
              "confidence_initial": "dynamic-confirmed", "component": "WebActivity",
              "notes": "", "attribution": None, "evidence": [{"type": "dynamic"}],
              "panel_fingerprint": {}},
@@ -713,7 +721,7 @@ def run_self_test() -> int:
              "final_severity": "medium", "final_rating_reason": "closed path",
              "attacker_model": "other-app", "cwe": "CWE-200",
              "cvss_vector": "CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
-             "masvs": [], "ref_ids": ["MAN-01"], "confidence_initial": "static-only",
+             "masvs": ["MASVS-PRIVACY-1"], "ref_ids": ["MAN-01"], "confidence_initial": "static-only",
              "notes": "", "evidence": [{"type": "static"}], "panel_fingerprint": {}},
         ]
         (eng / "findings" / "findings.jsonl").write_text(
@@ -793,6 +801,15 @@ def run_self_test() -> int:
               and attr["embedded"][0]["finding_ids"] == ["AND-MOD-003"]
               and attr["scope_decision"] == ["assets/mini -> separate-reporting"])
         print(f"self-test [{'ok' if ok else 'FAIL'}] attribution separates first-party and embedded module + scope decision")
+        if not ok:
+            failures += 1
+
+        rows_by_control = {row["control"]: row["finding_ids"] for row in model["masvs_rows"]}
+        ok = (rows_by_control["MASVS-PLATFORM"] == ["AND-MOD-001"]
+              and rows_by_control["MASVS-PRIVACY"] == ["AND-MOD-004"]
+              and rows_by_control["MASVS-STORAGE"] == ["AND-MOD-003"]
+              and rows_by_control["MASVS-NETWORK"] == [])
+        print(f"self-test [{'ok' if ok else 'FAIL'}] MASVS rows roll up control-suffixed IDs without double counting")
         if not ok:
             failures += 1
 
