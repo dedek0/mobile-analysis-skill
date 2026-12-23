@@ -208,6 +208,97 @@ class ReportPipelineRegression(unittest.TestCase):
             self.assertIn("MISMATCH", verify.stdout)
             self.assertIn("declared status count", verify.stdout)
 
+    def test_false_positive_excluded_from_summary_and_links(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            eng = root / "engagement-fp"
+            (eng / "findings" / "by-agent").mkdir(parents=True)
+            (eng / "exploitation").mkdir()
+            (eng / "scope.md").write_text(
+                "# Scope\n- Target: com.example.app\n- Authorization: own-app\n"
+                "- Coverage: full-audit\n- Dynamic testing: none\n", encoding="utf-8")
+            record = {
+                "finding_id": "AND-FPO-001", "title": "Refuted note",
+                "agent": "mobile-recon-triage", "platform": "android",
+                "ref_ids": ["MAN-01"], "masvs": ["MASVS-CRYPTO"], "cwe": "CWE-200",
+                "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+                "category": "crypto", "component": "Note", "attacker_model": "remote",
+                "evidence": [{"type": "static", "detail": "static note"}],
+                "severity_initial": "medium", "confidence_initial": "static-only",
+                "status": "false-positive", "final_severity": "medium",
+                "notes": "skeptic refuted the path",
+            }
+            (eng / "findings" / "by-agent" / "mobile-recon-triage.jsonl").write_text(
+                json.dumps(record) + "\n", encoding="utf-8")
+            (eng / "exploitation" / "AND-FPO-001.md").write_text(
+                "## Gaps in current evidence\nPath closed.\n", encoding="utf-8")
+            for script, args in (
+                ("orchestrate.py", ["collect", str(eng)]),
+                ("decision_summary.py", [str(eng)]),
+                ("build_report_model.py", [str(eng)]),
+                ("render_report.py", [str(eng)]),
+            ):
+                result = run_script(SCRIPTS / script, *args)
+                self.assertEqual(result.returncode, 0, f"{script} {args}: {result.stdout}{result.stderr}")
+            for lang in ("en", "pt-BR"):
+                html_text = (eng / "report" / f"final-report.{lang}.html").read_text(encoding="utf-8")
+                md_text = (eng / "report" / f"final-report.{lang}.md").read_text(encoding="utf-8")
+                self.assertNotIn('href="#f-AND-FPO-001"', html_text)
+                self.assertNotIn('id="f-AND-FPO-001"', html_text)
+                self.assertIn("<code>AND-FPO-001</code>", html_text)
+                self.assertNotIn("### AND-FPO-001:", md_text)
+                self.assertIn("AND-FPO-001", md_text)
+            parity = run_script(SCRIPTS / "check_report_parity.py", str(eng / "report"))
+            self.assertEqual(parity.returncode, 0, parity.stdout + parity.stderr)
+            verify = run_script(SCRIPTS / "verify_report.py", str(eng / "report"),
+                                "--against-model", str(eng / "findings" / "report-model.json"))
+            self.assertEqual(verify.returncode, 0, verify.stdout + verify.stderr)
+            gate = run_script(SCRIPTS / "orchestrate.py",
+                              "phase", str(eng), "report", "--done", "--by", "orchestrator")
+            self.assertEqual(gate.returncode, 0, gate.stdout + gate.stderr)
+
+    def test_cvss_zero_informational_passes_report_gate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            eng = root / "engagement-zero"
+            (eng / "findings" / "by-agent").mkdir(parents=True)
+            (eng / "scope.md").write_text(
+                "# Scope\n- Target: com.example.app\n- Authorization: own-app\n"
+                "- Coverage: full-audit\n- Dynamic testing: none\n", encoding="utf-8")
+            record = {
+                "finding_id": "AND-ZRO-001", "title": "Zero-score info note",
+                "agent": "mobile-recon-triage", "platform": "android",
+                "ref_ids": ["MAN-01"], "masvs": [], "cwe": "CWE-200",
+                "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+                "category": "content", "component": "Note", "attacker_model": "remote",
+                "evidence": [{"type": "static", "detail": "static note"}],
+                "severity_initial": "info", "confidence_initial": "static-only",
+                "status": "candidate", "final_severity": None, "notes": "",
+            }
+            (eng / "findings" / "by-agent" / "mobile-recon-triage.jsonl").write_text(
+                json.dumps(record) + "\n", encoding="utf-8")
+            for script, args in (
+                ("orchestrate.py", ["collect", str(eng)]),
+                ("orchestrate.py", ["shortcut", str(eng), "AND-ZRO-001", "--reason", "info note"]),
+                ("decision_summary.py", [str(eng)]),
+                ("build_report_model.py", [str(eng)]),
+                ("render_report.py", [str(eng)]),
+            ):
+                result = run_script(SCRIPTS / script, *args)
+                self.assertEqual(result.returncode, 0, f"{script} {args}: {result.stdout}{result.stderr}")
+            html_en = (eng / "report" / "final-report.en.html").read_text(encoding="utf-8")
+            md_en = (eng / "report" / "final-report.en.md").read_text(encoding="utf-8")
+            self.assertIn('data-score="0.0"', html_en)
+            self.assertIn("| 0.0 `CVSS:", md_en)
+            parity = run_script(SCRIPTS / "check_report_parity.py", str(eng / "report"))
+            self.assertEqual(parity.returncode, 0, parity.stdout + parity.stderr)
+            verify = run_script(SCRIPTS / "verify_report.py", str(eng / "report"),
+                                "--against-model", str(eng / "findings" / "report-model.json"))
+            self.assertEqual(verify.returncode, 0, verify.stdout + verify.stderr)
+            gate = run_script(SCRIPTS / "orchestrate.py",
+                              "phase", str(eng), "report", "--done", "--by", "orchestrator")
+            self.assertEqual(gate.returncode, 0, gate.stdout + gate.stderr)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

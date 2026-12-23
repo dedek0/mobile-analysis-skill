@@ -389,7 +389,7 @@ def render_markdown(model: dict, ctx: dict, lang: str) -> str:
         status = enum_label(E, "status", entry.get("status"), lang)
         lines.append(
             f"| {index} | {entry['finding_id']}: {entry.get('title') or ''} | {sev} | {status} | "
-            f"{entry.get('attacker_model') or ''} | {entry.get('cvss_score') or ''} `{entry.get('cvss_vector') or ''}` | "
+            f"{entry.get('attacker_model') or ''} | {fmt_score(entry.get('cvss_score'))} `{entry.get('cvss_vector') or ''}` | "
             f"{attribution_label(model, entry['finding_id'], lang)} | {', '.join(entry.get('ref_ids') or [])} |"
         )
     lines.append("")
@@ -407,7 +407,7 @@ def render_markdown(model: dict, ctx: dict, lang: str) -> str:
                          f"**{t(L, 'L_ATTACKER', lang)}:** {entry.get('attacker_model') or ''}")
             lines.append(f"- **{t(L, 'L_ATTRIBUTION', lang)}:** {attribution_label(model, fid, lang)}")
             lines.append(f"- **{t(L, 'L_CWE', lang)}:** {entry.get('cwe') or ''} · "
-                         f"**{t(L, 'L_CVSS', lang)}:** `{entry.get('cvss_vector') or ''}` = {entry.get('cvss_score')} · "
+                         f"**{t(L, 'L_CVSS', lang)}:** `{entry.get('cvss_vector') or ''}` = {fmt_score(entry.get('cvss_score'))} · "
                          f"**{t(L, 'L_MASVS', lang)}:** {', '.join(entry.get('masvs') or [])}")
             note = severity_note(entry)
             if note:
@@ -522,6 +522,11 @@ def render_markdown(model: dict, ctx: dict, lang: str) -> str:
 
 def esc(value: object) -> str:
     return html.escape("" if value is None else str(value), quote=True)
+
+
+def fmt_score(value: object) -> str:
+    """Render a CVSS score as text, keeping a real 0.0; only None is blank."""
+    return "" if value is None else str(value)
 
 
 def render_html(model: dict, ctx: dict, lang: str) -> str:
@@ -651,6 +656,7 @@ def render_html(model: dict, ctx: dict, lang: str) -> str:
         parts.append("</ul>")
     parts.append("</section>")
 
+    active_ids = {f["finding_id"] for f in ctx["active"]}
     parts.append(f"<section id=\"coverage\"><h2>{esc(t(L, 'S_COVERAGE', lang))}</h2>")
     if model.get("coverage_gaps"):
         parts.append(f"<div class=\"card\"><h3>{esc(t(L, 'L_COVERAGE_GAPS', lang, 'Coverage gaps'))}</h3><ul>"
@@ -663,8 +669,11 @@ def render_html(model: dict, ctx: dict, lang: str) -> str:
         control = str(row.get("control"))
         ids = row.get("finding_ids", []) or []
         status = "tested" if ids else "not-tested"
-        links = ", ".join(f'<a href="#f-{esc(fid)}">{esc(fid)}</a>' for fid in ids) \
-            or esc(t(L, "NONE_IDENTIFIED", lang))
+        links = ", ".join(
+            f'<a href="#f-{esc(fid)}">{esc(fid)}</a>' if fid in active_ids
+            else f'<code>{esc(fid)}</code>'
+            for fid in ids
+        ) or esc(t(L, "NONE_IDENTIFIED", lang))
         parts.append(
             f'<tr data-fact="coverage" data-control="{esc(control)}" data-coverage="{esc(status)}">'
             f"<td>{esc(control)}</td><td>{esc(status)}</td><td>{links}</td></tr>")
@@ -695,14 +704,14 @@ def render_html(model: dict, ctx: dict, lang: str) -> str:
         parts.append(
             f'<tr data-fact="finding" data-id="{esc(fid)}" data-status="{esc(status)}" '
             f'data-severity="{esc(sev_key)}" data-cwe="{esc(entry.get("cwe") or "")}" '
-            f'data-cvss="{esc(entry.get("cvss_vector") or "")}" data-score="{esc(entry.get("cvss_score") or "")}" '
+            f'data-cvss="{esc(entry.get("cvss_vector") or "")}" data-score="{esc(fmt_score(entry.get("cvss_score")))}" '
             f'data-attribution="{esc(attr_label)}">'
             f'<td class="num">{index}</td><td><a href="#f-{esc(fid)}">{esc(fid)}</a></td>'
             f'<td>{esc(entry.get("title") or "")}</td>'
             f'<td><span class="badge sev-{esc(sev_key)}">{esc(enum_label(E, "severity", sev_key, lang))}</span></td>'
             f'<td><span class="badge status-{esc(status)}">{esc(enum_label(E, "status", status, lang))}</span></td>'
             f'<td>{esc(entry.get("attacker_model") or "")}</td>'
-            f'<td class="num">{esc(entry.get("cvss_score") or "")} '
+            f'<td class="num">{esc(fmt_score(entry.get("cvss_score")))} '
             f'<span class="muted">{esc(entry.get("cvss_band") or "")}</span></td>'
             f'<td>{esc(entry.get("cwe") or "")}</td>'
             f'<td>{esc(attr_label)}</td>'
@@ -730,7 +739,6 @@ def render_html(model: dict, ctx: dict, lang: str) -> str:
 </script>
 </section>""")
 
-    active_ids = {f["finding_id"] for f in ctx["active"]}
     attribution = model.get("attribution", {}) or {}
     parts.append(f"<section id=\"attribution-split\"><h2>{esc(t(L, 'S_ATTRIBUTION', lang, 'Attribution split'))}</h2><div class=\"card\">"
                  f"<p><strong>{esc(t(L, 'L_ATTRIBUTION_SCOPE', lang))}:</strong> "
@@ -867,7 +875,7 @@ def render_html(model: dict, ctx: dict, lang: str) -> str:
                     f"<span class=\"chip\">{esc(t(L, 'L_ATTRIBUTION', lang))}: {esc(attribution_label(model, fid, lang))}</span> "
                     f"<span class=\"chip\">{esc(t(L, 'L_CWE', lang))}: {esc(entry.get('cwe') or '')}</span> "
                     f"<span class=\"chip\">{esc(t(L, 'L_CVSS', lang))}: <code>{esc(entry.get('cvss_vector') or '')}</code> = "
-                    f"{esc(entry.get('cvss_score') or '')}</span></div>")
+                    f"{esc(fmt_score(entry.get('cvss_score')))}</span></div>")
                 note = severity_note(entry)
                 if note:
                     parts.append(f"<div class=\"severity-note\"><strong>{esc(t(L, 'L_SEVERITY_NOTE', lang))}:</strong> {esc(note)}</div>")
