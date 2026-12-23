@@ -37,6 +37,7 @@ sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(ROOT / "skills" / "api-surface-scan" / "scripts"))
 import manifest_plist_scan as manifest_scan  # noqa: E402
 import preflight  # noqa: E402
+import request_signing_scan as request_signing_scan  # noqa: E402
 import surface_scan  # noqa: E402
 
 
@@ -46,6 +47,10 @@ def fixture_entries(fixture: Path) -> list[str]:
         for path in sorted(fixture.rglob("*"))
         if path.is_file() and path.name != "expected.json"
     ]
+
+
+def shown_kinds_ok(got_kinds: dict, want_kinds: dict) -> bool:
+    return not want_kinds or got_kinds == dict(sorted(want_kinds.items()))
 
 
 def evaluate_fixture(fixture: Path, expected: dict, *, quiet: bool = False) -> dict:
@@ -79,6 +84,7 @@ def evaluate_fixture(fixture: Path, expected: dict, *, quiet: bool = False) -> d
 
     det = expected.get("deterministic", {}) or {}
     surface_records: list[dict] = []
+    request_signing_records: list[dict] = []
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
@@ -145,6 +151,62 @@ def evaluate_fixture(fixture: Path, expected: dict, *, quiet: bool = False) -> d
                     counts["miss"] += 1
                 counts["ok"] += len(want_refs - set(missing))
                 lines.append(f"taint={'ok' if not missing else 'miss'}({len(want_refs & refs)}/{len(want_refs)})")
+        # ---- request-signing / anti-tamper crypto core pre-pass ----------
+        rs_expect = det.get("request_signing")
+        if rs_expect:
+            producer = ROOT / rs_expect.get("producer", "scripts/request_signing_scan.py")
+            if not producer.is_file():
+                failures.append("request-signing missing-producer")
+                counts["miss"] += 1
+                lines.append("request-signing=missing-producer")
+            else:
+                eng = tmp_path / "eng-request-signing"
+                result, written = request_signing_scan.scan_target(fixture, eng)
+                request_signing_records = result["candidates"]
+                want_rules = set(rs_expect.get("rules", []))
+                got_rules = {c["rule_id"] for c in request_signing_records}
+                missing_rules = sorted(want_rules - got_rules)
+                extra_rules = sorted(got_rules - want_rules)
+                for rule in missing_rules:
+                    failures.append(f"request-signing miss {rule}")
+                    counts["miss"] += 1
+                for rule in extra_rules:
+                    unexpected.append(f"request-signing extra {rule}")
+                    counts["unexpected"] += 1
+                want_kinds = dict(rs_expect.get("kinds", {}) or {})
+                got_kinds = dict(sorted(Counter(c["kind"] for c in request_signing_records).items()))
+                if want_kinds and got_kinds != dict(sorted(want_kinds.items())):
+                    failures.append(
+                        f"request-signing kind counts {got_kinds} != {dict(sorted(want_kinds.items()))}"
+                    )
+                    counts["miss"] += 1
+                want_refs = set(rs_expect.get("source_refs", []) or [])
+                got_refs = {
+                    ref
+                    for c in request_signing_records
+                    for ref in (c.get("source_refs") or ([c["source_ref"]] if c.get("source_ref") else []))
+                }
+                if want_refs:
+                    for ref in sorted(want_refs - got_refs):
+                        failures.append(f"request-signing miss source_ref {ref}")
+                        counts["miss"] += 1
+                    for ref in sorted(got_refs - want_refs):
+                        unexpected.append(f"request-signing extra source_ref {ref}")
+                        counts["unexpected"] += 1
+                if not written["jsonl"].is_file():
+                    failures.append("request-signing did not write findings/request-signing.jsonl")
+                    counts["miss"] += 1
+                meta = json.loads(written["meta"].read_text(encoding="utf-8")) if written["meta"].is_file() else {}
+                if meta.get("counts") != got_kinds:
+                    failures.append(f"request-signing meta kind counts {meta.get('counts')} != {got_kinds}")
+                    counts["miss"] += 1
+                counts["ok"] += len(want_rules & got_rules) + len(want_refs & got_refs)
+                lines.append(
+                    f"request-signing={'ok' if not missing_rules and shown_kinds_ok(got_kinds, want_kinds) else 'miss'}"
+                    f"({len(want_rules & got_rules)}/{len(want_rules)} rules, "
+                    f"{len(want_refs & got_refs)}/{len(want_refs)} refs, kinds={got_kinds})"
+                )
+
         # ---- bundle pre-passes when present -------------------------------
         for bp in det.get("bundle_prepasses", []) or []:
             bundle = bp.get("bundle", "?")
@@ -189,15 +251,25 @@ def evaluate_fixture(fixture: Path, expected: dict, *, quiet: bool = False) -> d
     # ---- precision guards (must_not_find) --------------------------------
     for guard in expected.get("must_not_find", []) or []:
         producer_name = Path(guard.get("producer", "")).name
-        if producer_name == "surface_scan.py":
-            where = guard.get("where", {}) or {}
-            for record in surface_records:
-                if all(record.get(k) == v for k, v in where.items()):
-                    if record.get(guard.get("field")) == guard.get("equals"):
-                        unexpected.append(
-                            f"must_not_find violated: {guard.get('producer')} {where} "
-                            f"{guard.get('field')}={guard.get('equals')!r}")
-                        counts["unexpected"] += 1
+        where = guard.get("where", {}) or {}
+        records: list[dict] = []
+        if producer_name in {"surface_scan.py", "api-surface-scan"}:
+            records = surface_records
+        elif producer_name in {
+            "request_signing_scan.py", "request-signing", "request-signing-scan",
+        }:
+            records = request_signing_records
+        else:
+            continue
+        for record in records:
+            if not all(record.get(k) == v for k, v in where.items()):
+                continue
+            field = guard.get("field")
+            if field is None or record.get(field) == guard.get("equals"):
+                unexpected.append(
+                    f"must_not_find violated: {guard.get('producer')} {where} "
+                    f"{field or 'record'}={record.get(field, guard.get('equals'))!r}")
+                counts["unexpected"] += 1
 
     ok = not failures
     if not quiet:

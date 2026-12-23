@@ -32,6 +32,29 @@
         "TNT-01"
       ]
     },
+    "request_signing": {
+      "producer": "scripts/request_signing_scan.py",
+      "rules": [
+        "ADV-82"
+      ],
+      "kinds": {
+        "hmac_call_site": 8,
+        "key_derivation": 3
+      },
+      "source_refs": [
+        "src/com/example/request/SigningClient.java:9",
+        "src/com/example/request/SigningClient.java:10",
+        "src/com/example/request/SigningClient.java:11",
+        "src/com/example/request/SigningClient.java:12",
+        "src/com/example/request/SigningClient.java:13",
+        "src/com/example/request/SigningClient.java:14",
+        "src/com/example/request/SigningClient.java:18",
+        "src/com/example/request/SigningClient.java:19",
+        "src/com/example/request/SigningClient.java:20",
+        "src/com/example/request/SigningClient.java:21",
+        "src/com/example/request/SigningClient.java:22"
+      ]
+    },
     "bundle_prepasses": [
       {
         "bundle": "api-surface-scan",
@@ -54,6 +77,18 @@
       },
       "field": "attribution",
       "equals": "first_party"
+    },
+    {
+      "producer": "request-signing",
+      "where": {
+        "source_ref": "src/com/example/request/SigningClient.java:25"
+      }
+    },
+    {
+      "producer": "request-signing",
+      "where": {
+        "source_ref": "src/com/example/request/SigningClient.java:27"
+      }
     }
   ],
   "llm_pipeline": {

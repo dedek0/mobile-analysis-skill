@@ -358,6 +358,8 @@ def _dedup_records(records: list[dict]) -> int:
             keep["evidence"] = keep.get("evidence", []) + other.get("evidence", [])
             if SEVERITY_RANK.get(other.get("severity_initial"), 99) < SEVERITY_RANK.get(keep.get("severity_initial"), 99):
                 keep["severity_initial"] = other.get("severity_initial")
+            if not keep.get("control_family") and other.get("control_family"):
+                keep["control_family"] = other.get("control_family")
             note = f"merged {other.get('finding_id')} into {keep.get('finding_id')} (same fingerprint)"
             keep["notes"] = (keep.get("notes", "") + " " + note).strip()
             other["status"] = "informational"
@@ -393,6 +395,8 @@ def _merge_near_duplicate(canonical: dict, dup: dict, reason: str) -> None:
         canonical.get("severity_initial"), 99
     ):
         canonical["severity_initial"] = dup.get("severity_initial")
+    if not canonical.get("control_family") and dup.get("control_family"):
+        canonical["control_family"] = dup.get("control_family")
 
     cid = canonical.get("finding_id")
     did = dup.get("finding_id")
@@ -1949,6 +1953,30 @@ def _validate_coverage(engagement: Path, records: list[dict]) -> int:
                               "re-run the pre-pass and record prepass:manifest-plist again")
                         problems += 1
 
+    if platform in {"android", "both"}:
+        rs_phase = "prepass:request-signing"
+        rs_state = states.get(rs_phase, {})
+        if rs_state.get("state") != "done":
+            print("error: request-signing crypto pre-pass not recorded for an Android full audit "
+                  "(record with: orchestrate.py phase <engagement>/ prepass:request-signing "
+                  "--by scripts/request_signing_scan.py --meta findings/request-signing.meta.json)")
+            problems += 1
+        else:
+            rs_meta_path = rs_state.get("meta_path")
+            if rs_meta_path:
+                current_path = Path(rs_meta_path)
+                if not current_path.is_absolute():
+                    current_path = engagement / current_path
+                if not current_path.exists():
+                    print(f"error: request-signing pre-pass meta file missing: {rs_meta_path} (stale record)")
+                    problems += 1
+                else:
+                    current_sha = hashlib.sha256(current_path.read_bytes()).hexdigest()
+                    if rs_state.get("meta_sha256") and current_sha != rs_state.get("meta_sha256"):
+                        print("error: request-signing pre-pass meta changed after it was recorded "
+                              "(stale record); re-run the pre-pass and record prepass:request-signing again")
+                        problems += 1
+
     if states.get("panel", {}).get("state") != "done":
         print("error: Phase 4 panel not recorded for a full audit (decide records it automatically; "
               "or record with: orchestrate.py phase <engagement>/ panel --done --by orchestrator)")
@@ -3218,8 +3246,35 @@ def run_self_test() -> int:
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             cmd_validate(argparse.Namespace(engagement=eng, coverage=True))
-        ok = rc == 0 and "prepass:manifest-plist" not in buf.getvalue()
-        print(f"self-test [{'ok' if ok else 'FAIL'}] validate --coverage accepts a recorded base manifest/plist pre-pass")
+        ok = (rc == 0 and "prepass:manifest-plist" not in buf.getvalue()
+              and "prepass:request-signing" in buf.getvalue())
+        print(f"self-test [{'ok' if ok else 'FAIL'}] validate --coverage accepts a recorded base manifest/plist pre-pass and requires request-signing")
+        if not ok:
+            failures += 1
+        rs_meta = eng / "findings" / "request-signing.meta.json"
+        rs_meta.write_text(json.dumps({
+            "input_mode": "decompiled-tree", "warnings": [],
+            "counts": {"hmac_call_site": 0}, "control_family": "request_signing",
+        }), encoding="utf-8")
+        rc = cmd_phase(argparse.Namespace(
+            engagement=eng, phase="prepass:request-signing", start=False, done=True,
+            by="scripts/request_signing_scan.py", meta="findings/request-signing.meta.json"))
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            cmd_validate(argparse.Namespace(engagement=eng, coverage=True))
+        ok = rc == 0 and "prepass:request-signing" not in buf.getvalue()
+        print(f"self-test [{'ok' if ok else 'FAIL'}] validate --coverage accepts a recorded request-signing pre-pass")
+        if not ok:
+            failures += 1
+        rs_meta.write_text(json.dumps({
+            "input_mode": "decompiled-tree", "warnings": [],
+            "counts": {"hmac_call_site": 1}, "control_family": "request_signing",
+        }), encoding="utf-8")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            cmd_validate(argparse.Namespace(engagement=eng, coverage=True))
+        ok = "request-signing pre-pass meta changed" in buf.getvalue()
+        print(f"self-test [{'ok' if ok else 'FAIL'}] validate --coverage flags a stale request-signing pre-pass meta")
         if not ok:
             failures += 1
 

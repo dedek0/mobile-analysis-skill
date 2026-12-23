@@ -24,6 +24,8 @@ This bundle adds no agent, status value or finding-ID domain. `network-backend-a
 | API-11 (session/JWT), API-12 (signing/replay), API-18 (deep-link server surface), API-19 (client-trusted flow) | CWE-287, CWE-345, CWE-601, CWE-602 | medium/high; defer OAuth verdicts to `oauth-oidc-auditor` and race verdicts to `business-logic-auditor`/`race-condition-scan` |
 | API-01/API-04/API-05/API-06/API-20 (inventory/contract/attribution/error contract) | CWE-200, CWE-1059, CWE-209 | inventory/coverage notes unless paired with an exposure class above |
 
+Request-signing findings (API-12 / ADV-82) should set `control_family: "request_signing"` so `network-backend-auditor` and `storage-crypto-auditor` can group overlapping client-signing call sites and explicitly merge them into one canonical root-cause finding before the panel. Also pass `findings/request-signing.jsonl` as a `--candidate` lead file: it is emitted by the core `scripts/request_signing_scan.py` pre-pass (never a verdict).
+
 ## Candidate -> finding conversion
 
 1. Read `findings/api-surface.jsonl` and `.meta.json`; treat `warnings` as real coverage limits (degraded archive, invisible Flutter AOT/IL2CPP, runtime-assembled strings) and `attribution_notes` as low-confidence attribution notes.

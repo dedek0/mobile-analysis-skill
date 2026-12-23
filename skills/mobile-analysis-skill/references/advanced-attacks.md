@@ -92,6 +92,14 @@ Resilience is defense-in-depth, not a replacement for server-side controls. Repo
 | ADV-89 | SMS/OTP auto-read (SMS Retriever vs `READ_SMS`), SIM swap resilience, OTP in notifications |
 | ADV-90 | Proxy-unaware traffic (non-HTTP, QUIC/HTTP3, Flutter ignoring proxy) interception methods |
 
+**ADV-82 request-signing / anti-tamper crypto coverage (issue #149).** This row is the checklist ID for the full client-signing path; use `control_family: "request_signing"` on findings so sibling discoveries by `network-backend-auditor` (`ADV-82`) and `storage-crypto-auditor` (`CRY-02`) can be grouped and explicitly merged into one root-cause finding (never auto-merged by that field alone):
+
+- **Call sites**: locate Java/Kotlin `javax.crypto` request-signing paths — `Mac.getInstance(...)`, `Mac.init/update/doFinal`, `Cipher.getInstance(...)`/`init/doFinal`, and `Signature.getInstance`/`verify` — with the deterministic `scripts/request_signing_scan.py` pre-pass (`findings/request-signing.jsonl`, kinds `hmac_call_site`, `key_derivation`, `cipher_call_site`, `signature_verify_site`). Treat its output as leads only; verify every candidate plus sibling call sites in decoded source.
+- **Key derivation / provenance**: trace `SecretKeySpec`, `PBEKeySpec`, `KeyGenerator`, `MessageDigest`, `HKDF`/`PBKDF2` and constant/device-derived key material back to source (`CRY-02`: hardcoded/derived key; `ADV-84`: hardcoded secrets). A client-recoverable key is treated as attacker-known; record the exact derivation chain and whether the key is per-install, wrapped or server-issued.
+- **Replay/tamper controls**: verify nonce/timestamp freshness, signing input canonicalization, constant-time comparison and server-side enforcement. Check fail-open verification/exception paths (`CRY-10`) and confirm that obfuscation/R8 is not counted as a control (`CRY-13`).
+- **Dynamic confirmation**: hook `Mac.init/doFinal`, `Cipher.init/doFinal`, `SecretKeySpec` and `MessageDigest` on an authorized device to capture algorithm/key length/IV and test replay/tamper mutation in scope; pair with server-side nonce/key rotation or device binding checks (`ADV-86`).
+- **Fix / retest**: move signing keys to server-issued short-lived material, bind requests to device/attestation where required (`ADV-86`), fail closed on verification errors, and group all sibling call sites of one mechanism as evidence of the single canonical finding instead of filing duplicate per-call-site findings.
+
 ## E. Supply chain and platform frameworks
 | ID | Check |
 |---|---|

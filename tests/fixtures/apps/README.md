@@ -6,14 +6,14 @@ These small, hand-authored fixtures measure deterministic pre-pass recall/routin
 
 | Fixture | Layout | Covers |
 |---|---|---|
-| `android-mini/` | Decoded manifest + resources + Java source + empty `classes.dex` marker | Manifest pre-pass (`MAN-01/02/03/04/06/07/08/09/11/12/13/19/21`), taint `TNT-01`, API surface candidates, `native-android` preflight routing, precision guard (SDK host not first-party) |
+| `android-mini/` | Decoded manifest + resources + Java source (incl. synthetic signing client) + empty `classes.dex` marker | Manifest pre-pass (`MAN-01/02/03/04/06/07/08/09/11/12/13/19/21`), request-signing pre-pass (`ADV-82`: HMAC call sites, second use site, key-derivation chain, comment/string decoys), taint `TNT-01`, API surface candidates, `native-android` preflight routing, precision guards (SDK host not first-party; no candidates for decoys) |
 | `ios-mini/` | `Payload/Mini.app/Info.plist` + entitlements + `embedded.mobileprovision` + Swift source | Plist/entitlements pre-pass (`PLS-01/02/04/05/06/07/09/10/16`), API surface candidates, `native-ios` routing, precision guard |
 | `rn-hermes-mini/` | Hermes magic `assets/index.android.bundle` + decompiled `js/index.js` | `react-native-hermes` routing, `--js-target` taint expectations (`TNT-01/08`, skipped explicitly when Semgrep is absent), API surface GraphQL/trust/secret candidates |
 
 Each fixture has an `expected.json`:
 - `platform`, `stack`, `routing_required_contains`: preflight pure-function expectations (`preflight.detect` / `routing_for`, no external tools);
-- `deterministic`: `manifest_plist` rules, `taint` refs (optional external tool: missing Semgrep is reported as `skipped-tool`, never silent pass), and `bundle_prepasses` rules (run only when the bundle script exists; absent bundle → explicit skip);
-- `must_not_find`: precision guards reported as `unexpected` warnings by default (not hard failures);
+- `deterministic`: `manifest_plist` rules, `request_signing` rules/kinds/source_refs (pure-Python core pre-pass, never skipped in CI and checked per call site), `taint` refs (optional external tool: missing Semgrep is reported as `skipped-tool`, never silent pass), and `bundle_prepasses` rules (run only when the bundle script exists; absent bundle → explicit skip);
+- `must_not_find`: precision guards reported as `unexpected` warnings by default (not hard failures); supports `api-surface-scan`/`surface_scan.py` and request-signing candidate records (matching fields or `where` source refs);
 - `llm_pipeline`: LLM-only specialists/families (`STO-*`, `WEB-*`, runtime attribution, etc.) reported as `skipped-llm`, never failed or silently ignored.
 
 ## Running
