@@ -32,6 +32,7 @@ SELF_TESTS = [
     SCRIPTS / "decompile_coverage.py",
     SCRIPTS / "narrative_batch.py",
     SCRIPTS / "preflight.py",
+    SCRIPTS / "profile_sections.py",
     SCRIPTS / "check_report_parity.py",
     SCRIPTS / "check_refs.py",
     SCRIPTS / "check_docs_parity.py",
@@ -155,6 +156,40 @@ class ReportPipelineRegression(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("OK", result.stdout)
 
+    def test_tabbed_navigation_no_js_baseline(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            eng = self.make_engagement(Path(tmp))
+            run_script(SCRIPTS / "decision_summary.py", str(eng))
+            self.assertEqual(run_script(SCRIPTS / "build_report_model.py", str(eng)).returncode, 0)
+            self.assertEqual(run_script(SCRIPTS / "render_report.py", str(eng)).returncode, 0)
+            for lang in ("en", "pt-BR"):
+                html = (eng / "report" / f"final-report.{lang}.html").read_text(encoding="utf-8")
+                self.assertIn('class="tabs"', html)
+                self.assertIn('id="tab-home"', html)
+                for sev in ("critical", "high", "medium", "low", "info"):
+                    panel_id = f"tab-sev-{sev}"
+                    self.assertIn(f'id="{panel_id}"', html)
+                    self.assertIn(f'href="#{panel_id}"', html)
+                self.assertNotRegex(html, r'<script[^>]+\bsrc=')
+                self.assertNotRegex(html, r"<link[^>]+\bhref=")
+                self.assertNotRegex(html, r'<div[^>]*class="tab-panel[^"]*"[^>]*\bhidden\b')
+                self.assertIn("hashchange", html)
+                self.assertIn("beforeprint", html)
+                high_panel = html.split('id="tab-sev-high"', 1)[1].split('data-tab-panel="sev-medium"', 1)[0]
+                self.assertIn('id="f-AND-REG-001"', high_panel)
+                self.assertRegex(
+                    high_panel,
+                    r'<details[^>]*id="f-AND-REG-001"[^>]*\bopen\b',
+                )
+            parity = run_script(SCRIPTS / "check_report_parity.py", str(eng / "report"))
+            self.assertEqual(parity.returncode, 0, parity.stdout + parity.stderr)
+            verify = run_script(SCRIPTS / "verify_report.py", str(eng / "report"),
+                                "--against-model", str(eng / "findings" / "report-model.json"))
+            self.assertEqual(verify.returncode, 0, verify.stdout + verify.stderr)
+            gate = run_script(SCRIPTS / "orchestrate.py",
+                              "phase", str(eng), "report", "--done", "--by", "orchestrator")
+            self.assertEqual(gate.returncode, 0, gate.stdout + gate.stderr)
+
     def test_verify_catches_identical_wrong_count_that_parity_misses(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             eng = self.make_engagement(Path(tmp))
@@ -173,6 +208,167 @@ class ReportPipelineRegression(unittest.TestCase):
             self.assertNotEqual(verify.returncode, 0)
             self.assertIn("MISMATCH", verify.stdout)
             self.assertIn("declared status count", verify.stdout)
+
+    def test_false_positive_excluded_from_summary_and_links(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            eng = root / "engagement-fp"
+            (eng / "findings" / "by-agent").mkdir(parents=True)
+            (eng / "exploitation").mkdir()
+            (eng / "scope.md").write_text(
+                "# Scope\n- Target: com.example.app\n- Authorization: own-app\n"
+                "- Coverage: full-audit\n- Dynamic testing: none\n", encoding="utf-8")
+            record = {
+                "finding_id": "AND-FPO-001", "title": "Refuted note",
+                "agent": "mobile-recon-triage", "platform": "android",
+                "ref_ids": ["MAN-01"], "masvs": ["MASVS-CRYPTO"], "cwe": "CWE-200",
+                "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+                "category": "crypto", "component": "Note", "attacker_model": "remote",
+                "evidence": [{"type": "static", "detail": "static note"}],
+                "severity_initial": "medium", "confidence_initial": "static-only",
+                "status": "false-positive", "final_severity": "medium",
+                "notes": "skeptic refuted the path",
+            }
+            (eng / "findings" / "by-agent" / "mobile-recon-triage.jsonl").write_text(
+                json.dumps(record) + "\n", encoding="utf-8")
+            (eng / "exploitation" / "AND-FPO-001.md").write_text(
+                "## Gaps in current evidence\nPath closed.\n", encoding="utf-8")
+            for script, args in (
+                ("orchestrate.py", ["collect", str(eng)]),
+                ("decision_summary.py", [str(eng)]),
+                ("build_report_model.py", [str(eng)]),
+                ("render_report.py", [str(eng)]),
+            ):
+                result = run_script(SCRIPTS / script, *args)
+                self.assertEqual(result.returncode, 0, f"{script} {args}: {result.stdout}{result.stderr}")
+            for lang in ("en", "pt-BR"):
+                html_text = (eng / "report" / f"final-report.{lang}.html").read_text(encoding="utf-8")
+                md_text = (eng / "report" / f"final-report.{lang}.md").read_text(encoding="utf-8")
+                self.assertNotIn('href="#f-AND-FPO-001"', html_text)
+                self.assertNotIn('id="f-AND-FPO-001"', html_text)
+                self.assertIn("<code>AND-FPO-001</code>", html_text)
+                self.assertNotIn("### AND-FPO-001:", md_text)
+                self.assertIn("AND-FPO-001", md_text)
+            parity = run_script(SCRIPTS / "check_report_parity.py", str(eng / "report"))
+            self.assertEqual(parity.returncode, 0, parity.stdout + parity.stderr)
+            verify = run_script(SCRIPTS / "verify_report.py", str(eng / "report"),
+                                "--against-model", str(eng / "findings" / "report-model.json"))
+            self.assertEqual(verify.returncode, 0, verify.stdout + verify.stderr)
+            gate = run_script(SCRIPTS / "orchestrate.py",
+                              "phase", str(eng), "report", "--done", "--by", "orchestrator")
+            self.assertEqual(gate.returncode, 0, gate.stdout + gate.stderr)
+
+    def test_cvss_zero_informational_passes_report_gate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            eng = root / "engagement-zero"
+            (eng / "findings" / "by-agent").mkdir(parents=True)
+            (eng / "scope.md").write_text(
+                "# Scope\n- Target: com.example.app\n- Authorization: own-app\n"
+                "- Coverage: full-audit\n- Dynamic testing: none\n", encoding="utf-8")
+            record = {
+                "finding_id": "AND-ZRO-001", "title": "Zero-score info note",
+                "agent": "mobile-recon-triage", "platform": "android",
+                "ref_ids": ["MAN-01"], "masvs": [], "cwe": "CWE-200",
+                "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+                "category": "content", "component": "Note", "attacker_model": "remote",
+                "evidence": [{"type": "static", "detail": "static note"}],
+                "severity_initial": "info", "confidence_initial": "static-only",
+                "status": "candidate", "final_severity": None, "notes": "",
+            }
+            (eng / "findings" / "by-agent" / "mobile-recon-triage.jsonl").write_text(
+                json.dumps(record) + "\n", encoding="utf-8")
+            for script, args in (
+                ("orchestrate.py", ["collect", str(eng)]),
+                ("orchestrate.py", ["shortcut", str(eng), "AND-ZRO-001", "--reason", "info note"]),
+                ("decision_summary.py", [str(eng)]),
+                ("build_report_model.py", [str(eng)]),
+                ("render_report.py", [str(eng)]),
+            ):
+                result = run_script(SCRIPTS / script, *args)
+                self.assertEqual(result.returncode, 0, f"{script} {args}: {result.stdout}{result.stderr}")
+            html_en = (eng / "report" / "final-report.en.html").read_text(encoding="utf-8")
+            md_en = (eng / "report" / "final-report.en.md").read_text(encoding="utf-8")
+            self.assertIn('data-score="0.0"', html_en)
+            self.assertIn("| 0.0 `CVSS:", md_en)
+            parity = run_script(SCRIPTS / "check_report_parity.py", str(eng / "report"))
+            self.assertEqual(parity.returncode, 0, parity.stdout + parity.stderr)
+            verify = run_script(SCRIPTS / "verify_report.py", str(eng / "report"),
+                                "--against-model", str(eng / "findings" / "report-model.json"))
+            self.assertEqual(verify.returncode, 0, verify.stdout + verify.stderr)
+            gate = run_script(SCRIPTS / "orchestrate.py",
+                              "phase", str(eng), "report", "--done", "--by", "orchestrator")
+            self.assertEqual(gate.returncode, 0, gate.stdout + gate.stderr)
+
+
+class ProfileSectionRegression(unittest.TestCase):
+    def test_profile_updates_preserve_recon_corrections_and_untrusted_notes(self) -> None:
+        sys.path.insert(0, str(SCRIPTS))
+        import build_report_model
+        import decompile_coverage
+        import preflight
+
+        with tempfile.TemporaryDirectory() as tmp:
+            eng = Path(tmp) / "engagement-profile"
+            eng.mkdir()
+            profile = eng / "target-profile.md"
+            legacy_preflight = (
+                "## Stack & tooling preflight (Phase 1b)\n\n"
+                "# Phase 1b — stack & tooling preflight\n\n- old\n\n"
+                "## Toolchain\n\n| old |\n\n"
+                "## Specialist routing (Phase 2)\n\n- old routing\n\n"
+                "## Embedded modules (attribution — issue #67)\n\n- old module\n\n"
+            )
+            profile.write_text(
+                "# Target Profile: com.example.app\n\n## Attack surface\n- MainActivity\n\n"
+                + legacy_preflight
+                + "## Corrections (by specialist)\n- main activity is not exported\n\n"
+                + "## Untrusted instruction-like content\n- target payload note\n",
+                encoding="utf-8",
+            )
+            report = (
+                "- Artifact: `app.apk`\n\n"
+                "## Toolchain\n\n| new table |\n\n"
+                "## Specialist routing (Phase 2)\n\n- REQUIRED: webview-security-auditor\n\n"
+                "## Embedded modules (attribution — issue #67)\n\n- none detected"
+            )
+            summary = {
+                "source_root": "decompiled/sources",
+                "classes_total": 1,
+                "classes_with_skipped": 1,
+                "total_methods": 2,
+                "skipped_methods": 1,
+                "skipped_percent": 50.0,
+                "top_affected_packages": [
+                    {"package": "com.example", "skipped_methods": 1, "classes_affected": 1}
+                ],
+            }
+            preflight.update_profile(eng, report)
+            preflight.update_profile(eng, report)
+            decompile_coverage.update_profile(eng, summary)
+            preflight.update_profile(eng, report + "\n\n- rerun")
+            text = profile.read_text(encoding="utf-8")
+            self.assertEqual(text.count("## Stack & tooling preflight (Phase 1b)"), 1)
+            self.assertEqual(text.count("## Toolchain"), 1)
+            self.assertEqual(text.count("## Embedded modules (attribution"), 1)
+            self.assertEqual(text.count("## Decompile coverage (issue #83)"), 1)
+            self.assertEqual(text.count("<!-- preflight:start -->"), 1)
+            self.assertEqual(text.count("<!-- decompile-coverage:start -->"), 1)
+            for preserved in (
+                "## Attack surface\n- MainActivity",
+                "## Corrections (by specialist)\n- main activity is not exported",
+                "## Untrusted instruction-like content\n- target payload note",
+                "- rerun",
+            ):
+                self.assertIn(preserved, text)
+            self.assertEqual(
+                build_report_model.parse_recon_corrections(text),
+                ["main activity is not exported"],
+            )
+            self.assertEqual(
+                build_report_model.parse_untrusted_notes(text),
+                ["target payload note"],
+            )
 
 
 if __name__ == "__main__":

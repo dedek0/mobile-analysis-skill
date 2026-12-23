@@ -21,9 +21,11 @@ this file holds the contributor-facing details.
   README cross-link, translated comments in bash/tree fences) are documented in
   that script's docstring.
 - Do not add external stylesheets, CDNs, webfonts or external scripts to the report
-  templates. A small inline `<script>` is allowed only for client-side table filtering
-  (issue #63); the report must remain fully usable with JavaScript disabled and open
-  offline in an air-gapped environment.
+  templates. A small inline `<script>` is allowed only for progressive tab navigation
+  and client-side table filtering (issues #63, #148); the report must remain fully
+  usable with JavaScript disabled and open offline in an air-gapped environment.
+  The base HTML renders every tab panel visible, every card `open`, and never relies
+  on script-generated markup or `{{TOKEN}}` templates inside the script.
 - Real engagements are gitignored (`engagement-*/`). Never commit one, and never
   commit target artifacts, secrets or evidence from a real audit.
 
@@ -144,6 +146,7 @@ python3 scripts/decompile_coverage.py --self-test
 python3 tests/test_regressions.py
 python3 tests/test_evals.py --self-test
 python3 tests/test_evals.py
+python3 scripts/profile_sections.py --self-test
 python3 scripts/preflight.py --self-test
 python3 scripts/check_report_parity.py --self-test
 python3 scripts/check_docs_parity.py --self-test

@@ -15,9 +15,13 @@
      then deletes the comment markers. Never leave example content in the output. Zero items:
      {{NONE_IDENTIFIED}} as one plain line.
   4. Keep the CSS in <style> as-is unless a token needs adding. This file has zero external
-     dependencies (no CDN, no webfonts, no JS) on purpose: the report must open offline,
-     in an air-gapped environment, or years from now. Do not add <script> or an external <link>.
-     The language switch is a plain link to the other file.
+     dependencies (no CDN, no webfonts, no external scripts) on purpose: the report must
+     open offline, in an air-gapped environment, or years from now. Do not add external
+     <script src> or <link> elements. A small inline <script> is allowed only for progressive
+     tab navigation (Home + severity tabs) and client-side table filtering; it must work as
+     progressive enhancement over static markup, never create report content or use {{TOKEN}}
+     placeholders, and the report must stay fully usable with JavaScript disabled. The
+     language switch is a plain link to the other file.
   5. Severity classes: sev-critical, sev-high, sev-medium, sev-low, sev-info.
      Status classes: status-confirmed, status-potential, status-informational, status-fp,
      status-candidate. Apply exactly one of each to a finding's badge spans, and the same
@@ -30,9 +34,14 @@
      by scripts/render_report.py from report-model.json. The template's {{N_*}} and
      {{SEVERITY_HEADLINE}} tokens are placeholders for those computed values.
   8. Confirmed and Potential cards are `open` by design: detail is visible without a click, and
-     printing/PDF-export includes every card body. No JavaScript is involved. Dynamic commands
-     render as <pre class="cmd"><samp>…</samp></pre>; the prosecutor's numbered attack steps
-     render as <ol class="steps">, one <li> per step, verbatim with their evidence citations.
+     printing/PDF-export includes every card body. Tab panels are visible in the base markup
+     (no hidden/display:none attributes without JS); the inline script only adds a `js-tabs`
+     class to progressively show the active Home or severity panel, handle hashchange and
+     `a[href^="#"]` clicks (activating the target panel and opening its `<details>`), and
+     print/PDF CSS/@media print plus `beforeprint` show all panels and open every detail.
+     No content is rendered from JSON at click time. Dynamic commands render as
+     <pre class="cmd"><samp>…</samp></pre>; the prosecutor's numbered attack steps render as
+     <ol class="steps">, one <li> per step, verbatim with their evidence citations.
 -->
 <!DOCTYPE html>
 <html lang="{{LANG}}">
@@ -336,6 +345,8 @@
 <div class="wrap">
 
 <div class="classification">{{CLASSIFICATION_VALUE}}</div>
+
+<!-- TAB_NAV_START (issue #148): Home summary tab + one tab per severity, localized via S_HOME and the severity enum table. Base markup keeps every tab panel visible; a small inline progressive script adds js-tabs and switches panels + filters the table. TAB_NAV_END -->
 
 <section id="dashboard" data-fact="dashboard">
   <h2>{{S_DASHBOARD}}</h2>

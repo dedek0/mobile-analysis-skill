@@ -47,6 +47,8 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+from profile_sections import upsert_profile_section
+
 HERMES_MAGIC = b"\xc6\x1f\xbc\x03"
 
 # --------------------------------------------------------------------------- #
@@ -509,7 +511,7 @@ def routing_for(platform: str, stacks: list[dict], overlays: list[str]) -> dict:
 # --------------------------------------------------------------------------- #
 
 def markdown_report(fp: dict, tools: list[dict], routing: dict, dynamic: str) -> str:
-    lines = ["# Phase 1b — stack & tooling preflight", ""]
+    lines: list[str] = []
     lines.append(f"- Artifact: `{fp.get('artifact', 'n/a')}`")
     lines.append(f"- Platform: **{fp['platform']}**")
     stack_names = ", ".join(f"{s['name']} ({s['confidence']}: {'; '.join(s['markers'])})" for s in fp["stacks"]) or "unrecognized"
@@ -560,21 +562,28 @@ def markdown_report(fp: dict, tools: list[dict], routing: dict, dynamic: str) ->
 
 
 PROFILE_MARK = "## Stack & tooling preflight (Phase 1b)"
+PROFILE_START = "<!-- preflight:start -->"
+PROFILE_END = "<!-- preflight:end -->"
+PROFILE_OWNED_HEADINGS = (
+    "# Phase 1b",
+    "## Toolchain",
+    "## Specialist routing (Phase 2)",
+    "## Embedded modules (attribution",
+)
 
 
 def update_profile(engagement: Path, report_md: str) -> None:
-    """Idempotently place the preflight section inside target-profile.md."""
+    """Idempotently replace only the preflight section inside target-profile.md."""
     path = engagement / "target-profile.md"
-    section = f"{PROFILE_MARK}\n\n{report_md}"
-    if path.exists():
-        text = path.read_text(encoding="utf-8")
-        if PROFILE_MARK in text:
-            head = text.split(PROFILE_MARK, 1)[0].rstrip() + "\n\n"
-            path.write_text(head + section + "\n", encoding="utf-8")
-        else:
-            path.write_text(text.rstrip() + "\n\n" + section + "\n", encoding="utf-8")
-    else:
-        path.write_text(section + "\n", encoding="utf-8")
+    body = f"{PROFILE_MARK}\n\n{report_md.rstrip()}"
+    upsert_profile_section(
+        path,
+        start_sentinel=PROFILE_START,
+        end_sentinel=PROFILE_END,
+        body=body,
+        legacy_marks=(PROFILE_MARK,),
+        owned_headings=PROFILE_OWNED_HEADINGS,
+    )
 
 
 def run_preflight(artifact: Path, engagement: Path | None, dynamic: str,
@@ -840,6 +849,45 @@ def run_self_test() -> int:
     check("run_preflight records the artifact SHA-256 even in a missing-tool degraded run",
           rc == 0 and sha_payload.get("artifact_sha256") == expected_sha
           and artifact_sha256(tmp) is None)
+
+    # issue #143: preflight profile update is bounded, idempotent and preserves
+    # Phase 1 recon, specialist corrections, untrusted notes and decompile sections.
+    profile_eng = tmp / "engagement-profile"
+    profile_eng.mkdir()
+    sample_fp = {
+        "artifact": "/tmp/app.apk", "platform": "android",
+        "stacks": [{"name": "native-android", "confidence": "high", "markers": ["dex"]}],
+        "overlays": [], "embedded_modules": [],
+    }
+    sample_routing = routing_for("android", sample_fp["stacks"], [])
+    report_md = markdown_report(sample_fp, [], sample_routing, "none")
+    check("markdown_report has no competing H1 title",
+          not report_md.startswith("# Phase 1b") and "\n# Phase 1b" not in report_md)
+    (profile_eng / "target-profile.md").write_text(
+        "# Target Profile: com.example.app\n\n## Attack surface\n- Exported: MainActivity\n\n"
+        "## Stack & tooling preflight (Phase 1b)\n\n"
+        "# Phase 1b — stack & tooling preflight\n\n- old artifact\n\n"
+        "## Toolchain\n\n| old |\n\n## Specialist routing (Phase 2)\n\n- old routing\n\n"
+        "## Embedded modules (attribution — issue #67)\n\n- old module\n\n"
+        "## Corrections (by specialist)\n- main activity is not exported\n\n"
+        "## Untrusted instruction-like content\n- note from target\n\n"
+        "## Decompile coverage (issue #83)\n\n- old coverage\n",
+        encoding="utf-8",
+    )
+    update_profile(profile_eng, report_md)
+    once = (profile_eng / "target-profile.md").read_text(encoding="utf-8")
+    update_profile(profile_eng, report_md)
+    twice = (profile_eng / "target-profile.md").read_text(encoding="utf-8")
+    check("preflight profile update is idempotent and preserves recon/corrections/untrusted/decompile sections",
+          once == twice
+          and once.count(PROFILE_START) == 1
+          and once.count(PROFILE_END) == 1
+          and once.count("## Toolchain") == 1
+          and once.count("## Embedded modules (attribution") == 1
+          and "- Exported: MainActivity" in once
+          and "## Corrections (by specialist)\n- main activity is not exported" in once
+          and "## Untrusted instruction-like content\n- note from target" in once
+          and "## Decompile coverage (issue #83)\n\n- old coverage" in once)
 
     print(f"self-test {'[ok]' if ok else '[FAIL]'} preflight detection/routing/tools")
     return 0 if ok else 1
