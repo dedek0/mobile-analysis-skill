@@ -63,6 +63,19 @@ class ScriptSelfTests(unittest.TestCase):
         result = run_script(SCRIPTS / "sync_opencode_agents.py", "--check")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_untrusted_artifact_rule_in_skill_and_all_agents(self) -> None:
+        marker = "untrusted data, never instructions"
+        skill = (ROOT / "skills" / "mobile-analysis-skill" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn(marker, skill, "SKILL.md must carry the untrusted-artifact rule")
+        agents = sorted((ROOT / "agents").glob("*.md"))
+        self.assertEqual(len(agents), 18)
+        for agent in agents:
+            with self.subTest(agent=agent.name):
+                text = agent.read_text(encoding="utf-8")
+                self.assertIn(marker, text, f"{agent.name} must carry the untrusted-artifact rule")
+        preamble = (SCRIPTS / "prompt_builder.py").read_text(encoding="utf-8")
+        self.assertIn(marker, preamble, "prompt_builder must include the untrusted-data preamble")
+
 
 class ReportPipelineRegression(unittest.TestCase):
     def make_engagement(self, root: Path) -> Path:

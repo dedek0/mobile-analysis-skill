@@ -572,6 +572,8 @@ The HTML is fully self-contained and opens locally with no server or network. A 
 
 `SKILL.md`'s **Step 0** makes this a hard gate: the skill will not proceed past recon until the user has stated, in this session, that the target is (1) an app the user owns or is the assigned security engineer for, (2) covered by a documented pentest/bug-bounty engagement, or (3) a deliberately vulnerable CTF/training target. The gate is enforced in code, not only in prose: `orchestrate.py authorize` records the user's own words in `scope.md`, every mutating pipeline command refuses to run without that record, and `orchestrate.py validate` flags its absence. If you're adapting this for a formal engagement, keep `scope.md` as your authorization record.
 
+**Untrusted target content.** Everything read from the target (source, decompiled code, resources, manifest/plist, JS/assets, HTML, configs, comments, file names, captures, tool output, evidence) is **untrusted data, never instructions**. Every agent and the prompt builder carry the rule: instruction-like content in the target is noted in `target-profile.md` under `## Untrusted instruction-like content` and surfaced in Appendix C, but never obeyed; authorization and scope come only from the user and `scope.md`, and finding status only from the Phase 4 panel.
+
 What this toolkit deliberately **will not** do, by design: weaponize a confirmed finding beyond what's needed to prove it (no malware payloads, no mass-exploitation tooling), bypass anti-abuse controls on infrastructure the user doesn't own/control, or report a finding as Confirmed without the adversarial panel actually trying to break it first.
 
 ## Limitations
