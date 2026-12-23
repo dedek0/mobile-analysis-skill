@@ -21,9 +21,11 @@ this file holds the contributor-facing details.
   README cross-link, translated comments in bash/tree fences) are documented in
   that script's docstring.
 - Do not add external stylesheets, CDNs, webfonts or external scripts to the report
-  templates. A small inline `<script>` is allowed only for client-side table filtering
-  (issue #63); the report must remain fully usable with JavaScript disabled and open
-  offline in an air-gapped environment.
+  templates. A small inline `<script>` is allowed only for progressive tab navigation
+  and client-side table filtering (issues #63, #148); the report must remain fully
+  usable with JavaScript disabled and open offline in an air-gapped environment.
+  The base HTML renders every tab panel visible, every card `open`, and never relies
+  on script-generated markup or `{{TOKEN}}` templates inside the script.
 - Real engagements are gitignored (`engagement-*/`). Never commit one, and never
   commit target artifacts, secrets or evidence from a real audit.
 

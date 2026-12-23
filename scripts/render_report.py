@@ -530,6 +530,10 @@ def render_html(model: dict, ctx: dict, lang: str) -> str:
     meta = ctx["metadata"]
     scope = ctx["scope"]
     counts = model.get("counts", {}) or {}
+    sev_groups = {s: [] for s in SEVERITY_ORDER}
+    for finding in ctx["active"]:
+        key = finding.get("final_severity") or finding.get("severity_initial") or "info"
+        sev_groups[key if key in sev_groups else "info"].append(finding)
     title = f"{t(L, 'H_TITLE', lang)}: {meta.get('package') or NEUTRAL[lang]['not_recorded']} {meta.get('version') or ''}".strip()
     parts: list[str] = [
         "<!DOCTYPE html>",
@@ -543,7 +547,14 @@ def render_html(model: dict, ctx: dict, lang: str) -> str:
         "th,td{border:1px solid #e2e8f0;padding:6px 8px;text-align:left;vertical-align:top}.muted{color:#4a5568}"
         ".filterbar{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.filterbar input,.filterbar select{padding:6px}"
         ".hidden-by-filter{display:none!important}"
-        "@media print{details.finding{display:block;break-inside:avoid}.filterbar,.back{display:none!important}}"
+        ".tabs{display:flex;gap:6px;flex-wrap:wrap;margin:18px 0;padding:6px;border:1px solid #e2e8f0;border-radius:10px;background:#f7fafc}"
+        ".tab-link{padding:6px 12px;border-radius:8px;text-decoration:none;color:#1a202c;border:1px solid transparent}"
+        ".tab-link.is-active{background:#1e3a5f;color:#fff;border-color:#1e3a5f}"
+        ".tab-panel{margin-bottom:24px}"
+        ".js-tabs .tab-panel{display:none}"
+        ".js-tabs .tab-panel.is-active{display:block}"
+        "@media print{.tabs{display:none!important}.js-tabs .tab-panel{display:block!important}"
+        "details.finding{display:block;break-inside:avoid}.filterbar,.back{display:none!important}}"
         "</style>",
         "</head><body>",
         f"<h1>{esc(title)}</h1>",
@@ -563,6 +574,20 @@ def render_html(model: dict, ctx: dict, lang: str) -> str:
     ]
     parts.append("<table><tbody>" + "".join(
         f"<tr><th>{esc(k)}</th><td>{esc(v)}</td></tr>" for k, v in meta_rows) + "</tbody></table>")
+
+    parts.append(f'<nav class="tabs" role="tablist" aria-label="{esc(t(L, "L_TABS", lang, "Report sections"))}">')
+    parts.append(
+        f'<a class="tab-link is-active" role="tab" data-tab="home" href="#tab-home" '
+        f'aria-controls="tab-home" aria-selected="true">{esc(t(L, "S_HOME", lang, "Home"))}</a>'
+    )
+    for sev_key in SEVERITY_ORDER:
+        parts.append(
+            f'<a class="tab-link" role="tab" data-tab="sev-{esc(sev_key)}" href="#tab-sev-{esc(sev_key)}" '
+            f'aria-controls="tab-sev-{esc(sev_key)}" aria-selected="false">'
+            f'{esc(enum_label(E, "severity", sev_key, lang))} ({len(sev_groups[sev_key])})</a>'
+        )
+    parts.append("</nav>")
+    parts.append('<div class="tab-panel is-active" id="tab-home" data-tab-panel="home">')
 
     sev_parts = [f"{enum_label(E, 'severity', s, lang)} {ctx['severity_counts'][s]}"
                  for s in SEVERITY_ORDER if ctx["severity_counts"][s]]
@@ -735,95 +760,6 @@ def render_html(model: dict, ctx: dict, lang: str) -> str:
         parts.append("</ul>")
     parts.append("</div></section>")
 
-    for status_key, heading_key in (("confirmed", "S_CONFIRMED"), ("potential", "S_POTENTIAL")):
-        parts.append(f"<section id=\"{status_key}\"><h2>{esc(t(L, heading_key, lang))}</h2>")
-        entries = [f for f in ctx["active"] if f.get("status") == status_key]
-        if not entries:
-            parts.append(f"<p>{esc(t(L, 'NONE_IDENTIFIED', lang))}</p>")
-        for entry in entries:
-            fid = entry["finding_id"]
-            sev_key = entry.get("final_severity") or entry.get("severity_initial") or ""
-            narrative = neutral_narrative(entry, ctx["narratives"].get(fid), lang)
-            transcript = entry.get("transcript") or {}
-            parts.append(
-                f'<details class="finding sev-{esc(sev_key)} status-{esc(status_key)}" id="f-{esc(fid)}" open>'
-                f"<summary><span class=\"badge sev-{esc(sev_key)}\">{esc(enum_label(E, 'severity', sev_key, lang))}</span> "
-                f"<span class=\"badge status-{esc(status_key)}\">{esc(enum_label(E, 'status', status_key, lang))}</span> "
-                f"<strong>{esc(entry.get('title') or '')}</strong> <span class=\"muted\">{esc(fid)}</span></summary>"
-                f"<div class=\"body\"><div class=\"chip-row\">"
-                f"<span class=\"chip\">{esc(t(L, 'L_ATTRIBUTION', lang))}: {esc(attribution_label(model, fid, lang))}</span> "
-                f"<span class=\"chip\">{esc(t(L, 'L_CWE', lang))}: {esc(entry.get('cwe') or '')}</span> "
-                f"<span class=\"chip\">{esc(t(L, 'L_CVSS', lang))}: <code>{esc(entry.get('cvss_vector') or '')}</code> = "
-                f"{esc(entry.get('cvss_score') or '')}</span></div>")
-            note = severity_note(entry)
-            if note:
-                parts.append(f"<div class=\"severity-note\"><strong>{esc(t(L, 'L_SEVERITY_NOTE', lang))}:</strong> {esc(note)}</div>")
-            if entry.get("decompiler_badge"):
-                parts.append(f"<div class=\"severity-note\"><strong>Decompile coverage:</strong> "
-                             f"{esc(entry['decompiler_badge'])}</div>")
-            parts.append(f"<h4>{esc(t(L, 'L_DESCRIPTION', lang))}</h4><p>{esc(narrative['summary'])}</p>")
-            locations = entry.get("locations") or []
-            if locations:
-                parts.append(f"<h4>{esc(t(L, 'L_LOCATIONS', lang, 'Locations'))}</h4><ul>")
-                for loc in locations[:12]:
-                    loc_line = loc.get("line_start")
-                    line_text = f":{loc_line}" if loc_line else ""
-                    parts.append(f"<li><code>{esc(loc.get('type'))}</code> "
-                                 f"<code>{esc(loc.get('file'))}{esc(line_text)}</code> "
-                                 f"{esc(loc.get('symbol') or '')}</li>")
-                parts.append("</ul>")
-            parts.append(f"<h4>{esc(t(L, 'L_PRECONDITIONS', lang))}</h4><p>"
-                         f"{esc(transcript.get('attacker_model_statement') or NEUTRAL[lang]['not_recorded'])}</p>")
-            parts.append(f"<h4>{esc(t(L, 'L_EXPLOIT_STEPS', lang))}</h4><ol class=\"steps\">")
-            steps = attack_steps(entry)
-            if steps:
-                for step in steps:
-                    parts.append(f"<li>{esc(step)}</li>")
-            else:
-                parts.append(f"<li>{esc(t(L, 'NONE_IDENTIFIED', lang))}</li>")
-            parts.append("</ol>")
-            if status_key == "potential":
-                parts.append(f"<h4>{esc(t(L, 'L_WHY_NOT_CONFIRMED', lang))}</h4><p>"
-                             f"{esc(transcript.get('gaps_in_current_evidence') or narrative['why_it_matters'])}</p>")
-            verdicts = (entry.get("panel") or {}).get("skeptic_verdicts", []) or []
-            votes_html = ""
-            if verdicts:
-                votes_html = ("<ul class=\"panel-votes\">" + "".join(
-                    f"<li><strong>{esc(v.get('label'))}</strong>: {esc(v.get('verdict'))} "
-                    f"(well_evidenced={esc(v.get('well_evidenced'))}, closes_path={esc(v.get('closes_path'))})"
-                    f"{(' — ' + esc(v.get('reason'))) if v.get('reason') else ''}</li>"
-                    for v in verdicts) + "</ul>")
-            parts.append(f"<h4>{esc(t(L, 'L_PANEL_VOTES', lang, 'Panel votes'))}</h4>{votes_html or '<p>' + esc(NEUTRAL[lang]['not_recorded']) + '</p>'}")
-            parts.append(f"<h4>{esc(t(L, 'L_PANEL', lang))}</h4><blockquote>"
-                         f"{esc(narrative['panel_verdict_sentence'])} "
-                         f'<a href="../exploitation/{esc(fid)}.md">{esc(t(L, "L_TRANSCRIPT", lang))}</a></blockquote>')
-            fix = entry.get("fix_verification") or {}
-            acceptance = fix.get("acceptance_criterion") or NEUTRAL[lang]["acceptance"]
-            remediation = fix.get("remediation") or t(L, "L_FIX", lang)
-            retest = fix.get("retest")
-            parts.append(f"<div class=\"fix-block\"><h4>{esc(t(L, 'L_FIX', lang))}</h4>"
-                         f"<p><strong>{esc(t(L, 'L_ACCEPTANCE', lang))}:</strong> {esc(acceptance)}</p>"
-                         f"<p>{esc(remediation)}</p>"
-                         + (f"<p><strong>Retest:</strong> <code>{esc(retest)}</code></p>" if retest else "")
-                         + "</div>")
-            parts.append(f'<a class="back" href="#findings-summary">{esc(t(L, "L_BACK_TO_TOP", lang))}</a>')
-            parts.append("</div></details>")
-        parts.append("</section>")
-
-    parts.append(f"<section id=\"informational\"><h2>{esc(t(L, 'S_INFO', lang))}</h2><div class=\"card\">")
-    info_entries = [f for f in ctx["active"] if f.get("status") not in {"confirmed", "potential"}]
-    if not info_entries:
-        parts.append(f"<p>{esc(t(L, 'NONE_IDENTIFIED', lang))}</p>")
-    for entry in info_entries:
-        fid = entry["finding_id"]
-        status = entry.get("status") or ""
-        parts.append(
-            f'<div class="appendix-item" id="f-{esc(fid)}"><strong>{esc(fid)}</strong> '
-            f'<span class="badge status-{esc(status)}">{esc(enum_label(E, "status", status, lang))}</span> '
-            f'{esc(entry.get("title") or "")} <span class="muted">· {esc(", ".join(entry.get("ref_ids") or []))} · '
-            f'{esc(t(L, "L_ATTRIBUTION", lang))}: {esc(attribution_label(model, fid, lang))}</span></div>')
-    parts.append("</div></section>")
-
     parts.append(f"<section id=\"plan\"><h2>{esc(t(L, 'S_PLAN', lang))}</h2><table><thead><tr>"
                  f"<th>{esc(t(L, 'H_PRIORITY', lang))}</th><th>{esc(t(L, 'H_FINDING', lang))}</th>"
                  f"<th>{esc(t(L, 'H_ACTION', lang))}</th><th>{esc(t(L, 'H_VERIFY', lang))}</th></tr></thead><tbody>")
@@ -903,7 +839,155 @@ def render_html(model: dict, ctx: dict, lang: str) -> str:
 
     parts.append(f"<section id=\"appendix-e\"><h2>{esc(t(L, 'S_APPX_E', lang))}</h2>"
                  f"<div class=\"card\"><p>{esc(t(L, 'NOT_APPLICABLE', lang))}</p></div></section>")
-    parts.append("</body></html>")
+    parts.append("</div>")
+
+    for sev_key in SEVERITY_ORDER:
+        entries = sev_groups[sev_key]
+        panel_id = f"tab-sev-{sev_key}"
+        parts.append(f'<div class="tab-panel" id="{esc(panel_id)}" data-tab-panel="sev-{esc(sev_key)}">')
+        parts.append(
+            f"<section id=\"severity-{esc(sev_key)}\"><h2>{esc(enum_label(E, 'severity', sev_key, lang))} "
+            f"({len(entries)})</h2>"
+        )
+        if not entries:
+            parts.append(f"<p>{esc(t(L, 'NONE_IDENTIFIED', lang))}</p>")
+        for entry in entries:
+            fid = entry["finding_id"]
+            status_key = entry.get("status") or ""
+            if status_key in {"confirmed", "potential"}:
+                sev_key_card = entry.get("final_severity") or entry.get("severity_initial") or sev_key
+                narrative = neutral_narrative(entry, ctx["narratives"].get(fid), lang)
+                transcript = entry.get("transcript") or {}
+                parts.append(
+                    f'<details class="finding sev-{esc(sev_key_card)} status-{esc(status_key)}" id="f-{esc(fid)}" open>'
+                    f"<summary><span class=\"badge sev-{esc(sev_key_card)}\">{esc(enum_label(E, 'severity', sev_key_card, lang))}</span> "
+                    f"<span class=\"badge status-{esc(status_key)}\">{esc(enum_label(E, 'status', status_key, lang))}</span> "
+                    f"<strong>{esc(entry.get('title') or '')}</strong> <span class=\"muted\">{esc(fid)}</span></summary>"
+                    f"<div class=\"body\"><div class=\"chip-row\">"
+                    f"<span class=\"chip\">{esc(t(L, 'L_ATTRIBUTION', lang))}: {esc(attribution_label(model, fid, lang))}</span> "
+                    f"<span class=\"chip\">{esc(t(L, 'L_CWE', lang))}: {esc(entry.get('cwe') or '')}</span> "
+                    f"<span class=\"chip\">{esc(t(L, 'L_CVSS', lang))}: <code>{esc(entry.get('cvss_vector') or '')}</code> = "
+                    f"{esc(entry.get('cvss_score') or '')}</span></div>")
+                note = severity_note(entry)
+                if note:
+                    parts.append(f"<div class=\"severity-note\"><strong>{esc(t(L, 'L_SEVERITY_NOTE', lang))}:</strong> {esc(note)}</div>")
+                if entry.get("decompiler_badge"):
+                    parts.append(f"<div class=\"severity-note\"><strong>Decompile coverage:</strong> "
+                                 f"{esc(entry['decompiler_badge'])}</div>")
+                parts.append(f"<h4>{esc(t(L, 'L_DESCRIPTION', lang))}</h4><p>{esc(narrative['summary'])}</p>")
+                locations = entry.get("locations") or []
+                if locations:
+                    parts.append(f"<h4>{esc(t(L, 'L_LOCATIONS', lang, 'Locations'))}</h4><ul>")
+                    for loc in locations[:12]:
+                        loc_line = loc.get("line_start")
+                        line_text = f":{loc_line}" if loc_line else ""
+                        parts.append(f"<li><code>{esc(loc.get('type'))}</code> "
+                                     f"<code>{esc(loc.get('file'))}{esc(line_text)}</code> "
+                                     f"{esc(loc.get('symbol') or '')}</li>")
+                    parts.append("</ul>")
+                parts.append(f"<h4>{esc(t(L, 'L_PRECONDITIONS', lang))}</h4><p>"
+                             f"{esc(transcript.get('attacker_model_statement') or NEUTRAL[lang]['not_recorded'])}</p>")
+                parts.append(f"<h4>{esc(t(L, 'L_EXPLOIT_STEPS', lang))}</h4><ol class=\"steps\">")
+                steps = attack_steps(entry)
+                if steps:
+                    for step in steps:
+                        parts.append(f"<li>{esc(step)}</li>")
+                else:
+                    parts.append(f"<li>{esc(t(L, 'NONE_IDENTIFIED', lang))}</li>")
+                parts.append("</ol>")
+                if status_key == "potential":
+                    parts.append(f"<h4>{esc(t(L, 'L_WHY_NOT_CONFIRMED', lang))}</h4><p>"
+                                 f"{esc(transcript.get('gaps_in_current_evidence') or narrative['why_it_matters'])}</p>")
+                verdicts = (entry.get("panel") or {}).get("skeptic_verdicts", []) or []
+                votes_html = ""
+                if verdicts:
+                    votes_html = ("<ul class=\"panel-votes\">" + "".join(
+                        f"<li><strong>{esc(v.get('label'))}</strong>: {esc(v.get('verdict'))} "
+                        f"(well_evidenced={esc(v.get('well_evidenced'))}, closes_path={esc(v.get('closes_path'))})"
+                        f"{(' — ' + esc(v.get('reason'))) if v.get('reason') else ''}</li>"
+                        for v in verdicts) + "</ul>")
+                parts.append(f"<h4>{esc(t(L, 'L_PANEL_VOTES', lang, 'Panel votes'))}</h4>{votes_html or '<p>' + esc(NEUTRAL[lang]['not_recorded']) + '</p>'}")
+                parts.append(f"<h4>{esc(t(L, 'L_PANEL', lang))}</h4><blockquote>"
+                             f"{esc(narrative['panel_verdict_sentence'])} "
+                             f'<a href="../exploitation/{esc(fid)}.md">{esc(t(L, "L_TRANSCRIPT", lang))}</a></blockquote>')
+                fix = entry.get("fix_verification") or {}
+                acceptance = fix.get("acceptance_criterion") or NEUTRAL[lang]["acceptance"]
+                remediation = fix.get("remediation") or t(L, "L_FIX", lang)
+                retest = fix.get("retest")
+                parts.append(f"<div class=\"fix-block\"><h4>{esc(t(L, 'L_FIX', lang))}</h4>"
+                             f"<p><strong>{esc(t(L, 'L_ACCEPTANCE', lang))}:</strong> {esc(acceptance)}</p>"
+                             f"<p>{esc(remediation)}</p>"
+                             + (f"<p><strong>Retest:</strong> <code>{esc(retest)}</code></p>" if retest else "")
+                             + "</div>")
+                parts.append(f'<a class="back" href="#findings-summary">{esc(t(L, "L_BACK_TO_TOP", lang))}</a>')
+                parts.append("</div></details>")
+            else:
+                parts.append(
+                    f'<div class="appendix-item" id="f-{esc(fid)}"><strong>{esc(fid)}</strong> '
+                    f'<span class="badge status-{esc(status_key)}">{esc(enum_label(E, "status", status_key, lang))}</span> '
+                    f'{esc(entry.get("title") or "")} <span class="muted">· {esc(", ".join(entry.get("ref_ids") or []))} · '
+                    f'{esc(t(L, "L_ATTRIBUTION", lang))}: {esc(attribution_label(model, fid, lang))}</span></div>')
+        parts.append("</section></div>")
+
+    parts.append("""<script>
+(function(){
+  var root=document.documentElement;
+  var tabs=Array.prototype.slice.call(document.querySelectorAll('.tabs [role="tab"]'));
+  var panels=Array.prototype.slice.call(document.querySelectorAll('.tab-panel'));
+  if(!tabs.length||!panels.length) return;
+  root.classList.add('js-tabs');
+  var printActive='home';
+  function activate(name){
+    tabs.forEach(function(tab){
+      var on=tab.getAttribute('data-tab')===name;
+      tab.classList.toggle('is-active',on);
+      tab.setAttribute('aria-selected',on?'true':'false');
+      if(on) tab.removeAttribute('tabindex'); else tab.setAttribute('tabindex','-1');
+    });
+    panels.forEach(function(panel){
+      panel.classList.toggle('is-active',panel.getAttribute('data-tab-panel')===name);
+    });
+  }
+  function targetPanel(el){
+    if(!el) return null;
+    if(el.classList && el.classList.contains('tab-panel')) return el.getAttribute('data-tab-panel');
+    var panel=el.closest ? el.closest('.tab-panel') : null;
+    return panel ? panel.getAttribute('data-tab-panel') : null;
+  }
+  function reveal(el){
+    var name=targetPanel(el);
+    if(name) activate(name);
+    var details=el && (el.tagName==='DETAILS' ? el : (el.closest ? el.closest('details') : null));
+    if(details) details.open=true;
+  }
+  function fromHash(){
+    var id=decodeURIComponent((location.hash||'').slice(1));
+    if(!id) return;
+    var el=document.getElementById(id);
+    if(el) reveal(el);
+  }
+  document.addEventListener('click', function(ev){
+    var link=ev.target && ev.target.closest ? ev.target.closest('a[href^="#"]') : null;
+    if(!link) return;
+    var id=decodeURIComponent(link.getAttribute('href').slice(1));
+    if(!id) return;
+    var el=document.getElementById(id);
+    if(!el) return;
+    reveal(el);
+  });
+  window.addEventListener('hashchange', fromHash);
+  window.addEventListener('beforeprint', function(){
+    var current=document.querySelector('.tab-panel.is-active');
+    printActive=current ? current.getAttribute('data-tab-panel') : 'home';
+    panels.forEach(function(panel){panel.classList.add('is-active');});
+    Array.prototype.forEach.call(document.querySelectorAll('details'), function(d){d.open=true;});
+  });
+  window.addEventListener('afterprint', function(){ activate(printActive||'home'); });
+  fromHash();
+  if(!document.querySelector('.tab-panel.is-active')) activate('home');
+})();
+</script>
+</body></html>""")
     return "\n".join(parts) + "\n"
 
 
