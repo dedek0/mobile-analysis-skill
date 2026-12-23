@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Check that the English and Portuguese renderings of a report state the same facts.
 
-It reads the four files that report-synthesizer writes into an engagement's
-``report/`` directory and compares, per format (markdown and HTML):
+It reads the four rendered files in an engagement's ``report/`` directory
+(written by ``render_report.py``) and compares, per format (markdown and HTML):
 
 - the finding IDs and their order,
 - each finding's status, CWE, CVSS vector and CVSS score,

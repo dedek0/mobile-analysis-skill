@@ -1,17 +1,18 @@
 <!--
-  HTML skeleton for engagement-<slug>/report/final-report.<lang>.html.
-  report-synthesizer renders this file once per language (en, pt-BR). Labels come from
-  report-i18n.md. Read this whole file before writing the HTML report: it is the structure
-  and the style, not just a visual reference.
+  HTML structural/token reference for engagement-<slug>/report/final-report.<lang>.html.
+  scripts/render_report.py consumes this reference and renders the four report files
+  deterministically from findings/report-model.json; it is NOT a manual-write task for an agent.
+  Labels come from report-i18n.md. This file documents the structure and style expected by the
+  deterministic renderer and verifier.
 
-  How to use this file:
-  1. Copy it as the starting point. Set <html lang="{{LANG}}"> and the output file name.
-  2. Replace every {{TOKEN}}. Label tokens ({{L_*}}, {{S_*}}, {{H_*}}) come from report-i18n.md;
+  Contract for the renderer (and for anyone maintaining this template):
+  1. Output sets <html lang="{{LANG}}"> and the language file name.
+  2. Every {{TOKEN}} is replaced. Label tokens ({{L_*}}, {{S_*}}, {{H_*}}) come from report-i18n.md;
      enum values (severity, status, attacker model, coverage) come from its enum tables.
   3. Each repeatable block (summary row, finding card, false-positive row, plan row, coverage row,
      count tile, distribution segment, glossary row, attack-surface item) has exactly ONE example
-     between a START/END comment pair. Duplicate it per real item, fill its tokens, then delete the
-     comment markers. Never leave the example content in the output. Zero items: write
+     between a START/END comment pair. The renderer duplicates it per real item, fills its tokens,
+     then deletes the comment markers. Never leave example content in the output. Zero items:
      {{NONE_IDENTIFIED}} as one plain line.
   4. Keep the CSS in <style> as-is unless a token needs adding. This file has zero external
      dependencies (no CDN, no webfonts, no JS) on purpose: the report must open offline,
@@ -26,8 +27,8 @@
      translated, so both languages produce byte-identical anchors. Never invent a slug,
      never translate one, and never emit two cards for the same ID.
   7. The severity headline in <title>, the TOC counts and the distribution bar are rendered
-     by report-synthesizer from the same fact sheet as the counts. The template's {{N_*}}
-     and {{SEVERITY_HEADLINE}} tokens are placeholders for those computed values.
+     by scripts/render_report.py from report-model.json. The template's {{N_*}} and
+     {{SEVERITY_HEADLINE}} tokens are placeholders for those computed values.
   8. Confirmed and Potential cards are `open` by design: detail is visible without a click, and
      printing/PDF-export includes every card body. No JavaScript is involved. Dynamic commands
      render as <pre class="cmd"><samp>…</samp></pre>; the prosecutor's numbered attack steps

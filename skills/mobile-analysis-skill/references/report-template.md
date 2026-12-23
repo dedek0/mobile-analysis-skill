@@ -1,10 +1,10 @@
 # Final Report Template
 
-`report-synthesizer` renders this skeleton twice, once per language, into `report/final-report.en.md` and `report/final-report.pt-BR.md`. Labels come from `report-i18n.md`: every `{{L_*}}`/`{{S_*}}`/`{{H_*}}` token is a key in that file, and every enum value (severity, status, attacker model, coverage) goes through its enum table. Finding IDs, CWE/MASVS/ref IDs, CVSS vectors, paths and code identifiers are never translated.
+This file is the structural and token reference consumed by `scripts/render_report.py`, which renders the report deterministically twice (once per language) from `findings/report-model.json` into `report/final-report.en.md` and `report/final-report.pt-BR.md`. It is **not** a manual-write task for an agent. Labels come from `report-i18n.md`: every `{{L_*}}`/`{{S_*}}`/`{{H_*}}` token is a key in that file, and every enum value (severity, status, attacker model, coverage) goes through its enum table. Finding IDs, CWE/MASVS/ref IDs, CVSS vectors, paths and code identifiers are never translated.
 
 The HTML version uses the companion `report-template.html`. It is the primary deliverable: every finding is anchored and cross-linked, Confirmed/Potential cards are open, and the panel's exploit steps render explicitly. Both files must agree on every fact.
 
-Fill every section; write `{{NONE_IDENTIFIED}}` rather than deleting a heading.
+Every section is rendered (empty sections use `{{NONE_IDENTIFIED}}` rather than being deleted); the renderer owns all tokens and repeatable blocks.
 
 ```markdown
 # {{H_TITLE}}: {{APP_NAME}} {{APP_VERSION_OR_BUILD}}
