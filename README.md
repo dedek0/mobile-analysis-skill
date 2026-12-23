@@ -510,7 +510,7 @@ python3 scripts/decompile_coverage.py <decompiled-src-dir> engagement-<slug>/  #
 python3 scripts/cvss31.py "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"  # 9.8 (critical)
 ```
 
-CI (`.github/workflows/ci.yml`) runs every runtime script's `--self-test` — validator, frontmatter lint + installer, orchestrator, decision summary, report model/render/verify/parity, evidence helper, prompt builder, narrative batches, decompile coverage, preflight, taint engine, the RASP pre-pass, the race pre-pass + probe, the native ELF/Mach-O inventory + Ghidra exporter, and the SDK inventory — plus `tests/test_regressions.py`, and then performs five installed-bundle verifications: the base bundle, base + RASP, base + race-condition-scan, base + native-lib-recon, and base + sdk-audit. Real engagements are gitignored and are not checked in CI.
+CI (`.github/workflows/ci.yml`) runs every runtime script's `--self-test` — validator, frontmatter lint + installer, orchestrator, decision summary, report model/render/verify/parity, evidence helper, prompt builder, narrative batches, decompile coverage, preflight, taint engine, the reference/docs lints, and every registered bundle pre-pass — plus `tests/test_regressions.py`, and then installs each bundle registered in `scripts/bundles.py` next to the base bundle and runs its self-tests. Real engagements are gitignored and are not checked in CI.
 
 ## Usage
 

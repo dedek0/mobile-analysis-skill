@@ -25,6 +25,7 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bundles  # noqa: E402
 import cvss31  # noqa: E402
 import decision_summary as ds  # noqa: E402
 from orchestrate import history_path, parse_scope, panel_fingerprint_changes  # noqa: E402
@@ -687,13 +688,7 @@ def build_model(engagement: Path) -> dict:
             "targeted_concern": scope_cov.get("targeted_concern")
             or scope_fields.get("targeted concern"),
             "embedded_module_scope": embedded_scope_decision(scope_text),
-            "declared_bundles": sorted([
-                bundle for bundle in ("race-condition-scan", "rasp-bypass-scan",
-                                      "native-lib-recon", "sdk-audit")
-                if any(bundle.lower() in line.lower() for line in (scope_text or "").splitlines()
-                       if re.match(r"^-\s*(bundle|bundles|declared bundles|targeted concern|in scope):",
-                                   line, re.IGNORECASE))
-            ]),
+            "declared_bundles": bundles.declared_bundles(scope_text or ""),
         },
         "counts": {
             "records_total": len(distance_rows),
@@ -735,7 +730,8 @@ def run_self_test() -> int:
         (eng / "scope.md").write_text(
             "# Scope\n- Target: com.example.app\n- Authorization: own-app\n"
             "- Coverage: full-audit\n- Dynamic testing: none\n"
-            "- Embedded module scope: assets/mini -> separate-reporting\n",
+            "- Embedded module scope: assets/mini -> separate-reporting\n"
+            "- Bundle : sdk-audit\n",
             encoding="utf-8",
         )
         (eng / "target-profile.md").write_text(
@@ -883,6 +879,11 @@ def run_self_test() -> int:
               and model["attack_surface"]["Exported components"] == ["- MainActivity"]
               and model["self_check"]["ok"])
         print(f"self-test [{'ok' if ok else 'FAIL'}] coverage gaps, attack surface and self-check")
+        if not ok:
+            failures += 1
+
+        ok = model["scope"]["declared_bundles"] == ["sdk-audit"]
+        print(f"self-test [{'ok' if ok else 'FAIL'}] report scope uses shared declared_bundles parser (whitespace before colon)")
         if not ok:
             failures += 1
 
