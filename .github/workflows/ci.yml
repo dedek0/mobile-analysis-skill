@@ -74,6 +74,9 @@ jobs:
           python3 scripts/check_refs.py --self-test
           python3 scripts/check_refs.py
 
+      - name: Self-test the complementary-bundle registry (issue #121)
+        run: python3 scripts/bundles.py --self-test
+
       - name: Self-test the RASP-bypass candidate pre-pass (issue #19)
         run: python3 skills/rasp-bypass-scan/scripts/rasp_scan.py --self-test
 
@@ -96,6 +99,7 @@ jobs:
           SKILL_DIR="$RUNNER_TEMP/proj/.opencode/skills/mobile-analysis-skill"
           test -f "$SKILL_DIR/scripts/orchestrate.py"
           test -f "$SKILL_DIR/scripts/preflight.py"
+          test -f "$SKILL_DIR/scripts/bundles.py"
           test -f "$SKILL_DIR/rules/semgrep/mobile-taint.yaml"
           test -f "$SKILL_DIR/references/framework-playbooks.md"
           python3 "$SKILL_DIR/scripts/orchestrate.py" --self-test
@@ -103,65 +107,36 @@ jobs:
           python3 "$SKILL_DIR/scripts/validate_findings.py" --self-test
           python3 "$SKILL_DIR/scripts/taint_engine.py" --self-test
 
-      - name: Install the RASP bundle next to the base bundle
+      - name: Install every registered complementary bundle and run its self-tests (issue #121)
         run: |
-          python3 scripts/install.py --target opencode --scope project --project "$RUNNER_TEMP/proj2" --no-agents \
-            --skill mobile-analysis-skill --skill rasp-bypass-scan
-          RASP_DIR="$RUNNER_TEMP/proj2/.opencode/skills/rasp-bypass-scan"
-          BASE_DIR="$RUNNER_TEMP/proj2/.opencode/skills/mobile-analysis-skill"
-          test -f "$BASE_DIR/SKILL.md"
-          test -f "$RASP_DIR/SKILL.md"
-          test -f "$RASP_DIR/scripts/rasp_scan.py"
-          test -f "$RASP_DIR/scripts/rasp_scan_rules.json"
-          test -f "$RASP_DIR/scripts/orchestrate.py"
-          python3 "$RASP_DIR/scripts/rasp_scan.py" --self-test
-          python3 "$RASP_DIR/scripts/orchestrate.py" --self-test
-
-      - name: Install the race-condition-scan bundle next to the base bundle
-        run: |
-          python3 scripts/install.py --target opencode --scope project --project "$RUNNER_TEMP/proj3" --no-agents \
-            --skill mobile-analysis-skill --skill race-condition-scan
-          RACE_DIR="$RUNNER_TEMP/proj3/.opencode/skills/race-condition-scan"
-          BASE_DIR="$RUNNER_TEMP/proj3/.opencode/skills/mobile-analysis-skill"
-          test -f "$BASE_DIR/SKILL.md"
-          test -f "$RACE_DIR/SKILL.md"
-          test -f "$RACE_DIR/scripts/race_scan.py"
-          test -f "$RACE_DIR/scripts/race_scan_rules.json"
-          test -f "$RACE_DIR/scripts/race_probe.py"
-          test -f "$RACE_DIR/scripts/orchestrate.py"
-          test -f "$RACE_DIR/references/concurrency-race.md"
-          python3 "$RACE_DIR/scripts/race_scan.py" --self-test
-          python3 "$RACE_DIR/scripts/race_probe.py" --self-test
-          python3 "$RACE_DIR/scripts/orchestrate.py" --self-test
-
-      - name: Install the native-lib-recon bundle next to the base bundle
-        run: |
-          python3 scripts/install.py --target opencode --scope project --project "$RUNNER_TEMP/proj4" --no-agents \
-            --skill mobile-analysis-skill --skill native-lib-recon
-          NATIVE_DIR="$RUNNER_TEMP/proj4/.opencode/skills/native-lib-recon"
-          BASE_DIR="$RUNNER_TEMP/proj4/.opencode/skills/mobile-analysis-skill"
-          test -f "$BASE_DIR/SKILL.md"
-          test -f "$NATIVE_DIR/SKILL.md"
-          test -f "$NATIVE_DIR/scripts/elf_fingerprint.py"
-          test -f "$NATIVE_DIR/scripts/elf_rules.json"
-          test -f "$NATIVE_DIR/scripts/ghidra_export.py"
-          test -f "$NATIVE_DIR/scripts/orchestrate.py"
-          test -f "$NATIVE_DIR/references/native-libs.md"
-          python3 "$NATIVE_DIR/scripts/elf_fingerprint.py" --self-test
-          python3 "$NATIVE_DIR/scripts/ghidra_export.py" --self-test
-          python3 "$NATIVE_DIR/scripts/orchestrate.py" --self-test
-
-      - name: Install the sdk-audit bundle next to the base bundle
-        run: |
-          python3 scripts/install.py --target opencode --scope project --project "$RUNNER_TEMP/proj5" --no-agents \
-            --skill mobile-analysis-skill --skill sdk-audit
-          SDK_DIR="$RUNNER_TEMP/proj5/.opencode/skills/sdk-audit"
-          BASE_DIR="$RUNNER_TEMP/proj5/.opencode/skills/mobile-analysis-skill"
-          test -f "$BASE_DIR/SKILL.md"
-          test -f "$SDK_DIR/SKILL.md"
-          test -f "$SDK_DIR/scripts/sdk_inventory.py"
-          test -f "$SDK_DIR/scripts/sdk_rules.json"
-          test -f "$SDK_DIR/scripts/orchestrate.py"
-          test -f "$SDK_DIR/references/sdk-audit.md"
-          python3 "$SDK_DIR/scripts/sdk_inventory.py" --self-test
-          python3 "$SDK_DIR/scripts/orchestrate.py" --self-test
+          python3 - <<'PY' > "$RUNNER_TEMP/bundles.txt"
+          import sys
+          sys.path.insert(0, "scripts")
+          import bundles
+          for name in sorted(bundles.BUNDLES):
+              print(name)
+          PY
+          while IFS= read -r bundle; do
+            proj="$RUNNER_TEMP/proj-$bundle"
+            python3 scripts/install.py --target opencode --scope project --project "$proj" --no-agents \
+              --skill mobile-analysis-skill --skill "$bundle"
+            BASE_DIR="$proj/.opencode/skills/mobile-analysis-skill"
+            BUNDLE_DIR="$proj/.opencode/skills/$bundle"
+            test -f "$BASE_DIR/SKILL.md"
+            test -f "$BUNDLE_DIR/SKILL.md"
+            test -f "$BUNDLE_DIR/scripts/bundles.py"
+            test -f "$BUNDLE_DIR/scripts/orchestrate.py"
+            python3 - "$BUNDLE_DIR" <<'PY2'
+          import sys
+          from pathlib import Path
+          bundle_dir = Path(sys.argv[1]).resolve()
+          sys.path.insert(0, str(bundle_dir / "scripts"))
+          import bundles
+          assert Path(bundles.__file__).resolve().parent == bundle_dir / "scripts", bundles.__file__
+          assert bundles.BUNDLES, "installed bundle registry is empty"
+          PY2
+            for src in skills/"$bundle"/scripts/*.py; do
+              python3 "$BUNDLE_DIR/scripts/$(basename "$src")" --self-test
+            done
+            python3 "$BUNDLE_DIR/scripts/orchestrate.py" --self-test
+          done < "$RUNNER_TEMP/bundles.txt"

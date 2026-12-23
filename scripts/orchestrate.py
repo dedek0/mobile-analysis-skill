@@ -88,6 +88,7 @@ from validate_findings import (  # noqa: E402  (single source of truth)
     load_known_ref_ids,
     validate_record,
 )
+from bundles import BUNDLES, declared_bundles  # noqa: E402  (single source of truth, issue #121)
 
 TERMINAL = {"confirmed", "potential", "informational", "false-positive"}
 SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
@@ -271,36 +272,10 @@ def skeptic_mds(engagement: Path, fid: str) -> list[Path]:
 # --------------------------------------------------------------------------- #
 
 PHASES = ("recon-triage", "preflight", "taint-prepass", "specialists", "dynamic", "panel", "report", "dedup")
-BUNDLE_META = {
-    "race-condition-scan": "race-candidates.meta.json",
-    "rasp-bypass-scan": "rasp-candidates.meta.json",
-    "native-lib-recon": "native-libs.meta.json",
-    "sdk-audit": "sdk-inventory.meta.json",
-}
 
 
 def valid_phase(phase: str) -> bool:
     return phase in PHASES or bool(re.fullmatch(r"prepass:[a-z0-9][a-z0-9-]*", phase))
-
-
-def declared_bundles(engagement: Path) -> list[str]:
-    """Bundles declared in scope.md (bundle line, targeted concern or in scope)."""
-    path = scope_path(engagement)
-    if not path.exists():
-        return []
-    declared: set[str] = set()
-    for line in path.read_text(encoding="utf-8").splitlines():
-        match = re.match(r"^-\s*([^:]+):\s*(.*)$", line)
-        if not match:
-            continue
-        key = match.group(1).strip().lower()
-        value = match.group(2).strip().lower()
-        if key not in {"bundle", "bundles", "declared bundles", "targeted concern", "in scope"}:
-            continue
-        for bundle in BUNDLE_META:
-            if bundle.lower() in value:
-                declared.add(bundle)
-    return sorted(declared)
 
 
 def phases_path(engagement: Path) -> Path:
@@ -1725,8 +1700,9 @@ def cmd_phase(args: argparse.Namespace) -> int:
     if args.phase.startswith("prepass:") and state == "done":
         bundle = args.phase.split(":", 1)[1]
         meta_arg = getattr(args, "meta", None)
+        bundle_meta = (BUNDLES.get(bundle) or {}).get("meta")
         candidate = Path(meta_arg) if meta_arg else (
-            engagement / "findings" / BUNDLE_META[bundle] if bundle in BUNDLE_META else None)
+            engagement / "findings" / bundle_meta if bundle_meta else None)
         if candidate is not None and not candidate.is_absolute() and not candidate.exists():
             alt = engagement / candidate
             if alt.exists():
@@ -1919,11 +1895,12 @@ def _validate_coverage(engagement: Path, records: list[dict]) -> int:
               "(fix or reopen + re-decide; check: orchestrate.py panel-status <engagement>/)")
         problems += 1
 
-    for bundle in declared_bundles(engagement):
+    for bundle in declared_bundles(scope_path(engagement)):
         phase_name = f"prepass:{bundle}"
         state = states.get(phase_name, {})
-        script = BUNDLE_META.get(bundle, "scripts/<prepass>.py")
-        meta_file = f"findings/{script}"
+        entry = BUNDLES.get(bundle, {})
+        script = entry.get("prepass", "<prepass>.py")
+        meta_file = f"findings/{entry.get('meta', '<meta>.json')}"
         if state.get("state") != "done":
             print(f"error: bundle '{bundle}' is declared in scope.md but its pre-pass is not recorded "
                   f"(record with: orchestrate.py phase <engagement>/ {phase_name} --by scripts/{script} "

@@ -21,6 +21,7 @@ SCRIPTS = ROOT / "scripts"
 
 SELF_TESTS = [
     SCRIPTS / "validate_findings.py",
+    SCRIPTS / "bundles.py",
     SCRIPTS / "orchestrate.py",
     SCRIPTS / "decision_summary.py",
     SCRIPTS / "build_report_model.py",

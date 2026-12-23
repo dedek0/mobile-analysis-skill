@@ -94,6 +94,27 @@ references plus every sibling `*/references/` directory (and any
 bundle's own checklists where they are — only bundle-created IDs belong in the
 bundle.
 
+## Adding a complementary bundle
+
+A complementary bundle is registered in one place: `scripts/bundles.py`
+(`BUNDLES` maps `<bundle-id>` to its default pre-pass `meta` filename and
+`prepass` script). To add one:
+
+1. Create `skills/<bundle-id>/SKILL.md` (plus `references/` and, if it ships a
+   deterministic pre-pass, `scripts/<prepass>.py`).
+2. Register it in `scripts/bundles.py` `BUNDLES`, then run
+   `python3 scripts/bundles.py --self-test` — the drift guard fails when a
+   `SKILL.md` directory is missing from the registry, a registered bundle is
+   absent on disk, or the declared meta filename is not produced by a script.
+3. `scripts/install.py` copies `scripts/bundles.py` into every installed bundle
+   automatically; the CI install loop iterates the registry, installs each
+   bundle next to `mobile-analysis-skill`, asserts the installed copy imports its
+   own `bundles.py`, and runs `skills/<bundle>/scripts/*.py --self-test` plus
+   the installed `orchestrate.py --self-test`.
+4. Add a short bundle note to `README.md` and `README.pt-BR.md` (keep both in
+   lockstep; `scripts/check_docs_parity.py` enforces structure) and run the
+   self-test matrix below.
+
 ## Running the checks
 
 Before opening a PR, run the same checks CI runs:
@@ -103,6 +124,7 @@ python3 scripts/validate_findings.py --self-test
 python3 scripts/make_evidence.py --self-test
 python3 scripts/install.py --lint --all-skills
 python3 scripts/install.py --self-test
+python3 scripts/bundles.py --self-test
 python3 scripts/orchestrate.py --self-test
 python3 scripts/decision_summary.py --self-test
 python3 scripts/build_report_model.py --self-test
