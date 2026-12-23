@@ -115,25 +115,126 @@ def scope_fields(engagement: Path) -> dict[str, str]:
     return fields
 
 
+PACKAGE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_-]+)+$")
+VERSION_RE = re.compile(r"^[A-Za-z0-9_.()+-]+$")
+SHA256_RE = re.compile(r"^[a-fA-F0-9]{64}$")
+IDENTITY_HEADING_RE = re.compile(r"^##\s+Identity\s*$", re.IGNORECASE)
+LEGACY_PACKAGE_RE = re.compile(
+    r"^(?:-\s*)?[`*]?(?:package|bundle(?: id)?|applicationId)[`*]?\s*[:=]\s*"
+    r"[`*]?([A-Za-z0-9_.-]+)[`*]?\s*$",
+    re.IGNORECASE | re.MULTILINE,
+)
+LEGACY_VERSIONNAME_RE = re.compile(
+    r"^(?:-\s*)?[`*]?versionName[`*]?\s*[:=]\s*[`*]?([A-Za-z0-9_.()+-]+)",
+    re.IGNORECASE | re.MULTILINE,
+)
+LEGACY_VERSIONCODE_RE = re.compile(
+    r"^(?:-\s*)?[`*]?(?:versionCode|version|build)[`*]?\s*[:=]\s*[`*]?([A-Za-z0-9_.()+-]+)",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def parse_identity_block(profile: str) -> dict[str, str]:
+    """Parse the explicit ``## Identity`` block of target-profile.md."""
+    fields: dict[str, str] = {}
+    in_block = False
+    for raw in profile.splitlines():
+        line = raw.strip()
+        if line.startswith("#"):
+            if in_block:
+                break
+            if IDENTITY_HEADING_RE.match(line):
+                in_block = True
+            continue
+        if not in_block or not line or line.startswith("|") or line.startswith("<!--"):
+            continue
+        line = re.sub(r"^[-*]\s+", "", line)
+        match = re.match(r"^([^:]+):\s*(.*)$", line)
+        if not match:
+            continue
+        key = re.sub(r"[`*]", "", match.group(1)).strip().lower()
+        key = re.sub(r"\s+", " ", key)
+        value = re.sub(r"^[\s`*]+|[\s`*]+$", "", match.group(2)).strip()
+        if not value:
+            continue
+        if key in {"package", "bundle", "bundle id", "applicationid", "application id"}:
+            fields.setdefault("package", value)
+        elif key in {"versionname", "version name"}:
+            fields.setdefault("versionName", value)
+        elif key in {"versioncode", "version code"}:
+            fields.setdefault("versionCode", value)
+        elif key in {"artifact sha256", "artifact sha-256", "artifact_sha256"}:
+            fields.setdefault("artifact_sha256", value)
+    return fields
+
+
+def _valid_package(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    candidate = value.strip().strip("`")
+    return candidate if PACKAGE_RE.fullmatch(candidate) else None
+
+
+def _valid_version(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    candidate = value.strip().strip("`")
+    return candidate if VERSION_RE.fullmatch(candidate) else None
+
+
 def load_metadata(engagement: Path) -> dict:
     preflight = load_json(engagement / "preflight.json") or {}
+    manifest_meta = load_json(engagement / "findings" / "manifest-plist.meta.json") or {}
     profile = (engagement / "target-profile.md").read_text(encoding="utf-8") \
         if (engagement / "target-profile.md").exists() else ""
+    meta_identity = manifest_meta.get("identity") if isinstance(manifest_meta, dict) else None
+    if not isinstance(meta_identity, dict):
+        meta_identity = {}
+    identity = parse_identity_block(profile)
+
     package = None
-    first_heading = re.search(r"^#\s+Target Profile:\s*(.+)$", profile, re.MULTILINE)
-    if first_heading:
-        package = first_heading.group(1).strip()
+    for candidate in (meta_identity.get("package"), identity.get("package")):
+        package = _valid_package(candidate)
+        if package:
+            break
     if not package:
-        match = re.search(r"(?:package|bundle(?: id)?|applicationId)[:\s`]+([A-Za-z0-9_.-]+)", profile, re.I)
-        package = match.group(1) if match else None
+        first_heading = re.search(r"^#\s+Target Profile:\s*(.+)$", profile, re.MULTILINE)
+        if first_heading:
+            package = _valid_package(first_heading.group(1))
+    if not package:
+        match = LEGACY_PACKAGE_RE.search(profile)
+        if match:
+            package = _valid_package(match.group(1))
+
     version = None
-    match = re.search(r"(?:versionName|versionCode|version|build)[:\s`]+([A-Za-z0-9_.() -]+)", profile, re.I)
-    if match:
-        version = match.group(1).strip().split()[0]
+    for candidate in (
+        meta_identity.get("versionName"), identity.get("versionName"),
+    ):
+        if isinstance(candidate, str) and candidate.strip():
+            version = candidate.strip()
+            break
+    if not version:
+        match = LEGACY_VERSIONNAME_RE.search(profile)
+        if match:
+            version = _valid_version(match.group(1))
+    if not version:
+        for candidate in (
+            meta_identity.get("versionCode"), identity.get("versionCode"),
+        ):
+            if isinstance(candidate, str) and candidate.strip():
+                version = candidate.strip()
+                break
+    if not version:
+        match = LEGACY_VERSIONCODE_RE.search(profile)
+        if match:
+            version = _valid_version(match.group(1))
+
     sha = None
-    match = re.search(r"\b[a-fA-F0-9]{64}\b", profile)
-    if match:
-        sha = match.group(0).lower()
+    for candidate in (preflight.get("artifact_sha256"), identity.get("artifact_sha256")):
+        if isinstance(candidate, str) and SHA256_RE.fullmatch(candidate.strip()):
+            sha = candidate.strip().lower()
+            break
+
     tools = []
     for tool in preflight.get("tools", []) or []:
         name = tool.get("name")
@@ -1035,7 +1136,10 @@ def run_self_test() -> int:
             "tools": [{"name": "jadx", "version": "1.5.0", "available": True}],
         }), encoding="utf-8")
         (eng / "target-profile.md").write_text(
-            "# Target Profile: com.example.app\nSHA-256: " + "a" * 64 + "\nversionName: 1.2.3\n",
+            "# Target Profile: com.example.app\n## Identity\n\n"
+            "package: com.example.app\nversionName: 1.2.3\n"
+            "artifact sha256: " + "a" * 64 + "\n"
+            "signing certificate sha256: " + "b" * 64 + "\n",
             encoding="utf-8")
         model = {
             "model_version": 1, "engagement": eng.name,
@@ -1150,6 +1254,78 @@ def run_self_test() -> int:
         ok = ("**Recon corrections:** not recorded" in md_en
               and "Recon corrections:</strong> not recorded" in html_en)
         print(f"self-test [{'ok' if ok else 'FAIL'}] empty recon corrections render the neutral label")
+        if not ok:
+            failures += 1
+
+        # Issue #150: structured metadata sources, explicit identity, no generic hash guesses.
+        meta_eng = Path(tmp) / "engagement-meta"
+        (meta_eng / "findings").mkdir(parents=True)
+        meta_eng.joinpath("preflight.json").write_text(json.dumps({
+            "platform": "android", "primary_stack": "native-android",
+            "artifact_sha256": "c" * 64, "tools": [],
+        }), encoding="utf-8")
+        meta_eng.joinpath("findings", "manifest-plist.meta.json").write_text(json.dumps({
+            "identity": {"package": "com.meta.app", "versionName": "9.9.9", "versionCode": "99"},
+        }), encoding="utf-8")
+        meta_eng.joinpath("target-profile.md").write_text(
+            "# Target Profile: Golden Demo App\n"
+            "## Identity\npackage: com.fallback.app\nversionName: 1.0.0\n"
+            "signing certificate sha256: " + "d" * 64 + "\n",
+            encoding="utf-8")
+        metadata = load_metadata(meta_eng)
+        ok = (metadata["package"] == "com.meta.app"
+              and metadata["version"] == "9.9.9"
+              and metadata["sha256"] == "c" * 64)
+        print(f"self-test [{'ok' if ok else 'FAIL'}] manifest-plist identity and preflight artifact SHA win over profile fallbacks")
+        if not ok:
+            failures += 1
+
+        meta_eng.joinpath("preflight.json").write_text(json.dumps({
+            "platform": "android", "primary_stack": "native-android", "tools": [],
+        }), encoding="utf-8")
+        meta_eng.joinpath("findings", "manifest-plist.meta.json").write_text(json.dumps({
+            "identity": {"package": "", "versionName": "", "versionCode": ""},
+        }), encoding="utf-8")
+        meta_eng.joinpath("target-profile.md").write_text(
+            "# Target Profile: com.example-ios.app\n"
+            "## Identity\npackage: com.example-ios.app\nversionName: 4.5.6\n"
+            "signing certificate sha256: " + "e" * 64 + "\n"
+            "targetSdkVersion: 34\nminSdkVersion: 23\n"
+            "## Attack surface\n- src/Main.kt:10\n",
+            encoding="utf-8")
+        metadata = load_metadata(meta_eng)
+        ok = (metadata["package"] == "com.example-ios.app"
+              and metadata["version"] == "4.5.6"
+              and metadata["sha256"] is None)
+        print(f"self-test [{'ok' if ok else 'FAIL'}] empty raw-archive identity falls back to explicit Identity and never invents a cert SHA")
+        if not ok:
+            failures += 1
+
+        meta_eng.joinpath("target-profile.md").write_text(
+            "# Target Profile: App Name (not a package)\n"
+            "targetSdkVersion: 34\nminSdkVersion: 23\nversionName: 4.5.6\n"
+            "| package | com.table.row.app |\n"
+            "SHA-256: " + "f" * 64 + "\n",
+            encoding="utf-8")
+        metadata = load_metadata(meta_eng)
+        ok = (metadata["package"] is None
+              and metadata["version"] == "4.5.6"
+              and metadata["sha256"] is None)
+        print(f"self-test [{'ok' if ok else 'FAIL'}] app-name headings and table rows are not accepted as package identity")
+        if not ok:
+            failures += 1
+
+        meta_eng.joinpath("target-profile.md").write_text(
+            "# Target Profile: My App\n"
+            "## Identity\npackage: com.identity.app\nversionName: 2.0.0\n"
+            "artifact sha256: " + "a" * 64 + "\n"
+            "signing certificate sha256: " + "b" * 64 + "\n",
+            encoding="utf-8")
+        metadata = load_metadata(meta_eng)
+        ok = (metadata["package"] == "com.identity.app"
+              and metadata["version"] == "2.0.0"
+              and metadata["sha256"] == "a" * 64)
+        print(f"self-test [{'ok' if ok else 'FAIL'}] signing certificate SHA is never reported as the artifact SHA")
         if not ok:
             failures += 1
 

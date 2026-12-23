@@ -37,6 +37,7 @@ Written outputs (when ``--engagement`` is given):
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import shutil
@@ -250,6 +251,20 @@ class DirArtifact:
 
     def close(self) -> None:
         return None
+
+
+def artifact_sha256(path: Path) -> str | None:
+    """Stream the analyzed artifact through SHA-256; None for a directory/unreadable file."""
+    if not path.is_file():
+        return None
+    digest = hashlib.sha256()
+    try:
+        with open(path, "rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
+    except OSError:
+        return None
+    return digest.hexdigest()
 
 
 def open_artifact(path: Path):
@@ -598,6 +613,7 @@ def run_preflight(artifact: Path, engagement: Path | None, dynamic: str,
 
     payload = {
         "artifact": str(artifact),
+        "artifact_sha256": artifact_sha256(artifact),
         "platform": fp["platform"],
         "stacks": fp["stacks"],
         "overlays": fp["overlays"],
@@ -824,6 +840,15 @@ def run_self_test() -> int:
     routing = routing_for(fp["platform"], fp["stacks"], fp["overlays"])
     check("ios routing has no android-manifest-auditor/ipc",
           AGENT_IDS["manifest"] not in routing["required"] and AGENT_IDS["ipc"] not in routing["required"])
+
+    # issue #150: preflight records the artifact file's own streaming SHA-256
+    sha_eng = tmp / "engagement-sha"
+    rc = run_preflight(tmp / "native.apk", sha_eng, "none", True, False, which=lambda b: None)
+    sha_payload = json.loads((sha_eng / "preflight.json").read_text(encoding="utf-8"))
+    expected_sha = hashlib.sha256((tmp / "native.apk").read_bytes()).hexdigest()
+    check("run_preflight records the artifact SHA-256 even in a missing-tool degraded run",
+          rc == 0 and sha_payload.get("artifact_sha256") == expected_sha
+          and artifact_sha256(tmp) is None)
 
     # issue #143: preflight profile update is bounded, idempotent and preserves
     # Phase 1 recon, specialist corrections, untrusted notes and decompile sections.
