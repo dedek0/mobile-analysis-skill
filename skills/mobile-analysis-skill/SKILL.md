@@ -159,10 +159,10 @@ Spawn the preflight's REQUIRED specialists (plus the applicable RECOMMENDED ones
 | `storage-crypto-auditor` | `storage-crypto.md` | STO-*, CRY-* (both platforms + native + cross-platform) |
 | `taint-flow-analyst` | `taint-analysis.md` | Full source->sink->sanitizer methodology, TNT-01..20 |
 | `webview-security-auditor` | `clipboard-webview-oauth.md` §B | WEB-01..22, WEB-30..44 |
-| `oauth-oidc-auditor` | `clipboard-webview-oauth.md` §C | OAU-01..26 |
+| `oauth-oidc-auditor` | `clipboard-webview-oauth.md` §C | OAU-01..33 |
 | `deeplink-clipboard-auditor` | `clipboard-webview-oauth.md` §A, §D | CLP-01..14, DLK-01..08 |
-| `android-ipc-ui-auditor` | `advanced-attacks.md` §A | ADV-01..25 |
-| `ios-platform-attack-auditor` | `advanced-attacks.md` §B | ADV-40..54 |
+| `android-ipc-ui-auditor` | `advanced-attacks.md` §A | ADV-01..31 |
+| `ios-platform-attack-auditor` | `advanced-attacks.md` §B | ADV-40..57 |
 | `resilience-anti-tamper-auditor` | `advanced-attacks.md` §C | ADV-60..72 |
 | `network-backend-auditor` | `advanced-attacks.md` §D | ADV-80..90 |
 | `supply-chain-framework-auditor` | `advanced-attacks.md` §E (+ bundle `native-libs.md` or `sdk-audit.md` when installed) | ADV-100..110, ELF-01..22, SDK-01..21 |

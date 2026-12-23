@@ -33,4 +33,6 @@ Append one JSON object per line to your own per-agent file `engagement-<slug>/fi
 
 Cite engagement-relative source files in `evidence[].source_ref` (e.g. `decompiled/Foo.java:42` or `extracted/AndroidManifest.xml:12`); if you also attach a copied artifact, `evidence[].artifact` must start with `findings/evidence/<finding_id>/` (see `finding-schema.md`). `scripts/make_evidence.py <engagement>/ <finding_id> <path:line>` produces a deterministic excerpt + manifest, and `validate_findings.py --fix-paths` materializes `source_ref` excerpts and repairs the legacy `evidence/<finding_id>/...` shape.
 
+**MASVS-PRIVACY**: map identifiers/analytics/third-party PII (`ADV-17`, `ADV-87`, `ADV-88`, `TNT-09`) to secondary `MASVS-PRIVACY-1/-2`, and consent/transparency findings to `-3/-4` per `finding-schema.md`. SDK-level consent behavior stays with `sdk-audit`.
+
 If you disprove a claim in `target-profile.md`, append an entry to its `## Corrections (by specialist)` section with the original claim, the evidence that disproves it, and your agent name; do not leave the correction only in `notes` or your return text.
