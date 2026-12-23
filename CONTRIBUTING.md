@@ -146,6 +146,7 @@ python3 scripts/decompile_coverage.py --self-test
 python3 tests/test_regressions.py
 python3 tests/test_evals.py --self-test
 python3 tests/test_evals.py
+python3 scripts/profile_sections.py --self-test
 python3 scripts/preflight.py --self-test
 python3 scripts/check_report_parity.py --self-test
 python3 scripts/check_docs_parity.py --self-test

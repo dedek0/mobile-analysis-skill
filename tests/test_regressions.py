@@ -32,6 +32,7 @@ SELF_TESTS = [
     SCRIPTS / "decompile_coverage.py",
     SCRIPTS / "narrative_batch.py",
     SCRIPTS / "preflight.py",
+    SCRIPTS / "profile_sections.py",
     SCRIPTS / "check_report_parity.py",
     SCRIPTS / "check_refs.py",
     SCRIPTS / "check_docs_parity.py",
@@ -298,6 +299,76 @@ class ReportPipelineRegression(unittest.TestCase):
             gate = run_script(SCRIPTS / "orchestrate.py",
                               "phase", str(eng), "report", "--done", "--by", "orchestrator")
             self.assertEqual(gate.returncode, 0, gate.stdout + gate.stderr)
+
+
+class ProfileSectionRegression(unittest.TestCase):
+    def test_profile_updates_preserve_recon_corrections_and_untrusted_notes(self) -> None:
+        sys.path.insert(0, str(SCRIPTS))
+        import build_report_model
+        import decompile_coverage
+        import preflight
+
+        with tempfile.TemporaryDirectory() as tmp:
+            eng = Path(tmp) / "engagement-profile"
+            eng.mkdir()
+            profile = eng / "target-profile.md"
+            legacy_preflight = (
+                "## Stack & tooling preflight (Phase 1b)\n\n"
+                "# Phase 1b — stack & tooling preflight\n\n- old\n\n"
+                "## Toolchain\n\n| old |\n\n"
+                "## Specialist routing (Phase 2)\n\n- old routing\n\n"
+                "## Embedded modules (attribution — issue #67)\n\n- old module\n\n"
+            )
+            profile.write_text(
+                "# Target Profile: com.example.app\n\n## Attack surface\n- MainActivity\n\n"
+                + legacy_preflight
+                + "## Corrections (by specialist)\n- main activity is not exported\n\n"
+                + "## Untrusted instruction-like content\n- target payload note\n",
+                encoding="utf-8",
+            )
+            report = (
+                "- Artifact: `app.apk`\n\n"
+                "## Toolchain\n\n| new table |\n\n"
+                "## Specialist routing (Phase 2)\n\n- REQUIRED: webview-security-auditor\n\n"
+                "## Embedded modules (attribution — issue #67)\n\n- none detected"
+            )
+            summary = {
+                "source_root": "decompiled/sources",
+                "classes_total": 1,
+                "classes_with_skipped": 1,
+                "total_methods": 2,
+                "skipped_methods": 1,
+                "skipped_percent": 50.0,
+                "top_affected_packages": [
+                    {"package": "com.example", "skipped_methods": 1, "classes_affected": 1}
+                ],
+            }
+            preflight.update_profile(eng, report)
+            preflight.update_profile(eng, report)
+            decompile_coverage.update_profile(eng, summary)
+            preflight.update_profile(eng, report + "\n\n- rerun")
+            text = profile.read_text(encoding="utf-8")
+            self.assertEqual(text.count("## Stack & tooling preflight (Phase 1b)"), 1)
+            self.assertEqual(text.count("## Toolchain"), 1)
+            self.assertEqual(text.count("## Embedded modules (attribution"), 1)
+            self.assertEqual(text.count("## Decompile coverage (issue #83)"), 1)
+            self.assertEqual(text.count("<!-- preflight:start -->"), 1)
+            self.assertEqual(text.count("<!-- decompile-coverage:start -->"), 1)
+            for preserved in (
+                "## Attack surface\n- MainActivity",
+                "## Corrections (by specialist)\n- main activity is not exported",
+                "## Untrusted instruction-like content\n- target payload note",
+                "- rerun",
+            ):
+                self.assertIn(preserved, text)
+            self.assertEqual(
+                build_report_model.parse_recon_corrections(text),
+                ["main activity is not exported"],
+            )
+            self.assertEqual(
+                build_report_model.parse_untrusted_notes(text),
+                ["target payload note"],
+            )
 
 
 if __name__ == "__main__":
