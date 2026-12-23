@@ -55,7 +55,7 @@ O Step 0 pede que você confirme a autorização (app próprio, engagement docum
 Este é um fork endurecido e reestruturado de [`harshdhamaniya/mobile-security-skill`](https://github.com/harshdhamaniya/mobile-security-skill). O design original (skill + 18 especialistas + painel promotor/cético) é mantido; as partes que antes viviam na memória do modelo orquestrador agora são **código determinístico**:
 
 - **Orquestrador determinístico** — `orchestrate.py` executa a máquina de estados do pipeline, o ledger de cobertura, a alocação atômica de IDs de achado e a regra de decisão do painel. [Detalhes](#arquitetura).
-- **Pré-passo de taint determinístico** — `taint_engine.py` combina Semgrep, FlowDroid e um caminho Hermes/React Native. [Detalhes](#arquitetura).
+- **Pré-passo de taint determinístico** — `taint_engine.py` combina Semgrep, FlowDroid e um caminho Hermes/React Native, com um mapa de cobertura TNT-01..20 (`rules/taint-coverage.json`) que expõe classes automatizadas vs manual-only no relatório. [Detalhes](#arquitetura).
 - **Pré-passo determinístico de manifest/plist** — `manifest_plist_scan.py` analisa manifests Android decodificados, Info.plist/entitlements/network-security config do iOS e emite leads MAN-*/PLS-* com source refs e avisos de cobertura. [Detalhes](#arquitetura).
 - **Preflight da Fase 1b + playbooks de framework** — fingerprint de stack, roteamento REQUIRED/RECOMMENDED/N/A e ordem de leitura por stack. [Detalhes](#requisitos-instale-antes-de-rodar).
 - **Vereditos estruturados do painel** — JSON do promotor/céticos agregado por primazia de evidência, não por contagem de votos. [Detalhes](#por-que-o-painel-adversarial).

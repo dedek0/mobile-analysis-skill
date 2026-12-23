@@ -1,0 +1,179 @@
+{
+  "version": 1,
+  "description": "Machine-readable TNT-01..20 coverage map for the deterministic taint pre-pass (issue #119). Validated by scripts/taint_engine.py --self-test; keep rule ids in sync with rules/semgrep/mobile-taint.yaml.",
+  "classes": {
+    "TNT-01": {
+      "semgrep": [
+        "android.taint.intent-to-exec",
+        "android.taint.intent-to-webview",
+        "ios.taint.url-to-wkwebview",
+        "js.taint.linking-to-eval"
+      ],
+      "flowdroid": "full",
+      "manual_only": false,
+      "notes": "deep-link/intent/clipboard URL to WebView/exec"
+    },
+    "TNT-02": {
+      "semgrep": [
+        "android.taint.intent-redispatch",
+        "ios.taint.url-to-openurl"
+      ],
+      "flowdroid": "partial",
+      "manual_only": false,
+      "notes": "intent redispatch / iOS URL open"
+    },
+    "TNT-03": {
+      "semgrep": [
+        "android.taint.intent-to-sql"
+      ],
+      "flowdroid": "partial",
+      "manual_only": false,
+      "notes": "provider/input to raw SQL"
+    },
+    "TNT-04": {
+      "semgrep": [
+        "android.taint.network-to-deserialization",
+        "ios.taint.url-to-deserialization"
+      ],
+      "flowdroid": "partial",
+      "manual_only": false,
+      "notes": "network/push payload to reflection/deserialization"
+    },
+    "TNT-05": {
+      "semgrep": [
+        "android.taint.intent-to-file"
+      ],
+      "flowdroid": "partial",
+      "manual_only": false,
+      "notes": "archive/input path to file write (Zip Slip)"
+    },
+    "TNT-06": {
+      "semgrep": [
+        "android.taint.jsbridge-to-exec",
+        "js.taint.bridge-to-sink"
+      ],
+      "flowdroid": "none",
+      "manual_only": false,
+      "notes": "JS bridge args to exec/file/SQL/intent"
+    },
+    "TNT-07": {
+      "semgrep": [
+        "ios.taint.pasteboard-to-sink",
+        "js.taint.clipboard-to-sink"
+      ],
+      "flowdroid": "none",
+      "manual_only": false,
+      "notes": "clipboard content to processing sinks"
+    },
+    "TNT-08": {
+      "semgrep": [
+        "android.taint.secret-to-log",
+        "ios.taint.secret-to-log",
+        "js.taint.secret-to-log"
+      ],
+      "flowdroid": "partial",
+      "manual_only": false,
+      "notes": "secret/token to log/clipboard/analytics"
+    },
+    "TNT-09": {
+      "semgrep": [
+        "android.taint.pii-to-network",
+        "ios.taint.pii-to-network",
+        "js.taint.pii-to-network"
+      ],
+      "flowdroid": "partial",
+      "manual_only": false,
+      "notes": "PII (location/contacts/IDs) to network/third-party"
+    },
+    "TNT-10": {
+      "semgrep": [
+        "android.taint.input-to-format",
+        "ios.taint.input-to-format"
+      ],
+      "flowdroid": "none",
+      "manual_only": false,
+      "notes": "input to format string"
+    },
+    "TNT-11": {
+      "semgrep": [
+        "android.taint.input-to-crypto"
+      ],
+      "flowdroid": "partial",
+      "manual_only": false,
+      "notes": "input to crypto key/IV/algorithm params"
+    },
+    "TNT-12": {
+      "semgrep": [
+        "android.taint.input-to-parser",
+        "js.taint.input-to-deserialization"
+      ],
+      "flowdroid": "partial",
+      "manual_only": false,
+      "notes": "input to XML/JSON/YAML unsafe deserialization"
+    },
+    "TNT-13": {
+      "semgrep": [],
+      "flowdroid": "none",
+      "manual_only": true,
+      "notes": "native memory/buffer lengths require manual review + dynamic confirmation"
+    },
+    "TNT-14": {
+      "semgrep": [
+        "android.taint.redirect-to-network",
+        "js.taint.deeplink-to-token"
+      ],
+      "flowdroid": "none",
+      "manual_only": false,
+      "notes": "redirect/Location/deep-link URL host to request/token attach"
+    },
+    "TNT-15": {
+      "semgrep": [
+        "android.taint.secret-to-pendingintent",
+        "ios.taint.url-to-useractivity"
+      ],
+      "flowdroid": "partial",
+      "manual_only": false,
+      "notes": "input/URL to PendingIntent/Handoff/NSUserActivity"
+    },
+    "TNT-16": {
+      "semgrep": [
+        "android.taint.ime-to-trust-sink"
+      ],
+      "flowdroid": "none",
+      "manual_only": false,
+      "notes": "autofill/IME/accessibility text to sensitive trust logic"
+    },
+    "TNT-17": {
+      "semgrep": [
+        "android.taint.activity-result-to-sink"
+      ],
+      "flowdroid": "none",
+      "manual_only": false,
+      "notes": "inter-app results/callbacks to trust decisions"
+    },
+    "TNT-18": {
+      "semgrep": [],
+      "flowdroid": "none",
+      "manual_only": true,
+      "notes": "taint round-trip through storage needs manual/heuristic tracing"
+    },
+    "TNT-19": {
+      "semgrep": [],
+      "flowdroid": "none",
+      "manual_only": true,
+      "notes": "dynamic marker confirmation is manual/dynamic-only (never a Semgrep rule)"
+    },
+    "TNT-20": {
+      "semgrep": [
+        "js.taint.channel-to-sink"
+      ],
+      "flowdroid": "none",
+      "manual_only": false,
+      "notes": "cross-language JS/Dart/IL2CPP channel/postMessage flows; JS automated, Dart/IL2CPP manual-only",
+      "manual_tooling": [
+        "Dart/Flutter snapshot flows",
+        "IL2CPP/Assembly-CSharp flows"
+      ]
+    }
+  }
+}

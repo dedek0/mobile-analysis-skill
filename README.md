@@ -55,7 +55,7 @@ Step 0 asks you to confirm authorization (own app, documented engagement, or CTF
 This is a hardened, restructured fork of [`harshdhamaniya/mobile-security-skill`](https://github.com/harshdhamaniya/mobile-security-skill). The original design (skill + 18 specialists + prosecutor/skeptic panel) is kept; the parts that used to live in the orchestrating model's memory are now **deterministic code**:
 
 - **Deterministic orchestrator** — `orchestrate.py` runs the pipeline state machine, coverage ledger, atomic finding-ID allocation and the panel decision rule. [Details](#architecture).
-- **Deterministic taint pre-pass** — `taint_engine.py` combines Semgrep, FlowDroid and a Hermes/React Native path. [Details](#architecture).
+- **Deterministic taint pre-pass** — `taint_engine.py` combines Semgrep, FlowDroid and a Hermes/React Native path, with a TNT-01..20 coverage map (`rules/taint-coverage.json`) that surfaces automated vs manual-only classes in the report. [Details](#architecture).
 - **Deterministic manifest/plist pre-pass** — `manifest_plist_scan.py` parses decoded Android manifests, iOS Info.plist/entitlements/network-security config and emits MAN-*/PLS-* leads with source refs and coverage warnings. [Details](#architecture).
 - **Phase 1b preflight + framework playbooks** — stack fingerprint, REQUIRED/RECOMMENDED/N/A routing and per-stack read order. [Details](#requirements-install-before-running).
 - **Structured panel verdicts** — prosecutor/skeptic JSON aggregated by evidence primacy, not vote count. [Details](#why-the-adversarial-panel).

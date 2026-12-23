@@ -1,8 +1,9 @@
-# FlowDroid sources and sinks — starting point.
+# FlowDroid sources and sinks — curated starter set (issue #119).
 #
 # FlowDroid reads this file to know which methods are taint sources/sinks.
 # Format: `<jvm-signature> -> _SOURCE_|_SINK_|_BOTH_|_NONE_`, one per line.
-# This is a minimal, common set, not an exhaustive list — extend it per target.
+# This is a documented starter set, not a soundness claim — extend it per target
+# and verify flows manually (Semgrep covers the quick local flows).
 #
 # See README.md in this directory for how to set up and run FlowDroid.
 
@@ -15,11 +16,24 @@
 <android.content.Intent: java.io.Serializable getSerializableExtra(java.lang.String)> -> _SOURCE_
 <android.content.Intent: android.os.Parcelable getParcelableExtra(java.lang.String)> -> _SOURCE_
 <android.content.ClipboardManager: android.content.ClipData getPrimaryClip()> -> _SOURCE_
+<android.content.BroadcastReceiver: android.content.Context getApplicationContext()> -> _SOURCE_
+<android.content.Service: android.content.Intent getIntent()> -> _SOURCE_
+<android.content.ContentProvider: android.database.Cursor query(android.net.Uri,java.lang.String[],java.lang.String,java.lang.String[],java.lang.String)> -> _SOURCE_
+<android.webkit.WebView: java.lang.String getUrl()> -> _SOURCE_
+<android.webkit.WebView: android.webkit.WebSettings getSettings()> -> _SOURCE_
+<android.nfc.NdefMessage: byte[] toByteArray()> -> _SOURCE_
+<android.nfc.Tag: byte[] getId()> -> _SOURCE_
+<android.bluetooth.BluetoothGattCharacteristic: byte[] getValue()> -> _SOURCE_
+<android.hardware.usb.UsbDeviceConnection: int bulkTransfer(android.hardware.usb.UsbEndpoint,byte[],int,int)> -> _SOURCE_
+<android.content.SharedPreferences: java.lang.String getString(java.lang.String,java.lang.String)> -> _SOURCE_
+<android.database.Cursor: java.lang.String getString(int)> -> _SOURCE_
+<android.os.Bundle: java.lang.String getString(java.lang.String)> -> _SOURCE_
 
 # --- Android injection / flow sinks ----------------------------------------
 <android.webkit.WebView: void loadUrl(java.lang.String)> -> _SINK_
 <android.webkit.WebView: void loadData(java.lang.String,java.lang.String,java.lang.String)> -> _SINK_
 <android.webkit.WebView: void loadDataWithBaseURL(java.lang.String,java.lang.String,java.lang.String,java.lang.String,java.lang.String)> -> _SINK_
+<android.webkit.WebView: void evaluateJavascript(java.lang.String,android.webkit.ValueCallback)> -> _SINK_
 <java.lang.Runtime: java.lang.Process exec(java.lang.String)> -> _SINK_
 <java.lang.Runtime: java.lang.Process exec(java.lang.String,java.lang.String[])> -> _SINK_
 <java.lang.ProcessBuilder: void <init>(java.lang.String[])> -> _SINK_
@@ -30,9 +44,32 @@
 <java.io.FileOutputStream: void <init>(java.lang.String)> -> _SINK_
 <android.content.Context: void startActivity(android.content.Intent)> -> _SINK_
 <android.content.Context: void sendBroadcast(android.content.Intent)> -> _SINK_
+<android.app.PendingIntent: android.app.PendingIntent getActivity(android.content.Context,int,android.content.Intent,int)> -> _SINK_
+<android.app.PendingIntent: android.app.PendingIntent getService(android.content.Context,int,android.content.Intent,int)> -> _SINK_
+<android.app.PendingIntent: android.app.PendingIntent getBroadcast(android.content.Context,int,android.content.Intent,int)> -> _SINK_
+
+# --- Reflection / deserialization / crypto / parser sinks ------------------
+<java.lang.Class: java.lang.Class forName(java.lang.String)> -> _SINK_
+<dalvik.system.DexClassLoader: void <init>(java.lang.String,java.lang.String,java.lang.String,java.lang.ClassLoader)> -> _SINK_
+<java.io.ObjectInputStream: java.lang.Object readObject()> -> _SINK_
+<javax.crypto.spec.SecretKeySpec: void <init>(byte[],java.lang.String)> -> _SINK_
+<javax.crypto.spec.IvParameterSpec: void <init>(byte[])> -> _SINK_
+<javax.crypto.Cipher: void init(int,java.security.Key)> -> _SINK_
+<javax.crypto.Mac: void init(java.security.Key)> -> _SINK_
+<javax.xml.parsers.DocumentBuilder: org.w3c.dom.Document parse(java.io.InputStream)> -> _SINK_
+<org.xmlpull.v1.XmlPullParser: void setInput(java.io.InputStream,java.lang.String)> -> _SINK_
+<com.fasterxml.jackson.databind.ObjectMapper: java.lang.Object readValue(java.lang.String,java.lang.Class)> -> _SINK_
+<org.yaml.snakeyaml.Yaml: java.lang.Object load(java.lang.String)> -> _SINK_
+<android.net.Uri: android.net.Uri parse(java.lang.String)> -> _BOTH_
+<okhttp3.OkHttpClient: okhttp3.Call newCall(okhttp3.Request)> -> _SINK_
+<java.net.URL: void <init>(java.lang.String)> -> _SINK_
 
 # --- Leak sinks (class B: sensitive data out) -------------------------------
 <android.util.Log: int d(java.lang.String,java.lang.String)> -> _SINK_
 <android.util.Log: int i(java.lang.String,java.lang.String)> -> _SINK_
 <android.util.Log: int e(java.lang.String,java.lang.String)> -> _SINK_
 <android.util.Log: int w(java.lang.String,java.lang.String)> -> _SINK_
+<java.io.PrintStream: void println(java.lang.String)> -> _SINK_
+<android.content.ClipboardManager: void setPrimaryClip(android.content.ClipData)> -> _SINK_
+<java.io.OutputStream: void write(byte[])> -> _SINK_
+<java.net.HttpURLConnection: void setRequestProperty(java.lang.String,java.lang.String)> -> _SINK_
