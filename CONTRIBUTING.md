@@ -154,6 +154,7 @@ python3 scripts/check_docs_parity.py
 python3 scripts/check_refs.py --self-test
 python3 scripts/check_refs.py
 python3 scripts/manifest_plist_scan.py --self-test
+python3 scripts/request_signing_scan.py --self-test
 python3 scripts/taint_engine.py --self-test
 python3 skills/rasp-bypass-scan/scripts/rasp_scan.py --self-test
 python3 skills/race-condition-scan/scripts/race_scan.py --self-test

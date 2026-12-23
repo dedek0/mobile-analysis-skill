@@ -37,6 +37,7 @@ SELF_TESTS = [
     SCRIPTS / "check_refs.py",
     SCRIPTS / "check_docs_parity.py",
     SCRIPTS / "manifest_plist_scan.py",
+    SCRIPTS / "request_signing_scan.py",
     SCRIPTS / "taint_engine.py",
     ROOT / "skills" / "rasp-bypass-scan" / "scripts" / "rasp_scan.py",
     ROOT / "skills" / "race-condition-scan" / "scripts" / "race_scan.py",
@@ -447,6 +448,67 @@ class DecompileCoverageRegression(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("E-FIELD", result.stderr)
             self.assertFalse((eng / "findings" / "findings.jsonl").exists())
+
+
+class RequestSigningControlFamilyRegression(unittest.TestCase):
+    def test_control_family_guides_explicit_merge_without_auto_merging(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            eng = Path(tmp) / "engagement-signing"
+            (eng / "findings" / "by-agent").mkdir(parents=True)
+            (eng / "scope.md").write_text(
+                "# Scope\n- Target: com.example.app\n- Authorization: own-app\n"
+                "- Coverage: full-audit\n- Dynamic testing: none\n", encoding="utf-8")
+            base = {
+                "title": "Client request signing", "platform": "android",
+                "status": "candidate", "final_severity": None,
+                "attacker_model": "remote", "cwe": "CWE-345", "category": "crypto",
+                "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+                "evidence": [{"type": "static", "detail": "call site"}],
+                "severity_initial": "medium", "confidence_initial": "static-only",
+                "notes": "", "control_family": "request_signing",
+            }
+            records = [
+                {**base, "finding_id": "AND-RSG-001", "agent": "network-backend-auditor",
+                 "ref_ids": ["ADV-82"], "masvs": ["MASVS-NETWORK"],
+                 "component": "SigningClient", "sink": "HmacSHA256",
+                 "evidence": [{"type": "static", "detail": "network call site"}]},
+                {**base, "finding_id": "AND-RSG-002", "agent": "storage-crypto-auditor",
+                 "ref_ids": ["CRY-02"], "masvs": ["MASVS-CRYPTO"],
+                 "component": "CryptoHelper", "sink": "SecretKeySpec",
+                 "evidence": [{"type": "static", "detail": "crypto call site"}]},
+            ]
+            for rec in records:
+                writer = rec["agent"]
+                (eng / "findings" / "by-agent" / f"{writer}.jsonl").write_text(
+                    json.dumps(rec) + "\n", encoding="utf-8")
+            for args in (
+                ("orchestrate.py", ["collect", str(eng)]),
+                ("orchestrate.py", ["dedup", str(eng)]),
+            ):
+                result = run_script(SCRIPTS / args[0], *args[1])
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            rows = [json.loads(line) for line in
+                    (eng / "findings" / "findings.jsonl").read_text(encoding="utf-8").splitlines()
+                    if line.strip()]
+            self.assertTrue(all(r["status"] == "candidate" for r in rows))
+            self.assertEqual(len(rows), 2)
+            merge = run_script(SCRIPTS / "orchestrate.py", "merge", str(eng),
+                               "AND-RSG-001", "AND-RSG-002", "--reason", "same signing key path")
+            self.assertEqual(merge.returncode, 0, merge.stdout + merge.stderr)
+            rows = {r["finding_id"]: r for r in (
+                json.loads(line) for line in
+                (eng / "findings" / "findings.jsonl").read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            )}
+            self.assertEqual(rows["AND-RSG-002"]["status"], "informational")
+            self.assertEqual(rows["AND-RSG-002"]["merged_into"], "AND-RSG-001")
+            self.assertEqual(rows["AND-RSG-001"]["control_family"], "request_signing")
+            self.assertEqual(len(rows["AND-RSG-001"]["evidence"]), 2)
+            summary_run = run_script(SCRIPTS / "decision_summary.py", str(eng))
+            self.assertEqual(summary_run.returncode, 0, summary_run.stdout + summary_run.stderr)
+            summary = json.loads((eng / "findings" / "decision-summary.json").read_text(encoding="utf-8"))
+            by_id = {row["finding_id"]: row for row in summary["findings"]}
+            self.assertEqual(by_id["AND-RSG-001"]["control_family"], "request_signing")
 
 
 if __name__ == "__main__":

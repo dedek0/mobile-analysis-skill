@@ -171,6 +171,7 @@ DETAIL_LOCATION = re.compile(
 )
 
 CODE_CUSTOM = "CUSTOM"
+CONTROL_FAMILY_RE = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
 
 
 def load_known_ref_ids(references: Path | Iterable[Path]) -> set[str]:
@@ -501,6 +502,14 @@ def validate_record(
     cwe = record.get("cwe")
     if not isinstance(cwe, str) or not CWE_PATTERN.fullmatch(cwe):
         report.warn(where, "E-CWE", f"`cwe` `{cwe}` is not in the form CWE-<number>")
+
+    if "control_family" in record and record.get("control_family") is not None:
+        control_family = record.get("control_family")
+        if not isinstance(control_family, str) or not CONTROL_FAMILY_RE.fullmatch(control_family):
+            report.warn(
+                where, "E-CONTROL-FAMILY",
+                f"`control_family` `{control_family}` must match ^[a-z][a-z0-9_]{{1,63}}$",
+            )
 
     vector = record.get("cvss_vector")
     if not isinstance(vector, str):
@@ -1159,6 +1168,33 @@ def run_self_test() -> int:
               and partition_warnings(["WARN W-DECOMPILE [x] msg"])[0] == []
               and partition_warnings(["WARN E-FIELD [x] msg"])[1] == [])
         print(f"self-test [{'ok' if ok else 'FAIL'}] decompile class matching uses exact FQN/path stems and warning partition")
+        if not ok:
+            failures += 1
+
+    # Issue #149: optional control_family groups sibling mechanisms without
+    # making dedup auto-merge distinct root causes.
+    with tempfile.TemporaryDirectory() as tmp:
+        engagement = Path(tmp) / "engagement-control-family"
+        (engagement / "exploitation").mkdir(parents=True)
+        record = {
+            "finding_id": "AND-CF-001", "title": "Signing", "agent": "a",
+            "platform": "android", "ref_ids": ["CUSTOM"], "masvs": [],
+            "cwe": "CWE-345",
+            "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+            "category": "crypto", "attacker_model": "remote",
+            "evidence": [{"type": "static", "detail": "x"}],
+            "severity_initial": "high", "confidence_initial": "static-only",
+            "status": "candidate", "final_severity": None, "notes": "CUSTOM ref",
+            "control_family": "request_signing",
+        }
+        report = Report()
+        validate_record(record, "control-family-ok", engagement, known_refs | {"CUSTOM"}, report)
+        ok = not any("E-CONTROL-FAMILY" in w for w in report.warnings)
+        record_bad = dict(record, control_family="Request Signing")
+        report_bad = Report()
+        validate_record(record_bad, "control-family-bad", engagement, known_refs | {"CUSTOM"}, report_bad)
+        ok = ok and any("E-CONTROL-FAMILY" in w for w in report_bad.warnings)
+        print(f"self-test [{'ok' if ok else 'FAIL'}] control_family pattern is validated")
         if not ok:
             failures += 1
 

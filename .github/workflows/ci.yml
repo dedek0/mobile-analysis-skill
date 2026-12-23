@@ -79,6 +79,9 @@ jobs:
       - name: Self-test the manifest/plist base pre-pass (issue #118)
         run: python3 scripts/manifest_plist_scan.py --self-test
 
+      - name: Self-test the request-signing crypto pre-pass (issue #149)
+        run: python3 scripts/request_signing_scan.py --self-test
+
       - name: Reference/agent cross-check lint (issue #125)
         run: |
           python3 scripts/check_refs.py --self-test
@@ -113,6 +116,7 @@ jobs:
           test -f "$SKILL_DIR/scripts/orchestrate.py"
           test -f "$SKILL_DIR/scripts/preflight.py"
           test -f "$SKILL_DIR/scripts/bundles.py"
+          test -f "$SKILL_DIR/scripts/request_signing_scan.py"
           test -f "$SKILL_DIR/rules/semgrep/mobile-taint.yaml"
           test -f "$SKILL_DIR/references/framework-playbooks.md"
           python3 "$SKILL_DIR/scripts/orchestrate.py" --self-test

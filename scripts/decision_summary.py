@@ -59,6 +59,7 @@ FIELDS = [
     "final_rating_reason",
     "notes",
     "attribution",
+    "control_family",
 ]
 
 # Defensive: findings.jsonl should already carry merged_into after the issue #60
@@ -307,7 +308,8 @@ def run_self_test() -> int:
         records = [
             {"finding_id": "AND-AA-001", "status": "confirmed", "severity_initial": "high",
              "final_severity": "high", "merged_into": None, "evidence": [{"type": "static"}],
-             "notes": "n1", "attribution": {"owner": "first-party"}},
+             "notes": "n1", "attribution": {"owner": "first-party"},
+             "control_family": "request_signing"},
             {"finding_id": "AND-AA-002", "status": "informational", "severity_initial": "medium",
              "final_severity": "medium", "merged_into": "AND-AA-001",
              "final_rating_reason": "merged into AND-AA-001 (same root cause)",
@@ -345,6 +347,7 @@ def run_self_test() -> int:
             and summary["canonicals"] == {
                 "AND-AA-001": ["AND-AA-002"], "AND-AA-003": ["AND-AA-004"]}
             and by_id["AND-AA-001"]["attribution"] == {"owner": "first-party"}
+            and by_id["AND-AA-001"]["control_family"] == "request_signing"
             and by_id["AND-AA-005"]["severity_if_real"] == "medium"
             and by_id["AND-AA-005"]["counted_in_severity_counts"] is False
             and by_id["AND-AA-003"]["cvss_band"] == "high"

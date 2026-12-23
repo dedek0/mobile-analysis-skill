@@ -57,6 +57,7 @@ This is a hardened, restructured fork of [`harshdhamaniya/mobile-security-skill`
 - **Deterministic orchestrator** — `orchestrate.py` runs the pipeline state machine, coverage ledger, atomic finding-ID allocation and the panel decision rule. [Details](#architecture).
 - **Deterministic taint pre-pass** — `taint_engine.py` combines Semgrep, FlowDroid and a Hermes/React Native path, with a TNT-01..20 coverage map (`rules/taint-coverage.json`) that surfaces automated vs manual-only classes in the report. [Details](#architecture).
 - **Deterministic manifest/plist pre-pass** — `manifest_plist_scan.py` parses decoded Android manifests, iOS Info.plist/entitlements/network-security config and emits MAN-*/PLS-* leads with source refs and coverage warnings. [Details](#architecture).
+- **Deterministic request-signing crypto pre-pass** — `request_signing_scan.py` scans Java/Kotlin `javax.crypto` call sites and key-derivation chains, always writes `findings/request-signing.jsonl` ADV-82/`request_signing` leads, and gates Android full-audit coverage. [Details](#architecture).
 - **Phase 1b preflight + framework playbooks** — stack fingerprint, REQUIRED/RECOMMENDED/N/A routing and per-stack read order. [Details](#requirements-install-before-running).
 - **Structured panel verdicts** — prosecutor/skeptic JSON aggregated by evidence primacy, not vote count. [Details](#why-the-adversarial-panel).
 - **Deterministic report pipeline** — `build_report_model.py` -> `render_report.py` -> `verify_report.py` + `check_report_parity.py`: EN/PT-BR HTML + Markdown with per-finding anchors, dashboard, filters, attribution split, divergences, coverage gaps, actionability cards, explicit exploit steps and model/parity gates. [Sample](#example-deliverable).
@@ -346,6 +347,8 @@ Preflight also detects embedded/secondary modules (AAB feature modules, secondar
 
 Decompiler failure coverage is recorded with `scripts/decompile_coverage.py <decompiled-src-dir> engagement-<slug>/`; cited classes with skipped methods get `W-DECOMPILE`, a report badge and a bounded jadx/smali fallback (issue #83).
 
+Request-signing / anti-tamper crypto coverage (issue #149) is recorded with `scripts/request_signing_scan.py <decompiled-src-dir|apk|aab|ipa> --engagement engagement-<slug>/`; it always writes `findings/request-signing.jsonl` (even when empty) plus `.md`/`.meta.json` with ADV-82 `hmac_call_site`/`key_derivation`/`cipher_call_site`/`signature_verify_site` leads, exact source refs and `control_family: "request_signing"`. Record it with `orchestrate.py phase <engagement> prepass:request-signing --by scripts/request_signing_scan.py --meta findings/request-signing.meta.json`; an Android full-audit coverage gate requires the row and a fresh meta hash. Findings share `control_family` to guide an explicit `merge` of sibling signing sites into one root cause; `dedup` never merges by that field alone.
+
 Complementary bundle pre-passes are recorded with `orchestrate.py phase <engagement> prepass:<bundle> --by scripts/<script>.py --meta <meta.json>`; `coverage-summary.json`/the report attestation show `input_mode`, counts and warnings, and `validate --coverage` flags missing or stale declared-bundle pre-passes (issue #68).
 
 Terminal findings are not locked forever: `reopen` moves one back to `under-review` (clearing `final_severity`/`final_rating_reason`) so a late skeptic or corrected premise can be re-decided, and `revise` changes `final_severity`/`final_rating_reason` with an explicit reason. Every transition (decide/shortcut/under-review/reopen/revise) is appended to `findings/history.jsonl`. `decide` stores a `panel_fingerprint` (sha256 + mtime of the prosecutor/skeptic JSON files); if any verdict file changes afterwards, `validate` fails and requires reopen + re-decision. `severity_initial` is never modified.
@@ -353,7 +356,7 @@ Terminal findings are not locked forever: `reopen` moves one back to `under-revi
 Two gates keep an engagement honest about what actually ran (issue #13):
 
 - `phase` appends to `findings/phases.jsonl`, the coverage ledger. Record each phase as it finishes (`recon-triage --by mobile-recon-triage`, `preflight --by scripts/preflight.py`, `taint-prepass --by scripts/taint_engine.py`, one `specialists --by <agent-id>` entry per REQUIRED specialist, `dynamic --by dynamic-runtime-verifier`). `decide`/`shortcut` record `panel --by orchestrator` automatically only when every finding is terminal with a valid panel (or a recorded low/info shortcut) and `next` has nothing pending; `phase panel --done` refuses otherwise. `panel-status [--json]` inventories each finding as `pending`/`valid`/`invalid`/`shortcut`/`merged`. Record `report --by orchestrator` only after `render_report.py` + `verify_report.py` pass (the `phase report --done` gate refuses a report that does not match `report-model.json`).
-- `validate --coverage` fails a `full-audit` engagement whose ledger is missing Phase 1/1b/taint-prepass, the `prepass:manifest-plist` row when `preflight.json` reports Android/iOS, any REQUIRED specialist from `preflight.json`'s routing table, the Phase 4 `panel` row, or (once report files exist) the Phase 5 `report` row — and also fails while any candidate is pending or any terminal panel is invalid. A missing `report` row is only a warning before the report is rendered. It also warns on orchestrator-authored findings, `--allow-missing` preflights and unrecorded dynamic phases. `decision_summary.py` renders the same ledger into `findings/coverage-summary.json`, which the report shows as a per-phase **coverage attestation** table (`done` / `missing` / `skipped-declined` / `degraded`), identical in both languages and checked by `check_report_parity.py`.
+- `validate --coverage` fails a `full-audit` engagement whose ledger is missing Phase 1/1b/taint-prepass, the `prepass:manifest-plist` row when `preflight.json` reports Android/iOS, the `prepass:request-signing` row for Android, any REQUIRED specialist from `preflight.json`'s routing table, the Phase 4 `panel` row, or (once report files exist) the Phase 5 `report` row — and also fails while any candidate is pending or any terminal panel is invalid. A missing `report` row is only a warning before the report is rendered. It also warns on orchestrator-authored findings, `--allow-missing` preflights and unrecorded dynamic phases. `decision_summary.py` renders the same ledger into `findings/coverage-summary.json`, which the report shows as a per-phase **coverage attestation** table (`done` / `missing` / `skipped-declined` / `degraded`), identical in both languages and checked by `check_report_parity.py`.
 
 `under-review` also auto-runs `dedup` when the ledger has no dedup entry, so the panel can never start on non-deduplicated findings.
 
@@ -489,6 +492,7 @@ mobile-analysis-skill/
 │   ├── build_report_model.py              # deterministic findings/report-model.json (counts, transcripts, flags, freshness; issue #62)
 │   ├── make_evidence.py                   # deterministic source_ref excerpt + SHA-256 manifest (issue #65)
 │   ├── decompile_coverage.py              # jadx failure rate + affected packages (issue #83)
+│   ├── request_signing_scan.py            # request-signing / anti-tamper crypto pre-pass (issue #149)
 │   ├── render_report.py                   # deterministic four-file report render from report-model.json (issue #64)
 │   ├── verify_report.py                   # verify rendered reports against report-model.json (counts, IDs, cards, CVSS; issue #66)
 │   ├── prompt_builder.py                  # absolute-path spawn prompt with assigned ID range (issue #71)
@@ -524,6 +528,7 @@ python3 scripts/render_report.py engagement-<slug>/       # four report files (E
 python3 scripts/verify_report.py engagement-<slug>/report/ --against-model engagement-<slug>/findings/report-model.json
 python3 scripts/check_report_parity.py engagement-<slug>/report/  # must print OK
 python3 scripts/decompile_coverage.py <decompiled-src-dir> engagement-<slug>/  # jadx failure-rate coverage
+python3 scripts/request_signing_scan.py <decompiled-src-dir|apk|aab|ipa> --engagement engagement-<slug>/  # ADV-82 crypto leads
 python3 scripts/cvss31.py "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"  # 9.8 (critical)
 ```
 
