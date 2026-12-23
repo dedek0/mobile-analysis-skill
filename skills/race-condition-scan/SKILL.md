@@ -135,7 +135,7 @@ Entries are hosts or `*.suffix` wildcards (wildcards match subdomains only, neve
 > concurrency/race feasibility. Platform: `<android|ios|both>`.
 >
 > You own race conditions from `advanced-attacks.md` §F, using
-> `<abs>/concurrency-race.md` (RCE-01..17) and `<abs>/finding-guide.md`. Work
+> `<abs>/concurrency-race.md` (RCE-01..21) and `<abs>/finding-guide.md`. Work
 > from the candidate pre-pass at `<path>` as leads, not verdicts.
 >
 > For each candidate, identify the **flow** (entry point → request/state write →

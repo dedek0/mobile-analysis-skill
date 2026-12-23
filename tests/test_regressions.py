@@ -32,6 +32,7 @@ SELF_TESTS = [
     SCRIPTS / "narrative_batch.py",
     SCRIPTS / "preflight.py",
     SCRIPTS / "check_report_parity.py",
+    SCRIPTS / "check_refs.py",
     SCRIPTS / "taint_engine.py",
     ROOT / "skills" / "rasp-bypass-scan" / "scripts" / "rasp_scan.py",
     ROOT / "skills" / "race-condition-scan" / "scripts" / "race_scan.py",

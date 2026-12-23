@@ -64,6 +64,11 @@ jobs:
       - name: Self-test the taint engine normalizers
         run: python3 scripts/taint_engine.py --self-test
 
+      - name: Reference/agent cross-check lint (issue #125)
+        run: |
+          python3 scripts/check_refs.py --self-test
+          python3 scripts/check_refs.py
+
       - name: Self-test the RASP-bypass candidate pre-pass (issue #19)
         run: python3 skills/rasp-bypass-scan/scripts/rasp_scan.py --self-test
 
