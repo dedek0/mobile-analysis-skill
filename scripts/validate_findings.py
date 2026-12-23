@@ -356,17 +356,91 @@ def _artifact_mentions_location(text: str, file_name: str, line: int) -> bool:
     return any(re.search(pattern, text) for pattern in patterns)
 
 
+_DECOMPILE_CACHE: dict[str, tuple[int, int, dict[str, int]]] = {}
+DOTTED_TOKEN_RE = re.compile(
+    r"(?<![A-Za-z0-9_$])([A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)+)(?![A-Za-z0-9_$])"
+)
+CLASS_FILE_RE = re.compile(r"([A-Za-z0-9_./\\$-]+)\.(?:java|kts?|smali)\b")
+NON_BLOCKING_WARNING_CODES = {"W-DECOMPILE"}
+WARNING_CODE_RE = re.compile(r"^WARN\s+([A-Z]+-[A-Z0-9-]+)\b")
+
+
+def partition_warnings(warnings: list[str]) -> tuple[list[str], list[str]]:
+    """Split warnings into blocking schema errors and non-blocking warnings."""
+    blocking: list[str] = []
+    nonblocking: list[str] = []
+    for line in warnings:
+        match = WARNING_CODE_RE.match(line)
+        code = match.group(1) if match else ""
+        if code in NON_BLOCKING_WARNING_CODES:
+            nonblocking.append(line)
+        else:
+            blocking.append(line)
+    return blocking, nonblocking
+
+
+def _iter_strings(value: object):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _iter_strings(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _iter_strings(item)
+
+
+def cited_skipped_classes(record: dict, coverage: dict) -> list[tuple[str, int]]:
+    """Return (FQN, skipped count) pairs whose class is cited by this record.
+
+    Matches exact dotted FQNs/inner-class forms and .java/.kt/.smali file stems
+    rather than bare word substrings, so one-letter obfuscated class names and
+    ordinary prose or short class names (Log/App/Url) do not collide.
+    """
+    if not isinstance(coverage, dict) or not coverage:
+        return []
+    dotted: set[str] = set()
+    stems: set[str] = set()
+    for text in _iter_strings(record):
+        dotted.update(DOTTED_TOKEN_RE.findall(text))
+        for match in CLASS_FILE_RE.finditer(text):
+            path = match.group(1).replace("\\", "/")
+            stems.add(path.rsplit("/", 1)[-1])
+    affected: list[tuple[str, int]] = []
+    for fqn, skipped in sorted(coverage.items(), key=lambda item: str(item[0])):
+        fqn = str(fqn)
+        try:
+            count = int(skipped)
+        except (TypeError, ValueError):
+            continue
+        simple = fqn.rsplit(".", 1)[-1]
+        outer = simple.split("$", 1)[0]
+        fqn_match = any(token == fqn or token.startswith(fqn + "$") for token in dotted)
+        stem_match = simple in stems or ("$" in simple and outer in stems)
+        if fqn_match or stem_match:
+            affected.append((fqn, count))
+    return affected
+
+
 def load_decompile_coverage(engagement_root: Path) -> dict[str, int]:
     path = engagement_root / "findings" / "decompile-coverage.json"
-    if not path.exists():
+    try:
+        stat = path.stat()
+    except OSError:
         return {}
+    key = str(path)
+    cached = _DECOMPILE_CACHE.get(key)
+    if cached and cached[0] == stat.st_mtime_ns and cached[1] == stat.st_size:
+        return cached[2]
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return {}
     if not isinstance(data, dict) or not isinstance(data.get("skipped_by_class"), dict):
         return {}
-    return {str(k): int(v) for k, v in data["skipped_by_class"].items()}
+    parsed = {str(k): int(v) for k, v in data["skipped_by_class"].items()}
+    _DECOMPILE_CACHE[key] = (stat.st_mtime_ns, stat.st_size, parsed)
+    return parsed
 
 
 def validate_record(
@@ -526,17 +600,13 @@ def validate_record(
 
     # Issue #83: warn when a finding cites a class whose methods jadx skipped.
     coverage = load_decompile_coverage(engagement_root)
-    if coverage:
-        serialized = json.dumps(record, ensure_ascii=False)
-        for fqn, skipped in sorted(coverage.items()):
-            simple = fqn.rsplit(".", 1)[-1]
-            if fqn in serialized or re.search(rf"\b{re.escape(simple)}\b", serialized):
-                report.warn(
-                    where, "W-DECOMPILE",
-                    f"cited class `{fqn}` has {skipped} skipped method(s) in "
-                    "findings/decompile-coverage.json (part of the cited path was not "
-                    "decompiled); run the bounded smali/jadx fallback from target-profile.md",
-                )
+    for fqn, skipped in cited_skipped_classes(record, coverage):
+        report.warn(
+            where, "W-DECOMPILE",
+            f"cited class `{fqn}` has {skipped} skipped method(s) in "
+            "findings/decompile-coverage.json (part of the cited path was not "
+            "decompiled); run the bounded smali/jadx fallback from target-profile.md",
+        )
 
     if status == "confirmed":
         transcript = engagement_root / "exploitation" / f"{finding_id}.md"
@@ -1067,6 +1137,28 @@ def run_self_test() -> int:
         validate_record(record, "decompile", engagement, known_refs | {"CUSTOM"}, report)
         ok = any("W-DECOMPILE" in w and "PayActivity" in w for w in report.warnings)
         print(f"self-test [{'ok' if ok else 'FAIL'}] finding citing skipped class gets W-DECOMPILE warning")
+        if not ok:
+            failures += 1
+
+        # Issue #145: obfuscated one-letter classes and prose words must not collide.
+        coverage = {
+            "com.obf.a": 1, "com.obf.b": 1, "com.obf.e": 1, "com.obf.f": 1, "com.obf.R": 1,
+        }
+        clean = {
+            "component": "com.example.net.ApiClient",
+            "notes": "a note mentioning a single letter",
+            "evidence": [{"type": "static", "detail": ".../ApiClient.java:42"}],
+        }
+        cited = {
+            "component": "com.obf.a",
+            "evidence": [{"type": "static", "detail": ".../com/obf/a.java:L10"}],
+        }
+        clean_matches = cited_skipped_classes(clean, coverage)
+        cited_matches = cited_skipped_classes(cited, coverage)
+        ok = (clean_matches == [] and cited_matches == [("com.obf.a", 1)]
+              and partition_warnings(["WARN W-DECOMPILE [x] msg"])[0] == []
+              and partition_warnings(["WARN E-FIELD [x] msg"])[1] == [])
+        print(f"self-test [{'ok' if ok else 'FAIL'}] decompile class matching uses exact FQN/path stems and warning partition")
         if not ok:
             failures += 1
 

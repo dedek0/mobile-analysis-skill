@@ -175,5 +175,83 @@ class ReportPipelineRegression(unittest.TestCase):
             self.assertIn("declared status count", verify.stdout)
 
 
+class DecompileCoverageRegression(unittest.TestCase):
+    def _record(self, fid: str, component: str, detail: str, notes: str = "") -> dict:
+        return {
+            "finding_id": fid, "title": "cited class", "agent": "taint-flow-analyst",
+            "platform": "android", "ref_ids": ["MAN-01"], "masvs": [],
+            "cwe": "CWE-200",
+            "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+            "category": "content", "component": component, "attacker_model": "remote",
+            "evidence": [{"type": "static", "detail": detail}],
+            "severity_initial": "medium", "confidence_initial": "static-only",
+            "status": "candidate", "final_severity": None, "notes": notes,
+        }
+
+    def test_collect_warns_nonblocking_decompile_and_keeps_records(self) -> None:
+        sys.path.insert(0, str(SCRIPTS))
+        import build_report_model
+        with tempfile.TemporaryDirectory() as tmp:
+            eng = Path(tmp) / "engagement-decompile"
+            (eng / "findings" / "by-agent").mkdir(parents=True)
+            (eng / "scope.md").write_text(
+                "# Scope\n- Target: com.example.app\n- Authorization: own-app\n"
+                "- Coverage: full-audit\n- Dynamic testing: none\n", encoding="utf-8")
+            (eng / "findings" / "decompile-coverage.json").write_text(json.dumps({
+                "total_methods": 5, "skipped_methods": 5,
+                "skipped_by_class": {
+                    "com.obf.a": 1, "com.obf.b": 1, "com.obf.e": 1,
+                    "com.obf.f": 1, "com.obf.R": 1,
+                },
+            }), encoding="utf-8")
+            records = [
+                self._record("AND-DCP-001", "com.example.net.ApiClient",
+                             ".../ApiClient.java:42", notes="a note with a"),
+                self._record("AND-DCP-002", "com.obf.a",
+                             ".../com/obf/a.java:L10", notes="actually cited"),
+            ]
+            (eng / "findings" / "by-agent" / "taint-flow-analyst.jsonl").write_text(
+                "\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
+            result = run_script(SCRIPTS / "orchestrate.py", "collect", str(eng))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("W-DECOMPILE", result.stderr)
+            self.assertIn("com.obf.a", result.stderr)
+            collected = [
+                json.loads(line)
+                for line in (eng / "findings" / "findings.jsonl").read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
+            self.assertEqual(sorted(r["finding_id"] for r in collected),
+                             ["AND-DCP-001", "AND-DCP-002"])
+            coverage = {"skipped_by_class": {
+                "com.obf.a": 1, "com.obf.b": 1, "com.obf.e": 1, "com.obf.f": 1, "com.obf.R": 1,
+            }}
+            self.assertIsNone(build_report_model.decompiler_badge_for({
+                "component": "com.example.net.ApiClient", "notes": "a note with a",
+                "locations": [{"file": ".../ApiClient.java:42"}],
+            }, coverage))
+            badge = build_report_model.decompiler_badge_for({
+                "component": "com.obf.a",
+                "locations": [{"file": ".../com/obf/a.java:L10"}],
+            }, coverage)
+            self.assertIn("com.obf.a (1 skipped)", badge or "")
+
+    def test_collect_still_blocks_schema_errors(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            eng = Path(tmp) / "engagement-schema"
+            (eng / "findings" / "by-agent").mkdir(parents=True)
+            (eng / "scope.md").write_text(
+                "# Scope\n- Target: com.example.app\n- Authorization: own-app\n"
+                "- Coverage: full-audit\n- Dynamic testing: none\n", encoding="utf-8")
+            bad = self._record("AND-DCP-003", "ApiClient", ".../ApiClient.java:42")
+            del bad["title"]
+            (eng / "findings" / "by-agent" / "taint-flow-analyst.jsonl").write_text(
+                json.dumps(bad) + "\n", encoding="utf-8")
+            result = run_script(SCRIPTS / "orchestrate.py", "collect", str(eng))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("E-FIELD", result.stderr)
+            self.assertFalse((eng / "findings" / "findings.jsonl").exists())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
