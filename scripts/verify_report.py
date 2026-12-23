@@ -88,6 +88,43 @@ def parse_series_counts(text: str, labels: dict, enums: dict, lang: str) -> dict
     }
 
 
+def parse_html_badge_counts(text: str) -> dict[str, dict[str, int]]:
+    """Read machine-readable status/severity badges emitted by render_report."""
+    out = {"status": {}, "severity": {}}
+    status_re = re.compile(
+        r'data-fact="status-count"[^>]*data-status="([^"]+)"[^>]*data-count="(\d+)"'
+    )
+    severity_re = re.compile(
+        r'data-fact="severity-count"[^>]*data-severity="([^"]+)"[^>]*data-count="(\d+)"'
+    )
+    for value, count in status_re.findall(text):
+        out["status"][value] = int(count)
+    for value, count in severity_re.findall(text):
+        out["severity"][value] = int(count)
+    return out
+
+
+def html_structure_problems(text: str, lang: str) -> list[str]:
+    """Check offline/no-JS invariants and full fragment-link resolution."""
+    problems: list[str] = []
+    ids = set(re.findall(r'\bid="([^"]+)"', text))
+    for fragment in re.findall(r'href="#([^"]*)"', text):
+        if fragment and fragment not in ids:
+            problems.append(f"MISMATCH html ({lang}): link href=\"#{fragment}\" resolves to no id")
+    if re.search(r"<script\b[^>]*\bsrc\s*=", text, re.IGNORECASE):
+        problems.append(f"MISMATCH html ({lang}): external script element is not allowed")
+    if re.search(r"<link\b[^>]*\bhref\s*=", text, re.IGNORECASE):
+        problems.append(f"MISMATCH html ({lang}): external link element is not allowed")
+    if re.search(r"@import\b", text, re.IGNORECASE):
+        problems.append(f"MISMATCH html ({lang}): CSS @import is not allowed")
+    for tag in re.findall(r'<div\b[^>]*class="[^"]*\btab-panel\b[^"]*"[^>]*>', text):
+        if re.search(r"\bhidden\b", tag) or re.search(r"display\s*:\s*none", tag):
+            problems.append(
+                f"MISMATCH html ({lang}): tab panel must be visible in the base no-JS markup"
+            )
+    return problems
+
+
 def parse_md_summary_ids(text: str) -> list[str]:
     ids: list[str] = []
     for line in text.splitlines():
@@ -148,6 +185,19 @@ def verify(report_dir: Path, model_path: Path) -> list[str]:
 
             if ext == "html":
                 raw = load_html(text)
+                problems.extend(html_structure_problems(text, lang))
+                badge_counts = parse_html_badge_counts(text)
+                for series, expected in (("severity", model_sev), ("status", model_status)):
+                    for value, expected_count in expected.items():
+                        got = badge_counts[series].get(value)
+                        if got is None:
+                            problems.append(
+                                f"MISMATCH html ({lang}): missing declared {series} count badge "
+                                f"for {value!r}")
+                        elif got != expected_count:
+                            problems.append(
+                                f"MISMATCH html ({lang}): declared {series} count badge for {value!r} "
+                                f"is {got}, model says {expected_count}")
                 row_ids = [row["id"] for row in raw["findings"]]
                 if len(row_ids) != len(set(row_ids)):
                     problems.append(f"MISMATCH html ({lang}): duplicate summary row ID(s)")
@@ -170,9 +220,12 @@ def verify(report_dir: Path, model_path: Path) -> list[str]:
                         if count != 1:
                             problems.append(
                                 f"MISMATCH html ({lang}): {fid} ({status}) has {count} card anchor(s), expected 1")
-                        elif not re.search(rf'<details[^>]*id="f-{re.escape(fid)}"', text):
+                        elif not re.search(rf'<details[^>]*\bid="f-{re.escape(fid)}"[^>]*>', text):
                             problems.append(
                                 f"MISMATCH html ({lang}): {fid} anchor is not a finding card")
+                        elif not re.search(rf'<details[^>]*\bid="f-{re.escape(fid)}"[^>]*\bopen\b', text):
+                            problems.append(
+                                f"MISMATCH html ({lang}): {fid} finding card is not open in the base markup")
                     elif status == "false-positive":
                         if count != 0:
                             problems.append(

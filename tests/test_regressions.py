@@ -155,6 +155,40 @@ class ReportPipelineRegression(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("OK", result.stdout)
 
+    def test_tabbed_navigation_no_js_baseline(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            eng = self.make_engagement(Path(tmp))
+            run_script(SCRIPTS / "decision_summary.py", str(eng))
+            self.assertEqual(run_script(SCRIPTS / "build_report_model.py", str(eng)).returncode, 0)
+            self.assertEqual(run_script(SCRIPTS / "render_report.py", str(eng)).returncode, 0)
+            for lang in ("en", "pt-BR"):
+                html = (eng / "report" / f"final-report.{lang}.html").read_text(encoding="utf-8")
+                self.assertIn('class="tabs"', html)
+                self.assertIn('id="tab-home"', html)
+                for sev in ("critical", "high", "medium", "low", "info"):
+                    panel_id = f"tab-sev-{sev}"
+                    self.assertIn(f'id="{panel_id}"', html)
+                    self.assertIn(f'href="#{panel_id}"', html)
+                self.assertNotRegex(html, r'<script[^>]+\bsrc=')
+                self.assertNotRegex(html, r"<link[^>]+\bhref=")
+                self.assertNotRegex(html, r'<div[^>]*class="tab-panel[^"]*"[^>]*\bhidden\b')
+                self.assertIn("hashchange", html)
+                self.assertIn("beforeprint", html)
+                high_panel = html.split('id="tab-sev-high"', 1)[1].split('data-tab-panel="sev-medium"', 1)[0]
+                self.assertIn('id="f-AND-REG-001"', high_panel)
+                self.assertRegex(
+                    high_panel,
+                    r'<details[^>]*id="f-AND-REG-001"[^>]*\bopen\b',
+                )
+            parity = run_script(SCRIPTS / "check_report_parity.py", str(eng / "report"))
+            self.assertEqual(parity.returncode, 0, parity.stdout + parity.stderr)
+            verify = run_script(SCRIPTS / "verify_report.py", str(eng / "report"),
+                                "--against-model", str(eng / "findings" / "report-model.json"))
+            self.assertEqual(verify.returncode, 0, verify.stdout + verify.stderr)
+            gate = run_script(SCRIPTS / "orchestrate.py",
+                              "phase", str(eng), "report", "--done", "--by", "orchestrator")
+            self.assertEqual(gate.returncode, 0, gate.stdout + gate.stderr)
+
     def test_verify_catches_identical_wrong_count_that_parity_misses(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             eng = self.make_engagement(Path(tmp))
