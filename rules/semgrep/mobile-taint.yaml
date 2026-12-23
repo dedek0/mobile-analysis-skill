@@ -14,7 +14,8 @@
 # deliberately taint rules (real dataflow), not pattern matches, so a hit means
 # Semgrep found a path from the source expression to the sink argument — which
 # is exactly the "candidate" the taint-flow-analyst then verifies (sanitizer,
-# reachability, attacker model).
+# reachability, attacker model). Coverage per TNT class (including classes
+# that remain manual-only) lives in rules/taint-coverage.json.
 #
 # Scope note: Semgrep taint is largely intraprocedural — it finds flows where the
 # source and sink live in the same function or direct call scope. Interprocedural,
@@ -111,7 +112,220 @@ rules:
       - pattern: $CTX.startActivity($X, ...)
       - pattern: $CTX.sendBroadcast($X)
 
-  # --- iOS: URL handler / pasteboard ----------------------------------------
+  # --- Android: reflection, JS bridge, crypto, parsers, redirects, IPC ------
+
+  - id: android.taint.network-to-deserialization
+    mode: taint
+    severity: ERROR
+    languages: [java, kotlin]
+    message: Network/push payload reaches reflection or unsafe deserialization.
+    metadata:
+      ref_id: TNT-04
+      category: taint
+      platform: android
+    pattern-sources:
+      - pattern: (Response $R).body().string()
+      - pattern: (Bundle $B).getString(...)
+      - pattern: (JSONObject $J).getString(...)
+      - pattern: (InputStream $S).read(...)
+    pattern-sinks:
+      - pattern: Class.forName($X)
+      - pattern: new DexClassLoader($X, ...)
+      - pattern: (ObjectInputStream $O).readObject()
+      - pattern: (ObjectMapper $M).readValue($X, ...)
+
+  - id: android.taint.jsbridge-to-exec
+    mode: taint
+    severity: ERROR
+    languages: [java, kotlin]
+    message: JS bridge argument reaches exec/file/SQL/Intent sinks without origin gating.
+    metadata:
+      ref_id: TNT-06
+      category: taint
+      platform: android
+    pattern-sources:
+      - pattern: |
+          @android.webkit.JavascriptInterface
+          public void $M(..., String $X, ...) {
+            ...
+          }
+      - pattern: $W.evaluateJavascript($X, ...)
+    pattern-sinks:
+      - pattern: Runtime.getRuntime().exec($X)
+      - pattern: new File($X)
+      - pattern: $DB.rawQuery($X, ...)
+      - pattern: $CTX.startActivity($X)
+
+  - id: android.taint.secret-to-log
+    mode: taint
+    severity: WARNING
+    languages: [java, kotlin]
+    message: Password/token/key material reaches a log, clipboard or analytics leak sink.
+    metadata:
+      ref_id: TNT-08
+      category: taint
+      platform: android
+    pattern-sources:
+      - pattern: (EditText $E).getText()
+      - pattern: (TextView $V).getText()
+      - pattern: (KeyStore $K).getKey(...)
+      - pattern: (SharedPreferences $P).getString(...)
+    pattern-sinks:
+      - pattern: android.util.Log.d($T, $X)
+      - pattern: android.util.Log.e($T, $X)
+      - pattern: android.util.Log.i($T, $X)
+      - pattern: System.out.println($X)
+      - pattern: (ClipboardManager $C).setPrimaryClip($X)
+
+  - id: android.taint.pii-to-network
+    mode: taint
+    severity: WARNING
+    languages: [java, kotlin]
+    message: PII source (location/contacts/identifiers) reaches a third-party/network sink.
+    metadata:
+      ref_id: TNT-09
+      category: taint
+      platform: android
+    pattern-sources:
+      - pattern: (Location $L).getLatitude()
+      - pattern: (Location $L).getLongitude()
+      - pattern: Settings.Secure.getString($CR, ...)
+      - pattern: (ContentResolver $C).query(...)
+    pattern-sinks:
+      - pattern: $OUT.write($X)
+      - pattern: $REQ.addHeader($H, $X)
+      - pattern: (HttpURLConnection $C).setRequestProperty($H, $X)
+
+  - id: android.taint.input-to-format
+    mode: taint
+    severity: WARNING
+    languages: [java, kotlin]
+    message: Input controls a format string (String.format/Log format). 
+    metadata:
+      ref_id: TNT-10
+      category: taint
+      platform: android
+    pattern-sources:
+      - pattern: (Intent $I).getStringExtra(...)
+      - pattern: (Intent $I).getDataString()
+    pattern-sinks:
+      - pattern: String.format($X, ...)
+      - pattern: (String $S).format($X, ...)
+      - pattern: android.util.Log.d($X, ...)
+
+  - id: android.taint.input-to-crypto
+    mode: taint
+    severity: ERROR
+    languages: [java, kotlin]
+    message: Attacker-controlled input is used as a crypto key/IV/algorithm parameter.
+    metadata:
+      ref_id: TNT-11
+      category: taint
+      platform: android
+    pattern-sources:
+      - pattern: (Intent $I).getStringExtra(...)
+      - pattern: (Intent $I).getDataString()
+      - pattern: (Bundle $B).getString(...)
+    pattern-sinks:
+      - pattern: new SecretKeySpec($X, ...)
+      - pattern: new IvParameterSpec($X)
+      - pattern: (Cipher $C).init($MODE, $X, ...)
+      - pattern: (Mac $M).init($X)
+
+  - id: android.taint.input-to-parser
+    mode: taint
+    severity: ERROR
+    languages: [java, kotlin]
+    message: Untrusted input reaches an XML/JSON/YAML parser with unsafe configuration.
+    metadata:
+      ref_id: TNT-12
+      category: taint
+      platform: android
+    pattern-sources:
+      - pattern: (Intent $I).getStringExtra(...)
+      - pattern: (Intent $I).getDataString()
+      - pattern: (Response $R).body().string()
+    pattern-sinks:
+      - pattern: $DB.parse($X)
+      - pattern: $DB.parse($X, ...)
+      - pattern: (XMLReader $R).read($X)
+      - pattern: (XmlPullParser $P).setInput($X)
+      - pattern: (ObjectMapper $M).readValue($X, ...)
+
+  - id: android.taint.redirect-to-network
+    mode: taint
+    severity: WARNING
+    languages: [java, kotlin]
+    message: A server redirect/Location or URL parameter drives a follow-up request host without re-validation.
+    metadata:
+      ref_id: TNT-14
+      category: taint
+      platform: android
+    pattern-sources:
+      - pattern: (HttpURLConnection $C).getHeaderField("Location")
+      - pattern: (Intent $I).getDataString()
+      - pattern: (Uri $U).getQueryParameter(...)
+    pattern-sinks:
+      - pattern: new URL($X)
+      - pattern: (OkHttpClient $C).newCall($X)
+      - pattern: (HttpURLConnection $C).setRequestProperty($H, $X)
+
+  - id: android.taint.secret-to-pendingintent
+    mode: taint
+    severity: WARNING
+    languages: [java, kotlin]
+    message: Secret/input data is placed into a PendingIntent/Intent handed to another app.
+    metadata:
+      ref_id: TNT-15
+      category: taint
+      platform: android
+    pattern-sources:
+      - pattern: (Intent $I).getStringExtra(...)
+      - pattern: (SharedPreferences $P).getString(...)
+      - pattern: (TextView $V).getText()
+    pattern-sinks:
+      - pattern: PendingIntent.getActivity($CTX, $REQ, $X, ...)
+      - pattern: PendingIntent.getService($CTX, $REQ, $X, ...)
+      - pattern: PendingIntent.getBroadcast($CTX, $REQ, $X, ...)
+      - pattern: $CTX.sendBroadcast($X)
+
+  - id: android.taint.ime-to-trust-sink
+    mode: taint
+    severity: WARNING
+    languages: [java, kotlin]
+    message: IME/autofill/accessibility text is used in a sensitive trust or UI sink.
+    metadata:
+      ref_id: TNT-16
+      category: taint
+      platform: android
+    pattern-sources:
+      - pattern: (InputConnection $I).getTextBeforeCursor(...)
+      - pattern: (AccessibilityNodeInfo $N).getText()
+      - pattern: (AccessibilityNodeInfo $N).getContentDescription()
+    pattern-sinks:
+      - pattern: (EditText $E).setText($X)
+      - pattern: (TextView $V).setText($X)
+      - pattern: $CTX.startActivity($X)
+
+  - id: android.taint.activity-result-to-sink
+    mode: taint
+    severity: WARNING
+    languages: [java, kotlin]
+    message: Data returned by another app (activity result/callback) reaches a sensitive sink.
+    metadata:
+      ref_id: TNT-17
+      category: taint
+      platform: android
+    pattern-sources:
+      - pattern: (Intent $I).getStringExtra(...)
+      - pattern: (Intent $I).getData()
+      - pattern: (Intent $I).getDataString()
+    pattern-sinks:
+      - pattern: (WebView $W).loadUrl($X)
+      - pattern: $CTX.startActivity($X)
+      - pattern: (TextView $V).setText($X)
+
+  # --- iOS: URL handler / pasteboard / Swift sources -------------------------
 
   - id: ios.taint.url-to-wkwebview
     mode: taint
@@ -145,7 +359,107 @@ rules:
     pattern-sinks:
       - pattern: $S.load($X)
 
-  # --- React Native / Cordova -------------------------------------------------
+  - id: ios.taint.url-to-openurl
+    mode: taint
+    severity: WARNING
+    languages: [swift]
+    message: URL-handler input is re-opened via UIApplication.open without target validation.
+    metadata:
+      ref_id: TNT-02
+      category: taint
+      platform: ios
+    pattern-sources:
+      - pattern: url
+      - pattern: 'URL(string: $X)'
+    pattern-sinks:
+      - pattern: UIApplication.shared.open($X, ...)
+
+  - id: ios.taint.url-to-deserialization
+    mode: taint
+    severity: ERROR
+    languages: [swift]
+    message: Network/URL input reaches reflective class loading or NSKeyedUnarchiver.
+    metadata:
+      ref_id: TNT-04
+      category: taint
+      platform: ios
+    pattern-sources:
+      - pattern: $REQ.url
+      - pattern: 'URL(string: $X)'
+    pattern-sinks:
+      - pattern: NSClassFromString($X)
+      - pattern: 'NSKeyedUnarchiver.unarchiveObject(with: $X)'
+      - pattern: try NSKeyedUnarchiver.unarchiveTopLevelObjectWithData($X)
+
+  - id: ios.taint.secret-to-log
+    mode: taint
+    severity: WARNING
+    languages: [swift]
+    message: Password/token/Keychain value reaches NSLog, print or pasteboard.
+    metadata:
+      ref_id: TNT-08
+      category: taint
+      platform: ios
+    pattern-sources:
+      - pattern: $TF.text
+      - pattern: $KEYCHAIN.query
+      - pattern: UIPasteboard.general.string
+    pattern-sinks:
+      - pattern: NSLog($X)
+      - pattern: print($X)
+      - pattern: UIPasteboard.general.string = $X
+
+  - id: ios.taint.pii-to-network
+    mode: taint
+    severity: WARNING
+    languages: [swift]
+    message: PII (location/contacts/identifier) reaches a network request without minimization.
+    metadata:
+      ref_id: TNT-09
+      category: taint
+      platform: ios
+    pattern-sources:
+      - pattern: $LOCATION.coordinate
+      - pattern: $CONTACTS.unifiedContacts(...)
+      - pattern: UIDevice.current.identifierForVendor
+    pattern-sinks:
+      - pattern: 'URLSession.shared.dataTask(with: $X, ...)'
+      - pattern: $REQUEST.httpBody = $X
+
+  - id: ios.taint.input-to-format
+    mode: taint
+    severity: WARNING
+    languages: [swift]
+    message: Input controls a format string in NSLog/String(format:)/NSString(format:).
+    metadata:
+      ref_id: TNT-10
+      category: taint
+      platform: ios
+    pattern-sources:
+      - pattern: url
+      - pattern: $REQ.url
+    pattern-sinks:
+      - pattern: NSLog($X, ...)
+      - pattern: 'String(format: $X, ...)'
+      - pattern: 'NSString(format: $X, ...)'
+
+  - id: ios.taint.url-to-useractivity
+    mode: taint
+    severity: WARNING
+    languages: [swift]
+    message: URL/input is placed into NSUserActivity/Handoff state carrying secrets.
+    metadata:
+      ref_id: TNT-15
+      category: taint
+      platform: ios
+    pattern-sources:
+      - pattern: url
+      - pattern: $TF.text
+    pattern-sinks:
+      - pattern: 'NSUserActivity(activityType: $X)'
+      - pattern: $ACTIVITY.webpageURL = $X
+
+  # --- React Native / Cordova / Hermes (JS/TS) -------------------------------
 
   - id: js.taint.linking-to-eval
     mode: taint
@@ -162,3 +476,130 @@ rules:
     pattern-sinks:
       - pattern: eval($X)
       - pattern: new Function($X)
+
+  - id: js.taint.bridge-to-sink
+    mode: taint
+    severity: ERROR
+    languages: [javascript, typescript]
+    message: Native/WebView bridge payload reaches eval, fetch, storage or file sinks.
+    metadata:
+      ref_id: TNT-06
+      category: taint
+      platform: android
+    pattern-sources:
+      - pattern: $E.nativeEvent.data
+      - pattern: window.ReactNativeWebView.postMessage($X)
+      - pattern: NativeModules.$M.$F(...)
+    pattern-sinks:
+      - pattern: eval($X)
+      - pattern: new Function($X)
+      - pattern: fetch($X, ...)
+      - pattern: AsyncStorage.setItem($K, $X)
+      - pattern: fs.writeFile($P, $X, ...)
+
+  - id: js.taint.secret-to-log
+    mode: taint
+    severity: WARNING
+    languages: [javascript, typescript]
+    message: Stored token/secret reaches console/crash reporting.
+    metadata:
+      ref_id: TNT-08
+      category: taint
+      platform: android
+    pattern-sources:
+      - pattern: AsyncStorage.getItem($K)
+      - pattern: localStorage.getItem($K)
+    pattern-sinks:
+      - pattern: console.log($X, ...)
+      - pattern: console.error($X, ...)
+      - pattern: console.warn($X, ...)
+
+  - id: js.taint.pii-to-network
+    mode: taint
+    severity: WARNING
+    languages: [javascript, typescript]
+    message: PII from device/location/storage reaches a network request.
+    metadata:
+      ref_id: TNT-09
+      category: taint
+      platform: android
+    pattern-sources:
+      - pattern: navigator.geolocation.getCurrentPosition($X)
+      - pattern: Contacts.getAll()
+      - pattern: AsyncStorage.getItem($K)
+    pattern-sinks:
+      - pattern: 'fetch($U, {..., body: $X, ...})'
+      - pattern: axios.post($U, $X, ...)
+      - pattern: XMLHttpRequest.send($X)
+
+  - id: js.taint.input-to-deserialization
+    mode: taint
+    severity: ERROR
+    languages: [javascript, typescript]
+    message: Deep-link/network input reaches an unsafe deserializer.
+    metadata:
+      ref_id: TNT-12
+      category: taint
+      platform: android
+    pattern-sources:
+      - pattern: Linking.getInitialURL()
+      - pattern: $E.nativeEvent.data
+    pattern-sinks:
+      - pattern: yaml.load($X)
+      - pattern: serialize.unserialize($X)
+      - pattern: JSON.parse($X)
+
+  - id: js.taint.deeplink-to-token
+    mode: taint
+    severity: WARNING
+    languages: [javascript, typescript]
+    message: Deep-link/redirect URL reaches a request that can attach auth headers to another host.
+    metadata:
+      ref_id: TNT-14
+      category: taint
+      platform: android
+    pattern-sources:
+      - pattern: Linking.getInitialURL()
+      - pattern: $RESPONSE.headers.get("location")
+      - pattern: URLSearchParams.get($K)
+    pattern-sinks:
+      - pattern: fetch($X, ...)
+      - pattern: axios.get($X, ...)
+      - pattern: window.location = $X
+
+  - id: js.taint.channel-to-sink
+    mode: taint
+    severity: ERROR
+    languages: [javascript, typescript]
+    message: Cross-language platform-channel/postMessage payload reaches a dangerous sink.
+    metadata:
+      ref_id: TNT-20
+      category: taint
+      platform: android
+    pattern-sources:
+      - pattern: $E.data
+      - pattern: window.addEventListener("message", $H)
+      - pattern: NativeModules.$M.$F(...)
+    pattern-sinks:
+      - pattern: eval($X)
+      - pattern: new Function($X)
+      - pattern: fetch($X, ...)
+      - pattern: $EL.innerHTML = $X
+
+  - id: js.taint.clipboard-to-sink
+    mode: taint
+    severity: WARNING
+    languages: [javascript, typescript]
+    message: Clipboard content flows into a processing sink without validation.
+    metadata:
+      ref_id: TNT-07
+      category: taint
+      platform: android
+    pattern-sources:
+      - pattern: navigator.clipboard.readText()
+      - pattern: Clipboard.getString()
+    pattern-sinks:
+      - pattern: eval($X)
+      - pattern: new Function($X)
+      - pattern: fetch($X, ...)
+      - pattern: $EL.innerHTML = $X

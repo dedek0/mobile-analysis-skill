@@ -38,8 +38,12 @@ python3 scripts/taint_engine.py scan <decompiled-src-dir> engagement-<slug>/ \
 
 ## Notes / limitations
 
-- `SourcesAndSinks.txt` in this directory is a minimal starting set. Extend it
-  per target — FlowDroid is only as complete as its source/sink definitions.
+- `SourcesAndSinks.txt` in this directory is a curated starter set (intent,
+  provider, broadcast/service, WebView, clipboard, NFC/BLE/USB and storage
+  sources; SQL/file/reflection/deserialization/crypto/IPC/PendingIntent/leak
+  sinks). Extend it per target — FlowDroid is only as complete as its
+  source/sink definitions. `rules/taint-coverage.json` records which TNT
+  classes have FlowDroid partial coverage and which remain manual-only.
 - FlowDroid struggles with obfuscated code, reflection, and native (`.so`) flows;
   for those, fall back to the `taint-flow-analyst` reading the decompiled output.
 - The CLI output format varies between FlowDroid versions; the engine's parser is

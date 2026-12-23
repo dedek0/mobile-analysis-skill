@@ -41,34 +41,83 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SEMGREP_RULES = REPO_ROOT / "rules" / "semgrep" / "mobile-taint.yaml"
 FLOWDROID_SS = REPO_ROOT / "rules" / "flowdroid" / "SourcesAndSinks.txt"
+COVERAGE_MAP = REPO_ROOT / "rules" / "taint-coverage.json"
+TAINT_REFERENCE = REPO_ROOT / "skills" / "mobile-analysis-skill" / "references" / "taint-analysis.md"
 
 try:
     import yaml
 except ImportError:  # pragma: no cover
     yaml = None
 
-# Fallback mapping rule_id -> metadata, used when PyYAML is unavailable.
-# Keep in sync with rules/semgrep/mobile-taint.yaml.
-RULE_META_FALLBACK = {
-    "android.taint.intent-to-webview": {"ref_id": "TNT-01", "platform": "android"},
-    "android.taint.intent-to-exec": {"ref_id": "TNT-01", "platform": "android"},
-    "android.taint.intent-to-sql": {"ref_id": "TNT-03", "platform": "android"},
-    "android.taint.intent-to-file": {"ref_id": "TNT-05", "platform": "android"},
-    "android.taint.intent-redispatch": {"ref_id": "TNT-02", "platform": "android"},
-    "ios.taint.url-to-wkwebview": {"ref_id": "TNT-01", "platform": "ios"},
-    "ios.taint.pasteboard-to-sink": {"ref_id": "TNT-07", "platform": "ios"},
-    "js.taint.linking-to-eval": {"ref_id": "TNT-01", "platform": "android"},
-}
+def parse_rule_meta_text(text: str) -> dict[str, dict]:
+    """Stdlib regex extractor for rule id -> {ref_id, platform} from the YAML.
+
+    The file's indentation is regular; this fallback keeps CI (which does not
+    install PyYAML) able to read rule metadata without an external dependency.
+    """
+    rules: dict[str, dict] = {}
+    current: str | None = None
+    in_rules = False
+    for line in text.splitlines():
+        if line.startswith("rules:"):
+            in_rules = True
+            continue
+        if not in_rules:
+            continue
+        match = re.match(r"^\s*-\s+id:\s*([A-Za-z0-9_.-]+)\s*$", line)
+        if match:
+            current = match.group(1)
+            rules[current] = {"ref_id": None, "platform": None}
+            continue
+        if current:
+            match = re.match(r"^\s+ref_id:\s*([A-Za-z0-9_-]+)\s*$", line)
+            if match:
+                rules[current]["ref_id"] = match.group(1)
+            match = re.match(r"^\s+platform:\s*([A-Za-z0-9_-]+)\s*$", line)
+            if match:
+                rules[current]["platform"] = match.group(1)
+    return rules
+
+
+RULE_META_FALLBACK = (
+    parse_rule_meta_text(SEMGREP_RULES.read_text(encoding="utf-8"))
+    if SEMGREP_RULES.exists() else {}
+)
 
 # Sink substrings -> taint-analysis.md ref id, for FlowDroid signature mapping.
 FLOWDROID_SINK_REFS = [
     ("loadUrl", "TNT-01"),
     ("loadData", "TNT-01"),
+    ("evaluateJavascript", "TNT-01"),
+    ("exec(", "TNT-01"),
+    ("ProcessBuilder", "TNT-01"),
+    ("startActivity", "TNT-02"),
+    ("sendBroadcast", "TNT-02"),
+    ("PendingIntent", "TNT-15"),
     ("rawQuery", "TNT-03"),
     ("execSQL", "TNT-03"),
-    ("exec(", "TNT-01"),
+    (" forName(", "TNT-04"),
+    ("DexClassLoader", "TNT-04"),
+    ("ObjectInputStream", "TNT-04"),
+    ("readObject", "TNT-04"),
     ("File: void <init>", "TNT-05"),
-    ("startActivity", "TNT-02"),
+    ("FileOutputStream", "TNT-05"),
+    ("SecretKeySpec", "TNT-11"),
+    ("IvParameterSpec", "TNT-11"),
+    ("Cipher: void init", "TNT-11"),
+    ("Mac: void init", "TNT-11"),
+    ("DocumentBuilder", "TNT-12"),
+    ("XmlPullParser", "TNT-12"),
+    ("XMLReader", "TNT-12"),
+    ("ObjectMapper", "TNT-12"),
+    ("Yaml", "TNT-12"),
+    ("newCall", "TNT-14"),
+    ("URL: void <init>", "TNT-14"),
+    ("android.util.Log", "TNT-08"),
+    ("PrintStream", "TNT-08"),
+    ("setPrimaryClip", "TNT-08"),
+    ("HttpURLConnection", "TNT-09"),
+    ("OutputStream: void write", "TNT-09"),
 ]
 
 # Hermes bytecode magic (first 4 bytes of a *.hbc / index.android.bundle).
@@ -196,6 +245,88 @@ def load_rule_meta() -> dict[str, dict]:
         except Exception:
             pass
     return RULE_META_FALLBACK
+
+
+def known_tnt_ids() -> set[str]:
+    if not TAINT_REFERENCE.exists():
+        return {f"TNT-{n:02d}" for n in range(1, 21)}
+    text = TAINT_REFERENCE.read_text(encoding="utf-8")
+    return set(re.findall(r"^\|\s*(TNT-\d{2})\s*\|", text, re.MULTILINE))
+
+
+def load_coverage_map() -> dict:
+    if not COVERAGE_MAP.exists():
+        return {}
+    try:
+        data = json.loads(COVERAGE_MAP.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def validate_coverage_map(map_data: dict, rule_meta: dict[str, dict],
+                          tnt_ids: set[str] | None = None) -> list[str]:
+    """Return coverage-map consistency errors (issue #119)."""
+    errors: list[str] = []
+    expected = tnt_ids if tnt_ids is not None else {f"TNT-{n:02d}" for n in range(1, 21)}
+    classes = map_data.get("classes")
+    if not isinstance(classes, dict):
+        return ["coverage map missing 'classes' object"]
+    missing = sorted(expected - set(classes))
+    extra = sorted(set(classes) - expected)
+    if missing:
+        errors.append(f"TNT classes missing from coverage map: {', '.join(missing)}")
+    if extra:
+        errors.append(f"unknown TNT classes in coverage map: {', '.join(extra)}")
+    mapped_rules: set[str] = set()
+    for class_id, entry in sorted(classes.items()):
+        if not isinstance(entry, dict):
+            errors.append(f"{class_id}: coverage entry is not an object")
+            continue
+        rules = entry.get("semgrep") or []
+        if not isinstance(rules, list):
+            errors.append(f"{class_id}: semgrep must be a list of rule ids")
+            rules = []
+        manual_only = bool(entry.get("manual_only"))
+        if manual_only and rules:
+            errors.append(f"{class_id}: manual_only class lists semgrep rules")
+        if not manual_only and not rules and entry.get("flowdroid") in (None, "none"):
+            errors.append(f"{class_id}: neither Semgrep rules, FlowDroid coverage nor manual_only")
+        for rule_id in rules:
+            mapped_rules.add(rule_id)
+            if rule_id not in rule_meta:
+                errors.append(f"{class_id}: rule {rule_id!r} does not exist in mobile-taint.yaml")
+                continue
+            actual_ref = rule_meta[rule_id].get("ref_id")
+            if actual_ref != class_id:
+                errors.append(
+                    f"{class_id}: rule {rule_id!r} declares ref_id {actual_ref!r} in YAML")
+    for rule_id, meta in sorted(rule_meta.items()):
+        ref_id = meta.get("ref_id")
+        if not ref_id or ref_id not in expected:
+            errors.append(f"rule {rule_id!r} ref_id {ref_id!r} is not a known TNT-01..20 class")
+        if rule_id not in mapped_rules:
+            errors.append(f"rule {rule_id!r} is not listed in rules/taint-coverage.json")
+    return errors
+
+
+def coverage_notes(map_data: dict, trace_counts: dict[str, int] | None = None) -> list[str]:
+    classes = map_data.get("classes") if isinstance(map_data.get("classes"), dict) else {}
+    automated = sorted(cid for cid, e in classes.items() if isinstance(e, dict) and (e.get("semgrep") or []))
+    manual = sorted(cid for cid, e in classes.items() if isinstance(e, dict) and e.get("manual_only"))
+    notes = [
+        f"taint coverage: {len(automated)}/20 TNT classes have automated Semgrep rules "
+        f"({', '.join(automated)})",
+        f"taint coverage: manual-only/dynamic classes (no Semgrep rule): {', '.join(manual) or 'none'}",
+    ]
+    fd_partial = sorted(cid for cid, e in classes.items()
+                        if isinstance(e, dict) and e.get("flowdroid") in ("partial", "full"))
+    notes.append(f"taint coverage: FlowDroid starter-set mapping covers {len(fd_partial)} class(es): "
+                 f"{', '.join(fd_partial)}")
+    if trace_counts is not None:
+        notes.append("taint coverage: traces by class " + (
+            ", ".join(f"{cid}={trace_counts.get(cid, 0)}" for cid in sorted(classes)) or "none"))
+    return notes
 
 
 # --------------------------------------------------------------------------- #
@@ -531,6 +662,18 @@ def cmd_scan(args: argparse.Namespace) -> int:
         print(f"warning: {warning}", file=sys.stderr)
         notes.append(f"warning: {warning}")
 
+    coverage_map = load_coverage_map()
+    coverage_errors = validate_coverage_map(coverage_map, rule_meta) if coverage_map else ["coverage map missing or invalid"]
+    if coverage_errors:
+        for err in coverage_errors:
+            print(f"warning: taint coverage map: {err}", file=sys.stderr)
+            notes.append(f"taint coverage map warning: {err}")
+    trace_counts: dict[str, int] = {}
+    for trace in traces:
+        if trace.get("ref_id"):
+            trace_counts[trace["ref_id"]] = trace_counts.get(trace["ref_id"], 0) + 1
+    notes.extend(coverage_notes(coverage_map, trace_counts))
+
     taint_jsonl = findings_dir / "taint.jsonl"
     with open(taint_jsonl, "w", encoding="utf-8") as fh:
         for t in traces:
@@ -551,8 +694,40 @@ def cmd_scan(args: argparse.Namespace) -> int:
         lines.append("")
     report.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
+    classes_meta = {}
+    for cid, entry in sorted((coverage_map.get("classes") or {}).items()):
+        if not isinstance(entry, dict):
+            continue
+        classes_meta[cid] = {
+            "semgrep_rules": entry.get("semgrep") or [],
+            "flowdroid": entry.get("flowdroid"),
+            "manual_only": bool(entry.get("manual_only")),
+            "traces": trace_counts.get(cid, 0),
+            "notes": entry.get("notes", ""),
+            "manual_tooling": entry.get("manual_tooling", []),
+        }
+    meta = {
+        "engine": "taint_engine",
+        "traces": len(traces),
+        "semgrep_available": bool(which("semgrep")),
+        "flowdroid_available": bool(flowdroid_command()),
+        "coverage_map": "rules/taint-coverage.json",
+        "coverage_version": coverage_map.get("version"),
+        "coverage": {
+            "automated_classes": sorted(cid for cid, e in classes_meta.items() if e["semgrep_rules"]),
+            "manual_only_classes": sorted(cid for cid, e in classes_meta.items() if e["manual_only"]),
+            "trace_counts": dict(sorted(trace_counts.items())),
+            "classes": classes_meta,
+        },
+        "coverage_errors": coverage_errors,
+        "notes": notes,
+    }
+    meta_path = findings_dir / "taint.meta.json"
+    meta_path.write_text(json.dumps(meta, indent=2, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8")
+
     print(f"wrote {len(traces)} trace(s) to {taint_jsonl.relative_to(engagement.parent) if taint_jsonl.is_relative_to(engagement.parent) else taint_jsonl}")
     print(f"wrote {report.relative_to(engagement.parent) if report.is_relative_to(engagement.parent) else report}")
+    print(f"wrote {meta_path.relative_to(engagement.parent) if meta_path.is_relative_to(engagement.parent) else meta_path}")
     for n in notes:
         print(f"  {n}")
     return 0
@@ -688,6 +863,58 @@ def run_self_test() -> int:
         print(f"self-test [{'ok' if ok else 'FAIL'}] zero-trace warning only for a large empty result")
         if not ok:
             failures += 1
+
+    # Issue #119: fallback metadata and coverage map validation.
+    yaml_rules = (yaml.safe_load(SEMGREP_RULES.read_text(encoding="utf-8")).get("rules", [])
+                  if yaml is not None and SEMGREP_RULES.exists() else [])
+    if yaml_rules:
+        yaml_meta = {r["id"]: {"ref_id": (r.get("metadata") or {}).get("ref_id"),
+                               "platform": (r.get("metadata") or {}).get("platform")}
+                     for r in yaml_rules}
+        ok = RULE_META_FALLBACK == yaml_meta
+        print(f"self-test [{'ok' if ok else 'FAIL'}] stdlib rule metadata fallback matches YAML ({len(yaml_meta)} rules)")
+        if not ok:
+            failures += 1
+    else:
+        ok = len(RULE_META_FALLBACK) >= 30 and all(v["ref_id"] for v in RULE_META_FALLBACK.values())
+        print(f"self-test [{'ok' if ok else 'FAIL'}] stdlib rule metadata fallback extracts all rules")
+        if not ok:
+            failures += 1
+
+    map_data = load_coverage_map()
+    coverage_errors = validate_coverage_map(map_data, RULE_META_FALLBACK, known_tnt_ids())
+    ok = not coverage_errors and len(map_data.get("classes", {})) == 20
+    print(f"self-test [{'ok' if ok else 'FAIL'}] taint coverage map validates TNT-01..20 against YAML")
+    if not ok:
+        print(" ", coverage_errors)
+        failures += 1
+
+    bad_map = {"version": 1, "classes": {k: dict(v) for k, v in map_data.get("classes", {}).items()}}
+    bad_map["classes"].pop("TNT-13", None)
+    bad_map["classes"]["TNT-01"]["semgrep"] = ["no.such.rule"]
+    bad_errors = validate_coverage_map(bad_map, RULE_META_FALLBACK, known_tnt_ids())
+    ok = (any("TNT-13" in e and "missing" in e for e in bad_errors)
+          and any("no.such.rule" in e for e in bad_errors))
+    print(f"self-test [{'ok' if ok else 'FAIL'}] coverage map validator fails on missing TNT class/unknown rule")
+    if not ok:
+        print(" ", bad_errors)
+        failures += 1
+
+    ok = (map_flowdroid_ref("<java.lang.Class: java.lang.Class forName(java.lang.String)>") == "TNT-04"
+          and map_flowdroid_ref("<javax.crypto.spec.SecretKeySpec: void <init>(byte[],java.lang.String)>") == "TNT-11"
+          and map_flowdroid_ref("<android.util.Log: int d(java.lang.String,java.lang.String)>") == "TNT-08"
+          and map_flowdroid_ref("<android.app.PendingIntent: android.app.PendingIntent getActivity(android.content.Context,int,android.content.Intent,int)>") == "TNT-15")
+    print(f"self-test [{'ok' if ok else 'FAIL'}] flowdroid sink->ref map covers new sinks")
+    if not ok:
+        failures += 1
+
+    notes = coverage_notes(map_data, {"TNT-01": 2})
+    ok = (any("manual-only" in n and "TNT-13" in n and "TNT-18" in n and "TNT-19" in n for n in notes)
+          and any("16/20" in n or "17/20" in n for n in notes))
+    print(f"self-test [{'ok' if ok else 'FAIL'}] coverage notes expose automated vs manual-only TNT classes")
+    if not ok:
+        print(" ", notes)
+        failures += 1
 
     return 1 if failures else 0
 

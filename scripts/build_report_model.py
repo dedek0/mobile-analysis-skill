@@ -581,6 +581,18 @@ def build_model(engagement: Path) -> dict:
         trace_count = sum(1 for line in taint_path.read_text(encoding="utf-8").splitlines() if line.strip())
         if trace_count == 0:
             coverage_gaps.append("taint pre-pass produced zero traces (check for undecoded sources)")
+    taint_meta = load_json(engagement / "findings" / "taint.meta.json")
+    if isinstance(taint_meta, dict):
+        taint_cov = taint_meta.get("coverage") if isinstance(taint_meta.get("coverage"), dict) else {}
+        manual_only = sorted(str(x) for x in (taint_cov.get("manual_only_classes") or []))
+        automated = sorted(str(x) for x in (taint_cov.get("automated_classes") or []))
+        if manual_only:
+            coverage_gaps.append(
+                "taint pre-pass manual-only TNT classes (no automated rule): " + ", ".join(manual_only))
+        if automated:
+            coverage_gaps.append(
+                f"taint pre-pass automated Semgrep coverage: {len(automated)}/20 TNT classes "
+                f"({', '.join(automated)})")
     for gap in profile.get("tooling_gaps", []):
         coverage_gaps.append(f"tooling/undecoded source gap: {gap}")
     for note in untrusted_content_notes:
@@ -656,6 +668,7 @@ def build_model(engagement: Path) -> dict:
         "findings/phases.jsonl",
         "findings/history.jsonl",
         "findings/taint.jsonl",
+        "findings/taint.meta.json",
         "preflight.json",
         "target-profile.md",
         "scope.md",
@@ -794,6 +807,13 @@ def run_self_test() -> int:
         (eng / "findings" / "coverage-summary.json").write_text(
             json.dumps(coverage, indent=2) + "\n", encoding="utf-8")
         (eng / "findings" / "taint.jsonl").write_text("", encoding="utf-8")
+        (eng / "findings" / "taint.meta.json").write_text(json.dumps({
+            "traces": 0,
+            "coverage": {
+                "automated_classes": ["TNT-01", "TNT-04"],
+                "manual_only_classes": ["TNT-13", "TNT-18", "TNT-19"],
+            },
+        }), encoding="utf-8")
         (eng / "exploitation" / "AND-MOD-001.md").write_text(
             "# Prosecutor case\n## Attacker model\nRemote attacker loads a URL.\n"
             "## Attack path\n1. Victim opens link (WebActivity.java:10).\n"
@@ -875,6 +895,8 @@ def run_self_test() -> int:
 
         ok = (any("dynamic testing declined" in g for g in model["coverage_gaps"])
               and any("zero traces" in g for g in model["coverage_gaps"])
+              and any("manual-only TNT classes" in g and "TNT-13" in g for g in model["coverage_gaps"])
+              and any("automated Semgrep coverage: 2/20" in g for g in model["coverage_gaps"])
               and any("hbc-decompiler" in g for g in model["coverage_gaps"])
               and model["attack_surface"]["Exported components"] == ["- MainActivity"]
               and model["self_check"]["ok"])
