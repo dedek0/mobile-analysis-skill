@@ -141,6 +141,32 @@ def parse_profile(text: str | None) -> dict:
     }
 
 
+def parse_recon_corrections(text: str | None) -> list[str]:
+    """Return entries of the target-profile '## Corrections (by specialist)' section."""
+    if not text:
+        return []
+    in_section = False
+    lines: list[str] = []
+    for raw in text.splitlines():
+        line = raw.rstrip()
+        if line.startswith("## "):
+            if in_section:
+                break
+            if line[3:].strip().lower().startswith("corrections (by specialist)"):
+                in_section = True
+                continue
+        if not in_section:
+            continue
+        # Drop HTML comments (including the template placeholder), possibly multi-line.
+        cleaned = re.sub(r"<!--.*?-->", "", line).strip()
+        if not cleaned:
+            continue
+        cleaned = re.sub(r"^[-*]\s+", "", cleaned).strip()
+        if cleaned:
+            lines.append(cleaned)
+    return lines
+
+
 def embedded_scope_decision(scope_text: str | None) -> list[str]:
     values: list[str] = []
     if not scope_text:
@@ -342,6 +368,7 @@ def build_model(engagement: Path) -> dict:
     profile_text = (engagement / "target-profile.md").read_text(encoding="utf-8") \
         if (engagement / "target-profile.md").exists() else None
     profile = parse_profile(profile_text)
+    recon_corrections = parse_recon_corrections(profile_text)
     scope_text = (engagement / "scope.md").read_text(encoding="utf-8") \
         if (engagement / "scope.md").exists() else None
     scope_fields = parse_scope(engagement) or {}
@@ -655,6 +682,7 @@ def build_model(engagement: Path) -> dict:
         "attack_surface": profile["attack_surface"],
         "masvs_rows": masvs_rows,
         "coverage_gaps": sorted(set(coverage_gaps)),
+        "recon_corrections": recon_corrections,
         "bundle_prepasses": bundle_prepasses,
         "decompile_coverage": None if not decompile else {
             "classes_total": decompile.get("classes_total"),
@@ -684,7 +712,11 @@ def run_self_test() -> int:
         (eng / "target-profile.md").write_text(
             "# Target Profile\n## Attack surface inventory\n### Exported components\n- MainActivity\n"
             "### Network endpoints observed in strings\n- api.example.com\n"
-            "## Tooling gaps\n- hbc-decompiler missing (JS bundle not disassembled)\n",
+            "## Tooling gaps\n- hbc-decompiler missing (JS bundle not disassembled)\n"
+            "## Corrections (by specialist)\n"
+            "<!-- Specialists append one entry per disproved recon claim. -->\n"
+            "- preflight said native-android — found Hermes bundle (verified by mobile-recon-triage)\n"
+            "- endpoint api.example.com not reachable (verified by network-backend-auditor)\n",
             encoding="utf-8",
         )
         (eng / "preflight.json").write_text(json.dumps({
@@ -819,6 +851,14 @@ def run_self_test() -> int:
               and model["attack_surface"]["Exported components"] == ["- MainActivity"]
               and model["self_check"]["ok"])
         print(f"self-test [{'ok' if ok else 'FAIL'}] coverage gaps, attack surface and self-check")
+        if not ok:
+            failures += 1
+
+        ok = (model["recon_corrections"] == [
+            "preflight said native-android — found Hermes bundle (verified by mobile-recon-triage)",
+            "endpoint api.example.com not reachable (verified by network-backend-auditor)",
+        ] and parse_recon_corrections("## Corrections (by specialist)\n<!-- only placeholder -->\n\n") == [])
+        print(f"self-test [{'ok' if ok else 'FAIL'}] target-profile recon corrections parsed deterministically and ignore placeholders")
         if not ok:
             failures += 1
 
