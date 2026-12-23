@@ -86,6 +86,7 @@ from validate_findings import (  # noqa: E402  (single source of truth)
     discover_reference_dirs,
     fingerprint,
     load_known_ref_ids,
+    partition_warnings,
     validate_record,
 )
 from bundles import BUNDLES, declared_bundles  # noqa: E402  (single source of truth, issue #121)
@@ -1296,9 +1297,13 @@ def cmd_collect(args: argparse.Namespace) -> int:
                 report = Report()
                 validate_record(record, where, engagement, known_refs, report)
                 if report.warnings:
-                    for warning in report.warnings:
-                        problem(where, f"agent={writer}: {warning}")
-                    continue
+                    blocking, nonblocking = partition_warnings(report.warnings)
+                    for warning in nonblocking:
+                        print(f"warning: {where}: agent={writer}: {warning}", file=sys.stderr)
+                    if blocking:
+                        for warning in blocking:
+                            problem(where, f"agent={writer}: {warning}")
+                        continue
                 if writer != "dynamic-runtime-verifier" \
                         and record.get("agent") != writer:
                     problem(

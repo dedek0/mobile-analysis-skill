@@ -29,7 +29,7 @@ import bundles  # noqa: E402
 import cvss31  # noqa: E402
 import decision_summary as ds  # noqa: E402
 from orchestrate import history_path, parse_scope, panel_fingerprint_changes  # noqa: E402
-from validate_findings import cvss_consistency_issues  # noqa: E402
+from validate_findings import cited_skipped_classes, cvss_consistency_issues  # noqa: E402
 
 MODEL_VERSION = 1
 SEVERITY_KEYS = ["critical", "high", "medium", "low", "info"]
@@ -212,12 +212,8 @@ def decompiler_badge_for(entry: dict, coverage: dict) -> str | None:
     skipped = coverage.get("skipped_by_class") if isinstance(coverage, dict) else None
     if not isinstance(skipped, dict) or not skipped:
         return None
-    serialized = json.dumps(entry, ensure_ascii=False)
-    affected = []
-    for fqn, count in sorted(skipped.items()):
-        simple = fqn.rsplit(".", 1)[-1]
-        if fqn in serialized or re.search(rf"\b{re.escape(simple)}\b", serialized):
-            affected.append(f"{fqn} ({count} skipped)")
+    affected = [f"{fqn} ({count} skipped)"
+                for fqn, count in cited_skipped_classes(entry, skipped)]
     if not affected:
         return None
     return "part of the cited path was not decompiled: " + ", ".join(affected)

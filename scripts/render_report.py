@@ -115,25 +115,126 @@ def scope_fields(engagement: Path) -> dict[str, str]:
     return fields
 
 
+PACKAGE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_-]+)+$")
+VERSION_RE = re.compile(r"^[A-Za-z0-9_.()+-]+$")
+SHA256_RE = re.compile(r"^[a-fA-F0-9]{64}$")
+IDENTITY_HEADING_RE = re.compile(r"^##\s+Identity\s*$", re.IGNORECASE)
+LEGACY_PACKAGE_RE = re.compile(
+    r"^(?:-\s*)?[`*]?(?:package|bundle(?: id)?|applicationId)[`*]?\s*[:=]\s*"
+    r"[`*]?([A-Za-z0-9_.-]+)[`*]?\s*$",
+    re.IGNORECASE | re.MULTILINE,
+)
+LEGACY_VERSIONNAME_RE = re.compile(
+    r"^(?:-\s*)?[`*]?versionName[`*]?\s*[:=]\s*[`*]?([A-Za-z0-9_.()+-]+)",
+    re.IGNORECASE | re.MULTILINE,
+)
+LEGACY_VERSIONCODE_RE = re.compile(
+    r"^(?:-\s*)?[`*]?(?:versionCode|version|build)[`*]?\s*[:=]\s*[`*]?([A-Za-z0-9_.()+-]+)",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def parse_identity_block(profile: str) -> dict[str, str]:
+    """Parse the explicit ``## Identity`` block of target-profile.md."""
+    fields: dict[str, str] = {}
+    in_block = False
+    for raw in profile.splitlines():
+        line = raw.strip()
+        if line.startswith("#"):
+            if in_block:
+                break
+            if IDENTITY_HEADING_RE.match(line):
+                in_block = True
+            continue
+        if not in_block or not line or line.startswith("|") or line.startswith("<!--"):
+            continue
+        line = re.sub(r"^[-*]\s+", "", line)
+        match = re.match(r"^([^:]+):\s*(.*)$", line)
+        if not match:
+            continue
+        key = re.sub(r"[`*]", "", match.group(1)).strip().lower()
+        key = re.sub(r"\s+", " ", key)
+        value = re.sub(r"^[\s`*]+|[\s`*]+$", "", match.group(2)).strip()
+        if not value:
+            continue
+        if key in {"package", "bundle", "bundle id", "applicationid", "application id"}:
+            fields.setdefault("package", value)
+        elif key in {"versionname", "version name"}:
+            fields.setdefault("versionName", value)
+        elif key in {"versioncode", "version code"}:
+            fields.setdefault("versionCode", value)
+        elif key in {"artifact sha256", "artifact sha-256", "artifact_sha256"}:
+            fields.setdefault("artifact_sha256", value)
+    return fields
+
+
+def _valid_package(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    candidate = value.strip().strip("`")
+    return candidate if PACKAGE_RE.fullmatch(candidate) else None
+
+
+def _valid_version(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    candidate = value.strip().strip("`")
+    return candidate if VERSION_RE.fullmatch(candidate) else None
+
+
 def load_metadata(engagement: Path) -> dict:
     preflight = load_json(engagement / "preflight.json") or {}
+    manifest_meta = load_json(engagement / "findings" / "manifest-plist.meta.json") or {}
     profile = (engagement / "target-profile.md").read_text(encoding="utf-8") \
         if (engagement / "target-profile.md").exists() else ""
+    meta_identity = manifest_meta.get("identity") if isinstance(manifest_meta, dict) else None
+    if not isinstance(meta_identity, dict):
+        meta_identity = {}
+    identity = parse_identity_block(profile)
+
     package = None
-    first_heading = re.search(r"^#\s+Target Profile:\s*(.+)$", profile, re.MULTILINE)
-    if first_heading:
-        package = first_heading.group(1).strip()
+    for candidate in (meta_identity.get("package"), identity.get("package")):
+        package = _valid_package(candidate)
+        if package:
+            break
     if not package:
-        match = re.search(r"(?:package|bundle(?: id)?|applicationId)[:\s`]+([A-Za-z0-9_.-]+)", profile, re.I)
-        package = match.group(1) if match else None
+        first_heading = re.search(r"^#\s+Target Profile:\s*(.+)$", profile, re.MULTILINE)
+        if first_heading:
+            package = _valid_package(first_heading.group(1))
+    if not package:
+        match = LEGACY_PACKAGE_RE.search(profile)
+        if match:
+            package = _valid_package(match.group(1))
+
     version = None
-    match = re.search(r"(?:versionName|versionCode|version|build)[:\s`]+([A-Za-z0-9_.() -]+)", profile, re.I)
-    if match:
-        version = match.group(1).strip().split()[0]
+    for candidate in (
+        meta_identity.get("versionName"), identity.get("versionName"),
+    ):
+        if isinstance(candidate, str) and candidate.strip():
+            version = candidate.strip()
+            break
+    if not version:
+        match = LEGACY_VERSIONNAME_RE.search(profile)
+        if match:
+            version = _valid_version(match.group(1))
+    if not version:
+        for candidate in (
+            meta_identity.get("versionCode"), identity.get("versionCode"),
+        ):
+            if isinstance(candidate, str) and candidate.strip():
+                version = candidate.strip()
+                break
+    if not version:
+        match = LEGACY_VERSIONCODE_RE.search(profile)
+        if match:
+            version = _valid_version(match.group(1))
+
     sha = None
-    match = re.search(r"\b[a-fA-F0-9]{64}\b", profile)
-    if match:
-        sha = match.group(0).lower()
+    for candidate in (preflight.get("artifact_sha256"), identity.get("artifact_sha256")):
+        if isinstance(candidate, str) and SHA256_RE.fullmatch(candidate.strip()):
+            sha = candidate.strip().lower()
+            break
+
     tools = []
     for tool in preflight.get("tools", []) or []:
         name = tool.get("name")
@@ -389,7 +490,7 @@ def render_markdown(model: dict, ctx: dict, lang: str) -> str:
         status = enum_label(E, "status", entry.get("status"), lang)
         lines.append(
             f"| {index} | {entry['finding_id']}: {entry.get('title') or ''} | {sev} | {status} | "
-            f"{entry.get('attacker_model') or ''} | {entry.get('cvss_score') or ''} `{entry.get('cvss_vector') or ''}` | "
+            f"{entry.get('attacker_model') or ''} | {fmt_score(entry.get('cvss_score'))} `{entry.get('cvss_vector') or ''}` | "
             f"{attribution_label(model, entry['finding_id'], lang)} | {', '.join(entry.get('ref_ids') or [])} |"
         )
     lines.append("")
@@ -407,7 +508,7 @@ def render_markdown(model: dict, ctx: dict, lang: str) -> str:
                          f"**{t(L, 'L_ATTACKER', lang)}:** {entry.get('attacker_model') or ''}")
             lines.append(f"- **{t(L, 'L_ATTRIBUTION', lang)}:** {attribution_label(model, fid, lang)}")
             lines.append(f"- **{t(L, 'L_CWE', lang)}:** {entry.get('cwe') or ''} · "
-                         f"**{t(L, 'L_CVSS', lang)}:** `{entry.get('cvss_vector') or ''}` = {entry.get('cvss_score')} · "
+                         f"**{t(L, 'L_CVSS', lang)}:** `{entry.get('cvss_vector') or ''}` = {fmt_score(entry.get('cvss_score'))} · "
                          f"**{t(L, 'L_MASVS', lang)}:** {', '.join(entry.get('masvs') or [])}")
             note = severity_note(entry)
             if note:
@@ -524,12 +625,21 @@ def esc(value: object) -> str:
     return html.escape("" if value is None else str(value), quote=True)
 
 
+def fmt_score(value: object) -> str:
+    """Render a CVSS score as text, keeping a real 0.0; only None is blank."""
+    return "" if value is None else str(value)
+
+
 def render_html(model: dict, ctx: dict, lang: str) -> str:
     L = ctx["labels"]
     E = ctx["enums"]
     meta = ctx["metadata"]
     scope = ctx["scope"]
     counts = model.get("counts", {}) or {}
+    sev_groups = {s: [] for s in SEVERITY_ORDER}
+    for finding in ctx["active"]:
+        key = finding.get("final_severity") or finding.get("severity_initial") or "info"
+        sev_groups[key if key in sev_groups else "info"].append(finding)
     title = f"{t(L, 'H_TITLE', lang)}: {meta.get('package') or NEUTRAL[lang]['not_recorded']} {meta.get('version') or ''}".strip()
     parts: list[str] = [
         "<!DOCTYPE html>",
@@ -543,7 +653,14 @@ def render_html(model: dict, ctx: dict, lang: str) -> str:
         "th,td{border:1px solid #e2e8f0;padding:6px 8px;text-align:left;vertical-align:top}.muted{color:#4a5568}"
         ".filterbar{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.filterbar input,.filterbar select{padding:6px}"
         ".hidden-by-filter{display:none!important}"
-        "@media print{details.finding{display:block;break-inside:avoid}.filterbar,.back{display:none!important}}"
+        ".tabs{display:flex;gap:6px;flex-wrap:wrap;margin:18px 0;padding:6px;border:1px solid #e2e8f0;border-radius:10px;background:#f7fafc}"
+        ".tab-link{padding:6px 12px;border-radius:8px;text-decoration:none;color:#1a202c;border:1px solid transparent}"
+        ".tab-link.is-active{background:#1e3a5f;color:#fff;border-color:#1e3a5f}"
+        ".tab-panel{margin-bottom:24px}"
+        ".js-tabs .tab-panel{display:none}"
+        ".js-tabs .tab-panel.is-active{display:block}"
+        "@media print{.tabs{display:none!important}.js-tabs .tab-panel{display:block!important}"
+        "details.finding{display:block;break-inside:avoid}.filterbar,.back{display:none!important}}"
         "</style>",
         "</head><body>",
         f"<h1>{esc(title)}</h1>",
@@ -563,6 +680,20 @@ def render_html(model: dict, ctx: dict, lang: str) -> str:
     ]
     parts.append("<table><tbody>" + "".join(
         f"<tr><th>{esc(k)}</th><td>{esc(v)}</td></tr>" for k, v in meta_rows) + "</tbody></table>")
+
+    parts.append(f'<nav class="tabs" role="tablist" aria-label="{esc(t(L, "L_TABS", lang, "Report sections"))}">')
+    parts.append(
+        f'<a class="tab-link is-active" role="tab" data-tab="home" href="#tab-home" '
+        f'aria-controls="tab-home" aria-selected="true">{esc(t(L, "S_HOME", lang, "Home"))}</a>'
+    )
+    for sev_key in SEVERITY_ORDER:
+        parts.append(
+            f'<a class="tab-link" role="tab" data-tab="sev-{esc(sev_key)}" href="#tab-sev-{esc(sev_key)}" '
+            f'aria-controls="tab-sev-{esc(sev_key)}" aria-selected="false">'
+            f'{esc(enum_label(E, "severity", sev_key, lang))} ({len(sev_groups[sev_key])})</a>'
+        )
+    parts.append("</nav>")
+    parts.append('<div class="tab-panel is-active" id="tab-home" data-tab-panel="home">')
 
     sev_parts = [f"{enum_label(E, 'severity', s, lang)} {ctx['severity_counts'][s]}"
                  for s in SEVERITY_ORDER if ctx["severity_counts"][s]]
@@ -626,6 +757,7 @@ def render_html(model: dict, ctx: dict, lang: str) -> str:
         parts.append("</ul>")
     parts.append("</section>")
 
+    active_ids = {f["finding_id"] for f in ctx["active"]}
     parts.append(f"<section id=\"coverage\"><h2>{esc(t(L, 'S_COVERAGE', lang))}</h2>")
     if model.get("coverage_gaps"):
         parts.append(f"<div class=\"card\"><h3>{esc(t(L, 'L_COVERAGE_GAPS', lang, 'Coverage gaps'))}</h3><ul>"
@@ -638,8 +770,11 @@ def render_html(model: dict, ctx: dict, lang: str) -> str:
         control = str(row.get("control"))
         ids = row.get("finding_ids", []) or []
         status = "tested" if ids else "not-tested"
-        links = ", ".join(f'<a href="#f-{esc(fid)}">{esc(fid)}</a>' for fid in ids) \
-            or esc(t(L, "NONE_IDENTIFIED", lang))
+        links = ", ".join(
+            f'<a href="#f-{esc(fid)}">{esc(fid)}</a>' if fid in active_ids
+            else f'<code>{esc(fid)}</code>'
+            for fid in ids
+        ) or esc(t(L, "NONE_IDENTIFIED", lang))
         parts.append(
             f'<tr data-fact="coverage" data-control="{esc(control)}" data-coverage="{esc(status)}">'
             f"<td>{esc(control)}</td><td>{esc(status)}</td><td>{links}</td></tr>")
@@ -670,14 +805,14 @@ def render_html(model: dict, ctx: dict, lang: str) -> str:
         parts.append(
             f'<tr data-fact="finding" data-id="{esc(fid)}" data-status="{esc(status)}" '
             f'data-severity="{esc(sev_key)}" data-cwe="{esc(entry.get("cwe") or "")}" '
-            f'data-cvss="{esc(entry.get("cvss_vector") or "")}" data-score="{esc(entry.get("cvss_score") or "")}" '
+            f'data-cvss="{esc(entry.get("cvss_vector") or "")}" data-score="{esc(fmt_score(entry.get("cvss_score")))}" '
             f'data-attribution="{esc(attr_label)}">'
             f'<td class="num">{index}</td><td><a href="#f-{esc(fid)}">{esc(fid)}</a></td>'
             f'<td>{esc(entry.get("title") or "")}</td>'
             f'<td><span class="badge sev-{esc(sev_key)}">{esc(enum_label(E, "severity", sev_key, lang))}</span></td>'
             f'<td><span class="badge status-{esc(status)}">{esc(enum_label(E, "status", status, lang))}</span></td>'
             f'<td>{esc(entry.get("attacker_model") or "")}</td>'
-            f'<td class="num">{esc(entry.get("cvss_score") or "")} '
+            f'<td class="num">{esc(fmt_score(entry.get("cvss_score")))} '
             f'<span class="muted">{esc(entry.get("cvss_band") or "")}</span></td>'
             f'<td>{esc(entry.get("cwe") or "")}</td>'
             f'<td>{esc(attr_label)}</td>'
@@ -705,7 +840,6 @@ def render_html(model: dict, ctx: dict, lang: str) -> str:
 </script>
 </section>""")
 
-    active_ids = {f["finding_id"] for f in ctx["active"]}
     attribution = model.get("attribution", {}) or {}
     parts.append(f"<section id=\"attribution-split\"><h2>{esc(t(L, 'S_ATTRIBUTION', lang, 'Attribution split'))}</h2><div class=\"card\">"
                  f"<p><strong>{esc(t(L, 'L_ATTRIBUTION_SCOPE', lang))}:</strong> "
@@ -733,95 +867,6 @@ def render_html(model: dict, ctx: dict, lang: str) -> str:
             link = (f'<a href="#f-{esc(fid)}">{esc(fid)}</a>' if fid in active_ids else esc(fid))
             parts.append(f"<li>{link} <code>{esc(div.get('code'))}</code>: {esc(div.get('message'))}</li>")
         parts.append("</ul>")
-    parts.append("</div></section>")
-
-    for status_key, heading_key in (("confirmed", "S_CONFIRMED"), ("potential", "S_POTENTIAL")):
-        parts.append(f"<section id=\"{status_key}\"><h2>{esc(t(L, heading_key, lang))}</h2>")
-        entries = [f for f in ctx["active"] if f.get("status") == status_key]
-        if not entries:
-            parts.append(f"<p>{esc(t(L, 'NONE_IDENTIFIED', lang))}</p>")
-        for entry in entries:
-            fid = entry["finding_id"]
-            sev_key = entry.get("final_severity") or entry.get("severity_initial") or ""
-            narrative = neutral_narrative(entry, ctx["narratives"].get(fid), lang)
-            transcript = entry.get("transcript") or {}
-            parts.append(
-                f'<details class="finding sev-{esc(sev_key)} status-{esc(status_key)}" id="f-{esc(fid)}" open>'
-                f"<summary><span class=\"badge sev-{esc(sev_key)}\">{esc(enum_label(E, 'severity', sev_key, lang))}</span> "
-                f"<span class=\"badge status-{esc(status_key)}\">{esc(enum_label(E, 'status', status_key, lang))}</span> "
-                f"<strong>{esc(entry.get('title') or '')}</strong> <span class=\"muted\">{esc(fid)}</span></summary>"
-                f"<div class=\"body\"><div class=\"chip-row\">"
-                f"<span class=\"chip\">{esc(t(L, 'L_ATTRIBUTION', lang))}: {esc(attribution_label(model, fid, lang))}</span> "
-                f"<span class=\"chip\">{esc(t(L, 'L_CWE', lang))}: {esc(entry.get('cwe') or '')}</span> "
-                f"<span class=\"chip\">{esc(t(L, 'L_CVSS', lang))}: <code>{esc(entry.get('cvss_vector') or '')}</code> = "
-                f"{esc(entry.get('cvss_score') or '')}</span></div>")
-            note = severity_note(entry)
-            if note:
-                parts.append(f"<div class=\"severity-note\"><strong>{esc(t(L, 'L_SEVERITY_NOTE', lang))}:</strong> {esc(note)}</div>")
-            if entry.get("decompiler_badge"):
-                parts.append(f"<div class=\"severity-note\"><strong>Decompile coverage:</strong> "
-                             f"{esc(entry['decompiler_badge'])}</div>")
-            parts.append(f"<h4>{esc(t(L, 'L_DESCRIPTION', lang))}</h4><p>{esc(narrative['summary'])}</p>")
-            locations = entry.get("locations") or []
-            if locations:
-                parts.append(f"<h4>{esc(t(L, 'L_LOCATIONS', lang, 'Locations'))}</h4><ul>")
-                for loc in locations[:12]:
-                    loc_line = loc.get("line_start")
-                    line_text = f":{loc_line}" if loc_line else ""
-                    parts.append(f"<li><code>{esc(loc.get('type'))}</code> "
-                                 f"<code>{esc(loc.get('file'))}{esc(line_text)}</code> "
-                                 f"{esc(loc.get('symbol') or '')}</li>")
-                parts.append("</ul>")
-            parts.append(f"<h4>{esc(t(L, 'L_PRECONDITIONS', lang))}</h4><p>"
-                         f"{esc(transcript.get('attacker_model_statement') or NEUTRAL[lang]['not_recorded'])}</p>")
-            parts.append(f"<h4>{esc(t(L, 'L_EXPLOIT_STEPS', lang))}</h4><ol class=\"steps\">")
-            steps = attack_steps(entry)
-            if steps:
-                for step in steps:
-                    parts.append(f"<li>{esc(step)}</li>")
-            else:
-                parts.append(f"<li>{esc(t(L, 'NONE_IDENTIFIED', lang))}</li>")
-            parts.append("</ol>")
-            if status_key == "potential":
-                parts.append(f"<h4>{esc(t(L, 'L_WHY_NOT_CONFIRMED', lang))}</h4><p>"
-                             f"{esc(transcript.get('gaps_in_current_evidence') or narrative['why_it_matters'])}</p>")
-            verdicts = (entry.get("panel") or {}).get("skeptic_verdicts", []) or []
-            votes_html = ""
-            if verdicts:
-                votes_html = ("<ul class=\"panel-votes\">" + "".join(
-                    f"<li><strong>{esc(v.get('label'))}</strong>: {esc(v.get('verdict'))} "
-                    f"(well_evidenced={esc(v.get('well_evidenced'))}, closes_path={esc(v.get('closes_path'))})"
-                    f"{(' — ' + esc(v.get('reason'))) if v.get('reason') else ''}</li>"
-                    for v in verdicts) + "</ul>")
-            parts.append(f"<h4>{esc(t(L, 'L_PANEL_VOTES', lang, 'Panel votes'))}</h4>{votes_html or '<p>' + esc(NEUTRAL[lang]['not_recorded']) + '</p>'}")
-            parts.append(f"<h4>{esc(t(L, 'L_PANEL', lang))}</h4><blockquote>"
-                         f"{esc(narrative['panel_verdict_sentence'])} "
-                         f'<a href="../exploitation/{esc(fid)}.md">{esc(t(L, "L_TRANSCRIPT", lang))}</a></blockquote>')
-            fix = entry.get("fix_verification") or {}
-            acceptance = fix.get("acceptance_criterion") or NEUTRAL[lang]["acceptance"]
-            remediation = fix.get("remediation") or t(L, "L_FIX", lang)
-            retest = fix.get("retest")
-            parts.append(f"<div class=\"fix-block\"><h4>{esc(t(L, 'L_FIX', lang))}</h4>"
-                         f"<p><strong>{esc(t(L, 'L_ACCEPTANCE', lang))}:</strong> {esc(acceptance)}</p>"
-                         f"<p>{esc(remediation)}</p>"
-                         + (f"<p><strong>Retest:</strong> <code>{esc(retest)}</code></p>" if retest else "")
-                         + "</div>")
-            parts.append(f'<a class="back" href="#findings-summary">{esc(t(L, "L_BACK_TO_TOP", lang))}</a>')
-            parts.append("</div></details>")
-        parts.append("</section>")
-
-    parts.append(f"<section id=\"informational\"><h2>{esc(t(L, 'S_INFO', lang))}</h2><div class=\"card\">")
-    info_entries = [f for f in ctx["active"] if f.get("status") not in {"confirmed", "potential"}]
-    if not info_entries:
-        parts.append(f"<p>{esc(t(L, 'NONE_IDENTIFIED', lang))}</p>")
-    for entry in info_entries:
-        fid = entry["finding_id"]
-        status = entry.get("status") or ""
-        parts.append(
-            f'<div class="appendix-item" id="f-{esc(fid)}"><strong>{esc(fid)}</strong> '
-            f'<span class="badge status-{esc(status)}">{esc(enum_label(E, "status", status, lang))}</span> '
-            f'{esc(entry.get("title") or "")} <span class="muted">· {esc(", ".join(entry.get("ref_ids") or []))} · '
-            f'{esc(t(L, "L_ATTRIBUTION", lang))}: {esc(attribution_label(model, fid, lang))}</span></div>')
     parts.append("</div></section>")
 
     parts.append(f"<section id=\"plan\"><h2>{esc(t(L, 'S_PLAN', lang))}</h2><table><thead><tr>"
@@ -903,7 +948,155 @@ def render_html(model: dict, ctx: dict, lang: str) -> str:
 
     parts.append(f"<section id=\"appendix-e\"><h2>{esc(t(L, 'S_APPX_E', lang))}</h2>"
                  f"<div class=\"card\"><p>{esc(t(L, 'NOT_APPLICABLE', lang))}</p></div></section>")
-    parts.append("</body></html>")
+    parts.append("</div>")
+
+    for sev_key in SEVERITY_ORDER:
+        entries = sev_groups[sev_key]
+        panel_id = f"tab-sev-{sev_key}"
+        parts.append(f'<div class="tab-panel" id="{esc(panel_id)}" data-tab-panel="sev-{esc(sev_key)}">')
+        parts.append(
+            f"<section id=\"severity-{esc(sev_key)}\"><h2>{esc(enum_label(E, 'severity', sev_key, lang))} "
+            f"({len(entries)})</h2>"
+        )
+        if not entries:
+            parts.append(f"<p>{esc(t(L, 'NONE_IDENTIFIED', lang))}</p>")
+        for entry in entries:
+            fid = entry["finding_id"]
+            status_key = entry.get("status") or ""
+            if status_key in {"confirmed", "potential"}:
+                sev_key_card = entry.get("final_severity") or entry.get("severity_initial") or sev_key
+                narrative = neutral_narrative(entry, ctx["narratives"].get(fid), lang)
+                transcript = entry.get("transcript") or {}
+                parts.append(
+                    f'<details class="finding sev-{esc(sev_key_card)} status-{esc(status_key)}" id="f-{esc(fid)}" open>'
+                    f"<summary><span class=\"badge sev-{esc(sev_key_card)}\">{esc(enum_label(E, 'severity', sev_key_card, lang))}</span> "
+                    f"<span class=\"badge status-{esc(status_key)}\">{esc(enum_label(E, 'status', status_key, lang))}</span> "
+                    f"<strong>{esc(entry.get('title') or '')}</strong> <span class=\"muted\">{esc(fid)}</span></summary>"
+                    f"<div class=\"body\"><div class=\"chip-row\">"
+                    f"<span class=\"chip\">{esc(t(L, 'L_ATTRIBUTION', lang))}: {esc(attribution_label(model, fid, lang))}</span> "
+                    f"<span class=\"chip\">{esc(t(L, 'L_CWE', lang))}: {esc(entry.get('cwe') or '')}</span> "
+                    f"<span class=\"chip\">{esc(t(L, 'L_CVSS', lang))}: <code>{esc(entry.get('cvss_vector') or '')}</code> = "
+                    f"{esc(fmt_score(entry.get('cvss_score')))}</span></div>")
+                note = severity_note(entry)
+                if note:
+                    parts.append(f"<div class=\"severity-note\"><strong>{esc(t(L, 'L_SEVERITY_NOTE', lang))}:</strong> {esc(note)}</div>")
+                if entry.get("decompiler_badge"):
+                    parts.append(f"<div class=\"severity-note\"><strong>Decompile coverage:</strong> "
+                                 f"{esc(entry['decompiler_badge'])}</div>")
+                parts.append(f"<h4>{esc(t(L, 'L_DESCRIPTION', lang))}</h4><p>{esc(narrative['summary'])}</p>")
+                locations = entry.get("locations") or []
+                if locations:
+                    parts.append(f"<h4>{esc(t(L, 'L_LOCATIONS', lang, 'Locations'))}</h4><ul>")
+                    for loc in locations[:12]:
+                        loc_line = loc.get("line_start")
+                        line_text = f":{loc_line}" if loc_line else ""
+                        parts.append(f"<li><code>{esc(loc.get('type'))}</code> "
+                                     f"<code>{esc(loc.get('file'))}{esc(line_text)}</code> "
+                                     f"{esc(loc.get('symbol') or '')}</li>")
+                    parts.append("</ul>")
+                parts.append(f"<h4>{esc(t(L, 'L_PRECONDITIONS', lang))}</h4><p>"
+                             f"{esc(transcript.get('attacker_model_statement') or NEUTRAL[lang]['not_recorded'])}</p>")
+                parts.append(f"<h4>{esc(t(L, 'L_EXPLOIT_STEPS', lang))}</h4><ol class=\"steps\">")
+                steps = attack_steps(entry)
+                if steps:
+                    for step in steps:
+                        parts.append(f"<li>{esc(step)}</li>")
+                else:
+                    parts.append(f"<li>{esc(t(L, 'NONE_IDENTIFIED', lang))}</li>")
+                parts.append("</ol>")
+                if status_key == "potential":
+                    parts.append(f"<h4>{esc(t(L, 'L_WHY_NOT_CONFIRMED', lang))}</h4><p>"
+                                 f"{esc(transcript.get('gaps_in_current_evidence') or narrative['why_it_matters'])}</p>")
+                verdicts = (entry.get("panel") or {}).get("skeptic_verdicts", []) or []
+                votes_html = ""
+                if verdicts:
+                    votes_html = ("<ul class=\"panel-votes\">" + "".join(
+                        f"<li><strong>{esc(v.get('label'))}</strong>: {esc(v.get('verdict'))} "
+                        f"(well_evidenced={esc(v.get('well_evidenced'))}, closes_path={esc(v.get('closes_path'))})"
+                        f"{(' — ' + esc(v.get('reason'))) if v.get('reason') else ''}</li>"
+                        for v in verdicts) + "</ul>")
+                parts.append(f"<h4>{esc(t(L, 'L_PANEL_VOTES', lang, 'Panel votes'))}</h4>{votes_html or '<p>' + esc(NEUTRAL[lang]['not_recorded']) + '</p>'}")
+                parts.append(f"<h4>{esc(t(L, 'L_PANEL', lang))}</h4><blockquote>"
+                             f"{esc(narrative['panel_verdict_sentence'])} "
+                             f'<a href="../exploitation/{esc(fid)}.md">{esc(t(L, "L_TRANSCRIPT", lang))}</a></blockquote>')
+                fix = entry.get("fix_verification") or {}
+                acceptance = fix.get("acceptance_criterion") or NEUTRAL[lang]["acceptance"]
+                remediation = fix.get("remediation") or t(L, "L_FIX", lang)
+                retest = fix.get("retest")
+                parts.append(f"<div class=\"fix-block\"><h4>{esc(t(L, 'L_FIX', lang))}</h4>"
+                             f"<p><strong>{esc(t(L, 'L_ACCEPTANCE', lang))}:</strong> {esc(acceptance)}</p>"
+                             f"<p>{esc(remediation)}</p>"
+                             + (f"<p><strong>Retest:</strong> <code>{esc(retest)}</code></p>" if retest else "")
+                             + "</div>")
+                parts.append(f'<a class="back" href="#findings-summary">{esc(t(L, "L_BACK_TO_TOP", lang))}</a>')
+                parts.append("</div></details>")
+            else:
+                parts.append(
+                    f'<div class="appendix-item" id="f-{esc(fid)}"><strong>{esc(fid)}</strong> '
+                    f'<span class="badge status-{esc(status_key)}">{esc(enum_label(E, "status", status_key, lang))}</span> '
+                    f'{esc(entry.get("title") or "")} <span class="muted">· {esc(", ".join(entry.get("ref_ids") or []))} · '
+                    f'{esc(t(L, "L_ATTRIBUTION", lang))}: {esc(attribution_label(model, fid, lang))}</span></div>')
+        parts.append("</section></div>")
+
+    parts.append("""<script>
+(function(){
+  var root=document.documentElement;
+  var tabs=Array.prototype.slice.call(document.querySelectorAll('.tabs [role="tab"]'));
+  var panels=Array.prototype.slice.call(document.querySelectorAll('.tab-panel'));
+  if(!tabs.length||!panels.length) return;
+  root.classList.add('js-tabs');
+  var printActive='home';
+  function activate(name){
+    tabs.forEach(function(tab){
+      var on=tab.getAttribute('data-tab')===name;
+      tab.classList.toggle('is-active',on);
+      tab.setAttribute('aria-selected',on?'true':'false');
+      if(on) tab.removeAttribute('tabindex'); else tab.setAttribute('tabindex','-1');
+    });
+    panels.forEach(function(panel){
+      panel.classList.toggle('is-active',panel.getAttribute('data-tab-panel')===name);
+    });
+  }
+  function targetPanel(el){
+    if(!el) return null;
+    if(el.classList && el.classList.contains('tab-panel')) return el.getAttribute('data-tab-panel');
+    var panel=el.closest ? el.closest('.tab-panel') : null;
+    return panel ? panel.getAttribute('data-tab-panel') : null;
+  }
+  function reveal(el){
+    var name=targetPanel(el);
+    if(name) activate(name);
+    var details=el && (el.tagName==='DETAILS' ? el : (el.closest ? el.closest('details') : null));
+    if(details) details.open=true;
+  }
+  function fromHash(){
+    var id=decodeURIComponent((location.hash||'').slice(1));
+    if(!id) return;
+    var el=document.getElementById(id);
+    if(el) reveal(el);
+  }
+  document.addEventListener('click', function(ev){
+    var link=ev.target && ev.target.closest ? ev.target.closest('a[href^="#"]') : null;
+    if(!link) return;
+    var id=decodeURIComponent(link.getAttribute('href').slice(1));
+    if(!id) return;
+    var el=document.getElementById(id);
+    if(!el) return;
+    reveal(el);
+  });
+  window.addEventListener('hashchange', fromHash);
+  window.addEventListener('beforeprint', function(){
+    var current=document.querySelector('.tab-panel.is-active');
+    printActive=current ? current.getAttribute('data-tab-panel') : 'home';
+    panels.forEach(function(panel){panel.classList.add('is-active');});
+    Array.prototype.forEach.call(document.querySelectorAll('details'), function(d){d.open=true;});
+  });
+  window.addEventListener('afterprint', function(){ activate(printActive||'home'); });
+  fromHash();
+  if(!document.querySelector('.tab-panel.is-active')) activate('home');
+})();
+</script>
+</body></html>""")
     return "\n".join(parts) + "\n"
 
 
@@ -943,7 +1136,10 @@ def run_self_test() -> int:
             "tools": [{"name": "jadx", "version": "1.5.0", "available": True}],
         }), encoding="utf-8")
         (eng / "target-profile.md").write_text(
-            "# Target Profile: com.example.app\nSHA-256: " + "a" * 64 + "\nversionName: 1.2.3\n",
+            "# Target Profile: com.example.app\n## Identity\n\n"
+            "package: com.example.app\nversionName: 1.2.3\n"
+            "artifact sha256: " + "a" * 64 + "\n"
+            "signing certificate sha256: " + "b" * 64 + "\n",
             encoding="utf-8")
         model = {
             "model_version": 1, "engagement": eng.name,
@@ -1058,6 +1254,78 @@ def run_self_test() -> int:
         ok = ("**Recon corrections:** not recorded" in md_en
               and "Recon corrections:</strong> not recorded" in html_en)
         print(f"self-test [{'ok' if ok else 'FAIL'}] empty recon corrections render the neutral label")
+        if not ok:
+            failures += 1
+
+        # Issue #150: structured metadata sources, explicit identity, no generic hash guesses.
+        meta_eng = Path(tmp) / "engagement-meta"
+        (meta_eng / "findings").mkdir(parents=True)
+        meta_eng.joinpath("preflight.json").write_text(json.dumps({
+            "platform": "android", "primary_stack": "native-android",
+            "artifact_sha256": "c" * 64, "tools": [],
+        }), encoding="utf-8")
+        meta_eng.joinpath("findings", "manifest-plist.meta.json").write_text(json.dumps({
+            "identity": {"package": "com.meta.app", "versionName": "9.9.9", "versionCode": "99"},
+        }), encoding="utf-8")
+        meta_eng.joinpath("target-profile.md").write_text(
+            "# Target Profile: Golden Demo App\n"
+            "## Identity\npackage: com.fallback.app\nversionName: 1.0.0\n"
+            "signing certificate sha256: " + "d" * 64 + "\n",
+            encoding="utf-8")
+        metadata = load_metadata(meta_eng)
+        ok = (metadata["package"] == "com.meta.app"
+              and metadata["version"] == "9.9.9"
+              and metadata["sha256"] == "c" * 64)
+        print(f"self-test [{'ok' if ok else 'FAIL'}] manifest-plist identity and preflight artifact SHA win over profile fallbacks")
+        if not ok:
+            failures += 1
+
+        meta_eng.joinpath("preflight.json").write_text(json.dumps({
+            "platform": "android", "primary_stack": "native-android", "tools": [],
+        }), encoding="utf-8")
+        meta_eng.joinpath("findings", "manifest-plist.meta.json").write_text(json.dumps({
+            "identity": {"package": "", "versionName": "", "versionCode": ""},
+        }), encoding="utf-8")
+        meta_eng.joinpath("target-profile.md").write_text(
+            "# Target Profile: com.example-ios.app\n"
+            "## Identity\npackage: com.example-ios.app\nversionName: 4.5.6\n"
+            "signing certificate sha256: " + "e" * 64 + "\n"
+            "targetSdkVersion: 34\nminSdkVersion: 23\n"
+            "## Attack surface\n- src/Main.kt:10\n",
+            encoding="utf-8")
+        metadata = load_metadata(meta_eng)
+        ok = (metadata["package"] == "com.example-ios.app"
+              and metadata["version"] == "4.5.6"
+              and metadata["sha256"] is None)
+        print(f"self-test [{'ok' if ok else 'FAIL'}] empty raw-archive identity falls back to explicit Identity and never invents a cert SHA")
+        if not ok:
+            failures += 1
+
+        meta_eng.joinpath("target-profile.md").write_text(
+            "# Target Profile: App Name (not a package)\n"
+            "targetSdkVersion: 34\nminSdkVersion: 23\nversionName: 4.5.6\n"
+            "| package | com.table.row.app |\n"
+            "SHA-256: " + "f" * 64 + "\n",
+            encoding="utf-8")
+        metadata = load_metadata(meta_eng)
+        ok = (metadata["package"] is None
+              and metadata["version"] == "4.5.6"
+              and metadata["sha256"] is None)
+        print(f"self-test [{'ok' if ok else 'FAIL'}] app-name headings and table rows are not accepted as package identity")
+        if not ok:
+            failures += 1
+
+        meta_eng.joinpath("target-profile.md").write_text(
+            "# Target Profile: My App\n"
+            "## Identity\npackage: com.identity.app\nversionName: 2.0.0\n"
+            "artifact sha256: " + "a" * 64 + "\n"
+            "signing certificate sha256: " + "b" * 64 + "\n",
+            encoding="utf-8")
+        metadata = load_metadata(meta_eng)
+        ok = (metadata["package"] == "com.identity.app"
+              and metadata["version"] == "2.0.0"
+              and metadata["sha256"] == "a" * 64)
+        print(f"self-test [{'ok' if ok else 'FAIL'}] signing certificate SHA is never reported as the artifact SHA")
         if not ok:
             failures += 1
 

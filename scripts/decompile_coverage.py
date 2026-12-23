@@ -21,6 +21,8 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 
+from profile_sections import upsert_profile_section
+
 STUB_RE = re.compile(r"Method not decompiled|Method dump skipped", re.IGNORECASE)
 METHOD_DECL_RE = re.compile(
     r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:public|private|protected|static|final|abstract|native|synchronized|open|override|suspend|inline|\s)+"
@@ -29,6 +31,8 @@ METHOD_DECL_RE = re.compile(
 )
 CONTROL_RE = re.compile(r"^\s*(?:if|for|while|switch|catch|else|return|new|throw|do|synchronized)\b")
 PROFILE_MARK = "## Decompile coverage (issue #83)"
+PROFILE_START = "<!-- decompile-coverage:start -->"
+PROFILE_END = "<!-- decompile-coverage:end -->"
 
 
 def class_fqn(path: Path, source_root: Path, text: str) -> str:
@@ -110,16 +114,14 @@ def update_profile(engagement: Path, summary: dict) -> None:
                  "`jadx --show-bad-code -d decompiled-fallback app.apk` or "
                  "`apktool d -s -o smali-out app.apk` then read "
                  "`smali-out/smali/<path>/<Class>.smali` (or `baksmali d classes.dex -o smali-out`).")
-    section = "\n".join(lines) + "\n"
-    if path.exists():
-        text = path.read_text(encoding="utf-8")
-        if PROFILE_MARK in text:
-            head = text.split(PROFILE_MARK, 1)[0].rstrip() + "\n\n"
-            path.write_text(head + section, encoding="utf-8")
-        else:
-            path.write_text(text.rstrip() + "\n\n" + section, encoding="utf-8")
-    else:
-        path.write_text(section, encoding="utf-8")
+    body = "\n".join(lines)
+    upsert_profile_section(
+        path,
+        start_sentinel=PROFILE_START,
+        end_sentinel=PROFILE_END,
+        body=body,
+        legacy_marks=(PROFILE_MARK,),
+    )
 
 
 def run_self_test() -> int:
@@ -152,6 +154,25 @@ def run_self_test() -> int:
               and "--show-bad-code" in profile and "smali" in profile
               and "Methods: " in profile and "skipped" in profile)
         print(f"self-test [{'ok' if ok else 'FAIL'}] decompile coverage counts stubs, affected packages and writes profile summary")
+        if not ok:
+            failures += 1
+        # Issue #143: rerunning preserves sections below and is idempotent.
+        (engagement / "target-profile.md").write_text(
+            "# Target Profile: com.example.app\n\n## Attack surface\n- MainActivity\n\n"
+            "## Corrections (by specialist)\n- corrected claim\n\n"
+            "## Untrusted instruction-like content\n- note\n",
+            encoding="utf-8",
+        )
+        update_profile(engagement, summary)
+        once = (engagement / "target-profile.md").read_text(encoding="utf-8")
+        update_profile(engagement, summary)
+        twice = (engagement / "target-profile.md").read_text(encoding="utf-8")
+        ok = (once == twice
+              and "--show-bad-code" in twice
+              and "## Attack surface" in twice
+              and "## Corrections (by specialist)" in twice
+              and "## Untrusted instruction-like content" in twice)
+        print(f"self-test [{'ok' if ok else 'FAIL'}] decompile profile update is idempotent and preserves sections below")
         if not ok:
             failures += 1
     return 1 if failures else 0

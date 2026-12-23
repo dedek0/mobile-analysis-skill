@@ -407,7 +407,7 @@ It writes reproducible traces to `findings/taint.jsonl` (each with rule id, refe
 | [`exploitability-skeptic`](agents/exploitability-skeptic.md) | 4 | [`severity-rating.md`](skills/mobile-analysis-skill/references/severity-rating.md) |
 | [`report-synthesizer`](agents/report-synthesizer.md) | 5 | Optional narrative writer (`report/narrative/<id>.json`) + render/parity orchestration; the deterministic renderer consumes [`report-model.json`](scripts/build_report_model.py) and the blocks/labels in [`report-template.md`](skills/mobile-analysis-skill/references/report-template.md), [`report-template.html`](skills/mobile-analysis-skill/references/report-template.html) and [`report-i18n.md`](skills/mobile-analysis-skill/references/report-i18n.md) |
 
-Every specialist agent gets `Read, Grep, Glob, Bash, Write`: enough to decompile, grep, and instrument, never blanket `Edit` on a target's source. The prosecutor, skeptic, and report-synthesizer are deliberately scoped to `Read`/`Grep`/`Glob`/`Write` only (no `Bash`). They adjudicate from evidence the specialists already gathered rather than generating new evidence unilaterally; if they need more, they say so and the orchestrator loops back to a specialist instead. The deterministic renderer's HTML deliverable is navigable, filterable and print-safe offline: per-finding anchors, cross-links, dashboard, severity hierarchy and the panel's proven exploit steps all come from data the pipeline already recorded. A small inline script only filters the findings table; the report remains usable with JavaScript disabled, and no CDN, external font or external script is involved.
+Every specialist agent gets `Read, Grep, Glob, Bash, Write`: enough to decompile, grep, and instrument, never blanket `Edit` on a target's source. The prosecutor, skeptic, and report-synthesizer are deliberately scoped to `Read`/`Grep`/`Glob`/`Write` only (no `Bash`). They adjudicate from evidence the specialists already gathered rather than generating new evidence unilaterally; if they need more, they say so and the orchestrator loops back to a specialist instead. The deterministic renderer's HTML deliverable is navigable, filterable and print-safe offline: per-finding anchors, cross-links, dashboard, severity hierarchy and the panel's proven exploit steps all come from data the pipeline already recorded. A Home summary tab plus severity tabs provide progressive navigation, and a small inline script only switches tabs and filters the findings table; the report remains usable with JavaScript disabled, and no CDN, external font or external script is involved.
 
 ## Repository layout
 
@@ -576,7 +576,7 @@ A checked-in golden fixture shows the actual report output without running an au
 - [English Markdown](tests/fixtures/golden-report/final-report.en.md) · [Portuguese Markdown](tests/fixtures/golden-report/final-report.pt-BR.md)
 - [What the fixture pins](tests/fixtures/golden-report/README.md)
 
-The HTML is fully self-contained and opens locally with no server or network. A small inline script only filters the findings table; everything is readable and printable without JavaScript. It is also what makes the report printable/PDF-safe.
+The HTML is fully self-contained and opens locally with no server or network. A Home summary tab plus severity tabs and a small inline script provide progressive navigation and findings-table filtering; everything is readable and printable without JavaScript. It is also what makes the report printable/PDF-safe.
 
 **Output** (in `engagement-<slug>/`):
 
@@ -584,7 +584,7 @@ The HTML is fully self-contained and opens locally with no server or network. A 
 - `findings/findings.jsonl`, `findings/by-agent/<agent-id>.jsonl`, `findings/taint.jsonl`, `findings/history.jsonl` — merged findings (from per-agent files), per-specialist outputs, taint/Hermes traces and decision history.
 - `findings/decision-summary.json`, `findings/coverage-summary.json`, `findings/report-model.json`, `findings/decompile-coverage.json` — deterministic decision/coverage/report-model summaries and decompiler failure coverage.
 - `exploitation/<id>.md` + `*.prosecutor.json` / `*.skeptic-*.json` — panel transcript and machine-readable verdicts.
-- `report/final-report.{en,pt-BR}.{html,md}` + optional `report/narrative/*.json` — the deliverable. The HTML is navigable and filterable: dashboard, `#f-<finding_id>` anchors, cross-links from the summary/top-3/plan/coverage table, attribution split, divergences, coverage gaps, severity-colored cards, open Confirmed/Potential cards with locations, panel votes, explicit exploit steps, fix/retest criteria and CWE + CVSS 3.1 per finding. Only a small inline filter script is used; no external JS is loaded.
+- `report/final-report.{en,pt-BR}.{html,md}` + optional `report/narrative/*.json` — the deliverable. The HTML is tabbed, navigable and filterable: Home summary + severity tabs, dashboard, `#f-<finding_id>` anchors, cross-links from the summary/top-3/plan/coverage table, attribution split, divergences, coverage gaps, severity-colored cards, open Confirmed/Potential cards with locations, panel votes, explicit exploit steps, fix/retest criteria and CWE + CVSS 3.1 per finding. Only small inline scripts for tabs and filtering are used; no external JS is loaded.
 
 `engagement-*/` is gitignored — never commit one.
 
