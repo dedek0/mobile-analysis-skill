@@ -580,7 +580,7 @@ O que este toolkit deliberadamente **não** faz, por design: transformar um acha
 
 - Análise estática é majoritariamente de leitura e vai perder qualquer coisa que só se manifeste em runtime (vários checks de resiliência da Parte C de `advanced-attacks.md`, bypass de gate biométrico, confirmação de bypass de pinning) a menos que a Fase 3 rode com um dispositivo/emulador real conectado. O relatório diz claramente quando essa fase foi pulada.
 - O painel de exploração reduz, mas não elimina, falsos positivos e falsos negativos. É uma checagem adversarial estruturada, não um sistema de prova formal. Trate `Confirmado` como "um revisor cuidadoso tentou muito derrubar isto e não conseguiu", não como garantia matemática.
-- Achados de lógica de negócio e condição de corrida são frequentemente `Potencial` por natureza; muitos precisam de teste ao vivo com requisições concorrentes contra um backend real, fora do escopo de um engagement apenas estático/dispositivo.
+- Achados de lógica de negócio e condição de corrida são frequentemente `Potencial` por natureza; muitos precisam de teste ao vivo com requisições concorrentes contra um backend real, fora do escopo de um engagement apenas estático/dispositivo. O bundle [`race-condition-scan`](#bundle-complementar-scan-de-condições-de-corrida) pode fechar esse ciclo com um replay limitado e opt-in quando o host da API está explicitamente autorizado; caso contrário, o achado permanece `Potencial` com um plano de replay exato.
 - O taint do Semgrep é em grande parte intraprocedural; fluxos profundos interprocedurais/lifecycle/aliasing precisam de FlowDroid (configurado) ou do rastreamento manual de call-graph do `taint-flow-analyst`. Bundles Hermes exigem `hbc-decompiler` para serem significativos (caso contrário, só extração de strings é possível).
 - As checklists de referência são minuciosas, mas não exaustivas; plataformas mobile mudam. Trate `skills/mobile-analysis-skill/references/*.md` como um ponto de partida vivo.
 
@@ -607,6 +607,8 @@ Somente contra um alvo que você está realmente autorizado a testar. Veja [Auto
 ## Contribuindo
 
 Os testes de regressão offline do hardening de painel/relatório ficam em `tests/test_regressions.py` (execute com `python3 tests/test_regressions.py`; ligado ao CI).
+
+A checagem de paridade estrutural EN/PT-BR roda com `python3 scripts/check_docs_parity.py` e `python3 scripts/check_docs_parity.py --self-test`; mantenha os dois READMEs estruturalmente sincronizados ao editá-los.
 
 Issues e PRs são bem-vindos: novos IDs de checklist conforme as plataformas evoluem, cobertura adicional específica de framework, prompts mais afiados para o painel adversarial, ou correções em qualquer coisa que exagere ou subestime. Veja [`CONTRIBUTING.md`](CONTRIBUTING.md) para o formato de arquivo de agente, o mapeamento de permissões Claude Code ↔ opencode, o fluxo de checklists e a matriz completa de testes locais. `agents/*.md` é canônico — depois de editar um, rode:
 

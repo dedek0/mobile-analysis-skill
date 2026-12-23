@@ -15,6 +15,11 @@ this file holds the contributor-facing details.
   by hand.
 - Keep the report templates and `report-i18n.md` in lockstep: EN and PT-BR must
   state the same facts, and `scripts/check_report_parity.py` must print `OK`.
+- Keep `README.md` and `README.pt-BR.md` structurally in sync (commands, paths,
+  links/anchors, issue refs, tables, headings); `scripts/check_docs_parity.py`
+  must print `OK`. Allowed differences (localized anchor slugs, the mutual
+  README cross-link, translated comments in bash/tree fences) are documented in
+  that script's docstring.
 - Do not add external stylesheets, CDNs, webfonts or external scripts to the report
   templates. A small inline `<script>` is allowed only for client-side table filtering
   (issue #63); the report must remain fully usable with JavaScript disabled and open
@@ -109,6 +114,8 @@ python3 scripts/decompile_coverage.py --self-test
 python3 tests/test_regressions.py
 python3 scripts/preflight.py --self-test
 python3 scripts/check_report_parity.py --self-test
+python3 scripts/check_docs_parity.py --self-test
+python3 scripts/check_docs_parity.py
 python3 scripts/check_refs.py --self-test
 python3 scripts/check_refs.py
 python3 scripts/taint_engine.py --self-test
