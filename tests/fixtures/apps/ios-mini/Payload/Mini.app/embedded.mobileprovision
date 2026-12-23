@@ -1,0 +1,13 @@
+CMS<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>ExpirationDate</key>
+	<string>2030-01-01T00:00:00Z</string>
+	<key>Name</key>
+	<string>Mini Development Profile</string>
+	<key>ProvisionsAllDevices</key>
+	<true/>
+</dict>
+</plist>
+CMSEND

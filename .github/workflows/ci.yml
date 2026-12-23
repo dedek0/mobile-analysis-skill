@@ -55,6 +55,11 @@ jobs:
       - name: Regression suite for panel/report hardening (issue #73)
         run: python3 tests/test_regressions.py
 
+      - name: Detection eval fixtures (issue #120)
+        run: |
+          python3 tests/test_evals.py --self-test
+          python3 tests/test_evals.py
+
       - name: Self-test the stack/tooling preflight (issue #13)
         run: python3 scripts/preflight.py --self-test
 

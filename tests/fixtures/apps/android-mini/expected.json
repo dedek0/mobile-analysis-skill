@@ -1,0 +1,69 @@
+{
+  "fixture": "android-mini",
+  "platform": "android",
+  "stack": "native-android",
+  "routing_required_contains": [
+    "android-manifest-auditor",
+    "taint-flow-analyst"
+  ],
+  "deterministic": {
+    "manifest_plist": {
+      "producer": "scripts/manifest_plist_scan.py",
+      "rules": [
+        "MAN-01",
+        "MAN-02",
+        "MAN-03",
+        "MAN-04",
+        "MAN-06",
+        "MAN-07",
+        "MAN-08",
+        "MAN-09",
+        "MAN-11",
+        "MAN-12",
+        "MAN-13",
+        "MAN-19",
+        "MAN-21"
+      ]
+    },
+    "taint": {
+      "producer": "scripts/taint_engine.py",
+      "tool": "semgrep",
+      "refs": [
+        "TNT-01"
+      ]
+    },
+    "bundle_prepasses": [
+      {
+        "bundle": "api-surface-scan",
+        "producer": "skills/api-surface-scan/scripts/surface_scan.py",
+        "rules": [
+          "API-01",
+          "API-05",
+          "API-06",
+          "API-14",
+          "API-18"
+        ]
+      }
+    ]
+  },
+  "must_not_find": [
+    {
+      "producer": "api-surface-scan",
+      "where": {
+        "host": "app.firebaseio.com"
+      },
+      "field": "attribution",
+      "equals": "first_party"
+    }
+  ],
+  "llm_pipeline": {
+    "ref_ids": [
+      "STO-01",
+      "WEB-02"
+    ],
+    "producers": [
+      "webview-security-auditor",
+      "storage-crypto-auditor"
+    ]
+  }
+}

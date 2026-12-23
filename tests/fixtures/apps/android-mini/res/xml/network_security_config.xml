@@ -1,0 +1,7 @@
+<?xml version="1.0"?>
+<network-security-config>
+  <base-config cleartextTrafficPermitted="true">
+    <trust-anchors><certificates src="user" /></trust-anchors>
+  </base-config>
+  <debug-overrides />
+</network-security-config>

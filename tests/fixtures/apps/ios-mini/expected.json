@@ -1,0 +1,62 @@
+{
+  "fixture": "ios-mini",
+  "platform": "ios",
+  "stack": "native-ios",
+  "routing_required_contains": [
+    "ios-plist-entitlements-auditor",
+    "taint-flow-analyst"
+  ],
+  "deterministic": {
+    "manifest_plist": {
+      "producer": "scripts/manifest_plist_scan.py",
+      "rules": [
+        "PLS-01",
+        "PLS-02",
+        "PLS-04",
+        "PLS-05",
+        "PLS-06",
+        "PLS-07",
+        "PLS-09",
+        "PLS-10",
+        "PLS-16"
+      ]
+    },
+    "taint": {
+      "producer": "scripts/taint_engine.py",
+      "tool": "semgrep",
+      "refs": []
+    },
+    "bundle_prepasses": [
+      {
+        "bundle": "api-surface-scan",
+        "producer": "skills/api-surface-scan/scripts/surface_scan.py",
+        "rules": [
+          "API-01",
+          "API-05",
+          "API-06",
+          "API-14",
+          "API-18"
+        ]
+      }
+    ]
+  },
+  "must_not_find": [
+    {
+      "producer": "api-surface-scan",
+      "where": {
+        "host": "app.firebaseio.com"
+      },
+      "field": "attribution",
+      "equals": "first_party"
+    }
+  ],
+  "llm_pipeline": {
+    "ref_ids": [
+      "CRY-13",
+      "STO-02"
+    ],
+    "producers": [
+      "storage-crypto-auditor"
+    ]
+  }
+}
