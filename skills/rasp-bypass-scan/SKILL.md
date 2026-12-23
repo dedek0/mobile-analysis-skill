@@ -104,6 +104,13 @@ its own.
 
 ## Specialist prompt template
 
+Render the prompt with `python3 "$TOOLKIT_DIR/scripts/prompt_builder.py" resilience-anti-tamper-auditor \
+  --artifact <abs> --engagement engagement-<slug>/ --ids <ids> \
+  --bundle rasp-bypass-scan --reference rasp-bypass-playbook.md \
+  --reference finding-guide.md --candidate findings/rasp-candidates.jsonl \
+  --title-language <en|pt-BR>`.
+
+
 > Target: `<path>`. Engagement: `<dir>`. Coverage: targeted-check — RASP bypass
 > feasibility. Platform: `<android|ios|both>`.
 >
