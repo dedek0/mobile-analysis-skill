@@ -109,6 +109,8 @@ python3 scripts/decompile_coverage.py --self-test
 python3 tests/test_regressions.py
 python3 scripts/preflight.py --self-test
 python3 scripts/check_report_parity.py --self-test
+python3 scripts/check_refs.py --self-test
+python3 scripts/check_refs.py
 python3 scripts/taint_engine.py --self-test
 python3 skills/rasp-bypass-scan/scripts/rasp_scan.py --self-test
 python3 skills/race-condition-scan/scripts/race_scan.py --self-test
