@@ -35,6 +35,7 @@ SELF_TESTS = [
     SCRIPTS / "check_report_parity.py",
     SCRIPTS / "check_refs.py",
     SCRIPTS / "check_docs_parity.py",
+    SCRIPTS / "manifest_plist_scan.py",
     SCRIPTS / "taint_engine.py",
     ROOT / "skills" / "rasp-bypass-scan" / "scripts" / "rasp_scan.py",
     ROOT / "skills" / "race-condition-scan" / "scripts" / "race_scan.py",

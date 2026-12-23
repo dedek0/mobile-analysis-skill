@@ -69,6 +69,9 @@ jobs:
       - name: Self-test the taint engine normalizers
         run: python3 scripts/taint_engine.py --self-test
 
+      - name: Self-test the manifest/plist base pre-pass (issue #118)
+        run: python3 scripts/manifest_plist_scan.py --self-test
+
       - name: Reference/agent cross-check lint (issue #125)
         run: |
           python3 scripts/check_refs.py --self-test

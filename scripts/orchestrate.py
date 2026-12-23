@@ -1701,6 +1701,8 @@ def cmd_phase(args: argparse.Namespace) -> int:
         bundle = args.phase.split(":", 1)[1]
         meta_arg = getattr(args, "meta", None)
         bundle_meta = (BUNDLES.get(bundle) or {}).get("meta")
+        if bundle_meta is None and bundle == "manifest-plist":
+            bundle_meta = "manifest-plist.meta.json"
         candidate = Path(meta_arg) if meta_arg else (
             engagement / "findings" / bundle_meta if bundle_meta else None)
         if candidate is not None and not candidate.is_absolute() and not candidate.exists():
@@ -1921,6 +1923,31 @@ def _validate_coverage(engagement: Path, records: list[dict]) -> int:
                     print(f"error: bundle '{bundle}' pre-pass meta changed after it was recorded "
                           f"(stale record); re-run the pre-pass and record {phase_name} again")
                     problems += 1
+
+    platform = str(preflight.get("platform") or "").lower()
+    if platform in {"android", "ios", "both"}:
+        base_phase = "prepass:manifest-plist"
+        base_state = states.get(base_phase, {})
+        if base_state.get("state") != "done":
+            print("error: base manifest/plist pre-pass not recorded for a full audit "
+                  f"(record with: orchestrate.py phase <engagement>/ {base_phase} "
+                  "--by scripts/manifest_plist_scan.py --meta findings/manifest-plist.meta.json)")
+            problems += 1
+        else:
+            base_meta_path = base_state.get("meta_path")
+            if base_meta_path:
+                current_path = Path(base_meta_path)
+                if not current_path.is_absolute():
+                    current_path = engagement / current_path
+                if not current_path.exists():
+                    print(f"error: base pre-pass meta file missing: {base_meta_path} (stale record)")
+                    problems += 1
+                else:
+                    current_sha = hashlib.sha256(current_path.read_bytes()).hexdigest()
+                    if base_state.get("meta_sha256") and current_sha != base_state.get("meta_sha256"):
+                        print("error: base pre-pass meta changed after it was recorded (stale record); "
+                              "re-run the pre-pass and record prepass:manifest-plist again")
+                        problems += 1
 
     if states.get("panel", {}).get("state") != "done":
         print("error: Phase 4 panel not recorded for a full audit (decide records it automatically; "
@@ -3157,6 +3184,42 @@ def run_self_test() -> int:
             cmd_validate(argparse.Namespace(engagement=eng, coverage=True))
         ok = "stale record" in buf.getvalue()
         print(f"self-test [{'ok' if ok else 'FAIL'}] validate --coverage flags a stale bundle pre-pass meta file")
+        if not ok:
+            failures += 1
+
+    # Issue #118: base manifest/plist pre-pass is required for full-audit on Android/iOS.
+    with tempfile.TemporaryDirectory() as tmp:
+        eng = Path(tmp) / "engagement-manifest-prepass"
+        (eng / "findings").mkdir(parents=True)
+        scope_path(eng).write_text(
+            "# Scope\n- Authorization: own-app\n- Coverage: full-audit\n"
+            "- Target: com.example.app\n- Dynamic testing: none\n", encoding="utf-8")
+        save_findings(eng, [])
+        phases_path(eng).write_text("", encoding="utf-8")
+        record_phase(eng, "recon-triage", "mobile-recon-triage")
+        record_phase(eng, "preflight", "scripts/preflight.py")
+        record_phase(eng, "taint-prepass", "scripts/taint_engine.py")
+        (eng / "preflight.json").write_text(json.dumps({
+            "platform": "android", "primary_stack": "native-android",
+            "allow_missing": False, "missing_required": [], "routing": {"required": []},
+        }), encoding="utf-8")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            cmd_validate(argparse.Namespace(engagement=eng, coverage=True))
+        ok = "prepass:manifest-plist" in buf.getvalue()
+        print(f"self-test [{'ok' if ok else 'FAIL'}] validate --coverage requires prepass:manifest-plist for Android full-audit")
+        if not ok:
+            failures += 1
+        meta_path = eng / "findings" / "manifest-plist.meta.json"
+        meta_path.write_text(json.dumps({"input_mode": "decompiled-tree", "warnings": []}), encoding="utf-8")
+        rc = cmd_phase(argparse.Namespace(
+            engagement=eng, phase="prepass:manifest-plist", start=False, done=True,
+            by="scripts/manifest_plist_scan.py", meta=None))
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            cmd_validate(argparse.Namespace(engagement=eng, coverage=True))
+        ok = rc == 0 and "prepass:manifest-plist" not in buf.getvalue()
+        print(f"self-test [{'ok' if ok else 'FAIL'}] validate --coverage accepts a recorded base manifest/plist pre-pass")
         if not ok:
             failures += 1
 
