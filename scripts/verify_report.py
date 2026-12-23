@@ -5,7 +5,8 @@ Unlike check_report_parity.py (which compares EN vs PT-BR against each other),
 this checks the facts in both languages against the deterministic model:
 
 - declared severity/status counts equal the model counts (separately);
-- summary table IDs equal the model's distinct IDs (no merged IDs as rows);
+- summary table IDs equal the model's distinct active IDs (false positives are
+  only in Appendix A, never summary rows);
 - every potential/confirmed finding has exactly one card/anchor in HTML and one
   heading in Markdown; every informational/candidate item has an appendix item;
   false positives have no card/anchor;
@@ -87,6 +88,43 @@ def parse_series_counts(text: str, labels: dict, enums: dict, lang: str) -> dict
     }
 
 
+def parse_html_badge_counts(text: str) -> dict[str, dict[str, int]]:
+    """Read machine-readable status/severity badges emitted by render_report."""
+    out = {"status": {}, "severity": {}}
+    status_re = re.compile(
+        r'data-fact="status-count"[^>]*data-status="([^"]+)"[^>]*data-count="(\d+)"'
+    )
+    severity_re = re.compile(
+        r'data-fact="severity-count"[^>]*data-severity="([^"]+)"[^>]*data-count="(\d+)"'
+    )
+    for value, count in status_re.findall(text):
+        out["status"][value] = int(count)
+    for value, count in severity_re.findall(text):
+        out["severity"][value] = int(count)
+    return out
+
+
+def html_structure_problems(text: str, lang: str) -> list[str]:
+    """Check offline/no-JS invariants and full fragment-link resolution."""
+    problems: list[str] = []
+    ids = set(re.findall(r'\bid="([^"]+)"', text))
+    for fragment in re.findall(r'href="#([^"]*)"', text):
+        if fragment and fragment not in ids:
+            problems.append(f"MISMATCH html ({lang}): link href=\"#{fragment}\" resolves to no id")
+    if re.search(r"<script\b[^>]*\bsrc\s*=", text, re.IGNORECASE):
+        problems.append(f"MISMATCH html ({lang}): external script element is not allowed")
+    if re.search(r"<link\b[^>]*\bhref\s*=", text, re.IGNORECASE):
+        problems.append(f"MISMATCH html ({lang}): external link element is not allowed")
+    if re.search(r"@import\b", text, re.IGNORECASE):
+        problems.append(f"MISMATCH html ({lang}): CSS @import is not allowed")
+    for tag in re.findall(r'<div\b[^>]*class="[^"]*\btab-panel\b[^"]*"[^>]*>', text):
+        if re.search(r"\bhidden\b", tag) or re.search(r"display\s*:\s*none", tag):
+            problems.append(
+                f"MISMATCH html ({lang}): tab panel must be visible in the base no-JS markup"
+            )
+    return problems
+
+
 def parse_md_summary_ids(text: str) -> list[str]:
     ids: list[str] = []
     for line in text.splitlines():
@@ -110,7 +148,9 @@ def verify(report_dir: Path, model_path: Path) -> list[str]:
     labels, enums = load_i18n()
     findings = model.get("findings", []) or []
     by_id = {f["finding_id"]: f for f in findings if f.get("finding_id")}
-    distinct_ids = sorted(by_id)
+    active_ids = sorted(
+        fid for fid, entry in by_id.items() if entry.get("status") != "false-positive"
+    )
     canonicals = model.get("canonicals", {}) or {}
     merged_ids = {dup for absorbed in canonicals.values() for dup in absorbed}
     counts = model.get("counts", {}) or {}
@@ -145,13 +185,26 @@ def verify(report_dir: Path, model_path: Path) -> list[str]:
 
             if ext == "html":
                 raw = load_html(text)
+                problems.extend(html_structure_problems(text, lang))
+                badge_counts = parse_html_badge_counts(text)
+                for series, expected in (("severity", model_sev), ("status", model_status)):
+                    for value, expected_count in expected.items():
+                        got = badge_counts[series].get(value)
+                        if got is None:
+                            problems.append(
+                                f"MISMATCH html ({lang}): missing declared {series} count badge "
+                                f"for {value!r}")
+                        elif got != expected_count:
+                            problems.append(
+                                f"MISMATCH html ({lang}): declared {series} count badge for {value!r} "
+                                f"is {got}, model says {expected_count}")
                 row_ids = [row["id"] for row in raw["findings"]]
                 if len(row_ids) != len(set(row_ids)):
                     problems.append(f"MISMATCH html ({lang}): duplicate summary row ID(s)")
-                if sorted(row_ids) != distinct_ids:
+                if sorted(row_ids) != active_ids:
                     problems.append(
-                        f"MISMATCH html ({lang}): summary IDs {sorted(row_ids)} != model distinct IDs "
-                        f"{distinct_ids}")
+                        f"MISMATCH html ({lang}): summary IDs {sorted(row_ids)} != model active IDs "
+                        f"{active_ids}")
                 for merged in sorted(merged_ids):
                     if merged in row_ids:
                         problems.append(
@@ -167,9 +220,12 @@ def verify(report_dir: Path, model_path: Path) -> list[str]:
                         if count != 1:
                             problems.append(
                                 f"MISMATCH html ({lang}): {fid} ({status}) has {count} card anchor(s), expected 1")
-                        elif not re.search(rf'<details[^>]*id="f-{re.escape(fid)}"', text):
+                        elif not re.search(rf'<details[^>]*\bid="f-{re.escape(fid)}"[^>]*>', text):
                             problems.append(
                                 f"MISMATCH html ({lang}): {fid} anchor is not a finding card")
+                        elif not re.search(rf'<details[^>]*\bid="f-{re.escape(fid)}"[^>]*\bopen\b', text):
+                            problems.append(
+                                f"MISMATCH html ({lang}): {fid} finding card is not open in the base markup")
                     elif status == "false-positive":
                         if count != 0:
                             problems.append(
@@ -212,10 +268,10 @@ def verify(report_dir: Path, model_path: Path) -> list[str]:
                                     f"computes {computed}")
             else:
                 summary_ids = parse_md_summary_ids(text)
-                if sorted(summary_ids) != distinct_ids:
+                if sorted(summary_ids) != active_ids:
                     problems.append(
-                        f"MISMATCH md ({lang}): summary IDs {sorted(summary_ids)} != model distinct IDs "
-                        f"{distinct_ids}")
+                        f"MISMATCH md ({lang}): summary IDs {sorted(summary_ids)} != model active IDs "
+                        f"{active_ids}")
                 for merged in sorted(merged_ids):
                     if merged in summary_ids:
                         problems.append(
@@ -294,10 +350,10 @@ def run_self_test() -> int:
             "scope": {"coverage": "full-audit", "dynamic_testing": "none",
                       "targeted_concern": None, "embedded_module_scope": []},
             "counts": {
-                "records_total": 2, "merged_count": 0, "distinct_count": 2,
+                "records_total": 3, "merged_count": 0, "distinct_count": 3,
                 "severity_counts": {"critical": 0, "high": 1, "medium": 0, "low": 0, "info": 0},
                 "status_counts": {"confirmed": 1, "potential": 0, "informational": 1,
-                                  "false-positive": 0, "candidate": 0, "under-review": 0},
+                                  "false-positive": 1, "candidate": 0, "under-review": 0},
             },
             "canonicals": {},
             "findings": [
@@ -321,13 +377,30 @@ def run_self_test() -> int:
                  "attribution": None, "evidence_count": 0,
                  "transcript": None,
                  "panel": {"prosecutor": None, "skeptic_verdicts": [], "fingerprint_changed": []}},
+                {"finding_id": "AND-VRF-003", "title": "Refuted issue", "platform": "android",
+                 "status": "false-positive", "severity_initial": "medium", "final_severity": "medium",
+                 "severity_if_real": None, "attacker_model": "remote", "cwe": "CWE-200",
+                 "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+                 "cvss_score": 5.3, "cvss_band": "medium", "cvss_flags": [],
+                 "masvs": ["MASVS-CRYPTO"], "ref_ids": ["MAN-01"], "agent": "a",
+                 "notes": "skeptic refuted the path", "attribution": None, "evidence_count": 1,
+                 "transcript": {"attacker_model_statement": "remote",
+                                "attack_path_steps": [],
+                                "gaps_in_current_evidence": "path closed",
+                                "proposed_severity_statement": None},
+                 "panel": {"prosecutor": None, "skeptic_verdicts": [{
+                     "label": "skeptic-1", "verdict": "refuted", "reason": "path closed",
+                     "well_evidenced": True, "closes_path": True, "checked": True}],
+                     "fingerprint_changed": []}},
             ],
             "top_risks": [{"finding_id": "AND-VRF-001", "status": "confirmed",
                            "final_severity": "high", "cvss_score": 8.8}],
             "divergences": [],
-            "attribution": {"first_party": ["AND-VRF-001", "AND-VRF-002"], "embedded": [],
-                            "modules": [], "scope_decision": []},
-            "attack_surface": {}, "masvs_rows": [], "coverage_gaps": [], "phases": [],
+            "attribution": {"first_party": ["AND-VRF-001", "AND-VRF-002", "AND-VRF-003"],
+                            "embedded": [], "modules": [], "scope_decision": []},
+            "attack_surface": {},
+            "masvs_rows": [{"control": "MASVS-CRYPTO", "finding_ids": ["AND-VRF-003"]}],
+            "coverage_gaps": [], "phases": [],
             "self_check": {"ok": True, "problems": []},
         }
         model_path = eng / "findings" / "report-model.json"
@@ -335,7 +408,11 @@ def run_self_test() -> int:
         render(eng)
         problems = verify(eng / "report", model_path)
         ok = not problems
-        print(f"self-test [{'ok' if ok else 'FAIL'}] correct report passes verify_report against the model")
+        html_en = (eng / "report" / "final-report.en.html").read_text(encoding="utf-8")
+        ok = (ok and 'href="#f-AND-VRF-003"' not in html_en
+              and '<code>AND-VRF-003</code>' in html_en
+              and 'id="f-AND-VRF-003"' not in html_en)
+        print(f"self-test [{'ok' if ok else 'FAIL'}] correct report passes verify_report against the model (FP excluded from summary/anchors)")
         if not ok:
             failures += 1
             for problem in problems:

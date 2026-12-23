@@ -61,7 +61,9 @@ jobs:
           python3 tests/test_evals.py
 
       - name: Self-test the stack/tooling preflight (issue #13)
-        run: python3 scripts/preflight.py --self-test
+        run: |
+          python3 scripts/profile_sections.py --self-test
+          python3 scripts/preflight.py --self-test
 
       - name: Self-test the report parity checker
         run: python3 scripts/check_report_parity.py --self-test

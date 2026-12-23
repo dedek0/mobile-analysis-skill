@@ -34,6 +34,13 @@ Before you unpack, hash, or read anything from the target artifact, read `engage
 Write `engagement-<slug>/target-profile.md`:
 ```markdown
 # Target Profile: <app name / package id or bundle id>
+## Identity
+<!-- Explicit machine-readable identity block (issue #150). Use these exact labels; keep the artifact SHA-256 and the signing certificate SHA-256 distinct. Record the artifact SHA-256 of the analyzed file itself; never put the certificate hash under "artifact sha256". Write "unknown" when a field cannot be determined. -->
+package: <package id / bundle id or unknown>
+versionName: <versionName / CFBundleShortVersionString or unknown>
+versionCode: <versionCode / CFBundleVersion or unknown>
+artifact sha256: <SHA-256 of the analyzed artifact file, or unknown>
+signing certificate sha256: <signing certificate SHA-256 from apksigner/codesign, or unknown>
 ## Platform & framework
 ...
 ## Attack surface inventory
