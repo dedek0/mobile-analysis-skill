@@ -53,6 +53,9 @@ SECRET_RE = re.compile(
     r"(AIza[0-9A-Za-z_\-]{20,}|sk_(?:live|test)_[A-Za-z0-9]+|AKIA[0-9A-Z]{16}|"
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{20,})"
 )
+# Synthetic fixture token, assembled at runtime so the repository does not contain
+# a literal that looks like a real Google API key (secret-scanning false positive).
+FAKE_GOOGLE_KEY = "AIza" + "SyA1234567890abcdefghijklmnopqrstuv"
 ANDS = "http://schemas.android.com/apk/res/android"
 
 
@@ -1037,7 +1040,7 @@ def run_self_test() -> int:
         dec = eng / "decompiled"
         (dec / "res" / "xml").mkdir(parents=True)
         (dec / "res" / "values").mkdir(parents=True)
-        manifest = '''<?xml version="1.0" encoding="utf-8"?>
+        manifest = f'''<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.example.mini" android:versionCode="7" android:versionName="1.0" android:sharedUserId="shared.uid">
     <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="29" />
@@ -1072,7 +1075,7 @@ def run_self_test() -> int:
             android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:value="@xml/file_paths" />
         </provider>
-        <meta-data android:name="com.google.android.gms.google_api_key" android:value="AIzaSyA1234567890abcdefghijklmnopqrstuv" />
+        <meta-data android:name="com.google.android.gms.google_api_key" android:value="{FAKE_GOOGLE_KEY}" />
     </application>
 </manifest>
 '''
@@ -1087,7 +1090,7 @@ def run_self_test() -> int:
             '<?xml version="1.0"?>\n<paths>\n  <root-path name="root" path="." />\n</paths>\n',
             encoding="utf-8")
         (dec / "res" / "values" / "strings.xml").write_text(
-            '<resources>\n  <string name="google_api_key">AIzaSyA1234567890abcdefghijklmnopqrstuv</string>\n</resources>\n',
+            f'<resources>\n  <string name="google_api_key">{FAKE_GOOGLE_KEY}</string>\n</resources>\n',
             encoding="utf-8")
         result, written = scan_target(dec, eng)
         rules = {c["rule_id"] for c in result["candidates"]}
@@ -1103,8 +1106,8 @@ def run_self_test() -> int:
         md_text = written["md"].read_text(encoding="utf-8")
         manual = [c for c in result["candidates"] if c["rule_id"] == "MAN-04"]
         ok = (bool(manual) and all(c["source_ref"].startswith("decompiled/AndroidManifest.xml:") for c in manual)
-              and "AIzaSyA1234567890abcdefghijklmnopqrstuv" not in jsonl_text
-              and "AIzaSyA1234567890abcdefghijklmnopqrstuv" not in md_text
+              and FAKE_GOOGLE_KEY not in jsonl_text
+              and FAKE_GOOGLE_KEY not in md_text
               and "[masked sha256:" in jsonl_text)
         print(f"self-test [{'ok' if ok else 'FAIL'}] Android source_refs carry lines, defaults and masked secrets")
         if not ok:
@@ -1153,7 +1156,7 @@ def run_self_test() -> int:
             "NSUserActivityTypes": ["com.example.mini.view"],
             "NSExtension": {"RequestsOpenAccess": True},
             "WKAppBoundDomains": ["example.com"],
-            "API_KEY": "AIzaSyA1234567890abcdefghijklmnopqrstuv",
+            "API_KEY": FAKE_GOOGLE_KEY,
         }
         (app / "Info.plist").write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_XML))
         entitlements = {
@@ -1178,7 +1181,7 @@ def run_self_test() -> int:
             print("  missing:", sorted(expected_ios - rules_ios), "unexpected:", sorted(rules_ios - known))
             failures += 1
         ios_jsonl = written_ios["jsonl"].read_text(encoding="utf-8")
-        ok = "AIzaSyA1234567890abcdefghijklmnopqrstuv" not in ios_jsonl
+        ok = FAKE_GOOGLE_KEY not in ios_jsonl
         print(f"self-test [{'ok' if ok else 'FAIL'}] iOS plist secrets are masked in output")
         if not ok:
             failures += 1
