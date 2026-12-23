@@ -96,6 +96,13 @@ values, no finding-ID prefix outside `<PLATFORM>-<DOMAIN>-<NNN>`.
 
 ## Specialist prompt template
 
+Render the prompt with `python3 "$TOOLKIT_DIR/scripts/prompt_builder.py" supply-chain-framework-auditor \
+  --artifact <abs> --engagement engagement-<slug>/ --ids <ids> \
+  --bundle sdk-audit --reference sdk-audit.md --reference behaviour-playbook.md \
+  --reference compliance-playbook.md --reference finding-guide.md \
+  --candidate findings/sdk-inventory.jsonl --title-language <en|pt-BR>`.
+
+
 > Target: `<path>`. Engagement: `<dir>`. Coverage: targeted-check — third-party
 > SDK audit. Platform: `<android|ios|both>`.
 >

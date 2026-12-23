@@ -131,6 +131,13 @@ Entries are hosts or `*.suffix` wildcards (wildcards match subdomains only, neve
 
 ## Specialist prompt template
 
+Render the prompt with `python3 "$TOOLKIT_DIR/scripts/prompt_builder.py" business-logic-auditor \
+  --artifact <abs> --engagement engagement-<slug>/ --ids <ids> \
+  --bundle race-condition-scan --reference concurrency-race.md \
+  --reference finding-guide.md --candidate findings/race-candidates.jsonl \
+  --title-language <en|pt-BR>`.
+
+
 > Target: `<path>`. Engagement: `<dir>`. Coverage: targeted-check —
 > concurrency/race feasibility. Platform: `<android|ios|both>`.
 >

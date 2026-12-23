@@ -107,6 +107,13 @@ It **is not** an unpacker or a binary-diffing framework. It adds no agent to the
 
 ## Specialist prompt template
 
+Render the prompt with `python3 "$TOOLKIT_DIR/scripts/prompt_builder.py" supply-chain-framework-auditor \
+  --artifact <abs> --engagement engagement-<slug>/ --ids <ids> \
+  --bundle native-lib-recon --reference native-libs.md --reference stack-playbooks.md \
+  --reference finding-guide.md --candidate findings/native-libs.jsonl \
+  --title-language <en|pt-BR>`.
+
+
 > Target: `<path>`. Engagement: `<dir>`. Coverage: targeted-check — native
 > library provenance/analysis. Platform: `<android|ios>`.
 >
