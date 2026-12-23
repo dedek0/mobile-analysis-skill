@@ -90,6 +90,8 @@ Rules:
 | `L_ATTRIBUTION` | Attribution | Atribuição |
 | `H_ATTRIBUTION` | Attribution | Atribuição |
 | `L_ATTRIBUTION_SCOPE` | Embedded-module scope | Escopo de módulos embarcados |
+| `S_HOME` | Home | Início |
+| `L_TABS` | Report sections | Seções do relatório |
 | `S_DASHBOARD` | Dashboard | Painel |
 | `S_ATTRIBUTION` | Attribution split | Separação por atribuição |
 | `S_DIVERGENCES` | Divergences and procedure | Divergências e procedimento |

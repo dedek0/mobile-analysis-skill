@@ -166,7 +166,11 @@ def compare(name: str, left: dict, right: dict, problems: list[str]) -> None:
                 except ValueError as exc:
                     problems.append(f"MISMATCH {name} {row['id']} ({label}): invalid CVSS `{row['cvss']}`: {exc}")
                     continue
-                if row["score"] and float(row["score"]) != computed:
+                if not row["score"]:
+                    problems.append(
+                        f"MISMATCH {name} {row['id']} ({label}): score is empty but vector computes {computed}"
+                    )
+                elif float(row["score"]) != computed:
                     problems.append(
                         f"MISMATCH {name} {row['id']} ({label}): score {row['score']} but vector computes {computed}"
                     )
