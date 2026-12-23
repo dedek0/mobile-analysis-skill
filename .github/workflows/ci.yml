@@ -61,6 +61,11 @@ jobs:
       - name: Self-test the report parity checker
         run: python3 scripts/check_report_parity.py --self-test
 
+      - name: Docs parity check (EN/PT-BR README, issue #123)
+        run: |
+          python3 scripts/check_docs_parity.py --self-test
+          python3 scripts/check_docs_parity.py
+
       - name: Self-test the taint engine normalizers
         run: python3 scripts/taint_engine.py --self-test
 

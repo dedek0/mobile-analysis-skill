@@ -349,7 +349,7 @@ Two gates keep an engagement honest about what actually ran (issue #13):
 - `exploitation/<id>.prosecutor.json` — `{finding_id, proposed_severity, attacker_model, static_unambiguous}`
 - `exploitation/<id>.skeptic-<label>.json` — exact schema per verdict above
 
-and applies severity-rating.md mechanically (e.g. one well-evidenced `refuted` wins over a majority of `stands`; `critical`/`high` needs three skeptic passes; ambiguity never rounds up to `Confirmed`). False positives keep `final_severity` only as a hypothetical `severity_if_real` (issue #84); `decision_summary.py` excludes them from severity counts/distribution/top-risk ranking and reports them in Appendix A with their defeating fact.
+and applies `severity-rating.md` mechanically (e.g. one well-evidenced `refuted` wins over a majority of `stands`; `critical`/`high` needs three skeptic passes; ambiguity never rounds up to `Confirmed`). False positives keep `final_severity` only as a hypothetical `severity_if_real` (issue #84); `decision_summary.py` excludes them from severity counts/distribution/top-risk ranking and reports them in Appendix A with their defeating fact.
 
 ### Taint engine (`scripts/taint_engine.py`)
 
@@ -607,6 +607,8 @@ Only against a target you're actually authorized to test. See [Authorization & L
 ## Contributing
 
 Offline regression tests for the panel/report hardening live in `tests/test_regressions.py` (run with `python3 tests/test_regressions.py`; wired into CI).
+
+The EN/PT-BR docs parity check runs with `python3 scripts/check_docs_parity.py` and `python3 scripts/check_docs_parity.py --self-test`; keep both READMEs structurally in sync when editing them.
 
 Issues and PRs welcome: new checklist IDs as platforms evolve, additional framework-specific coverage, sharper adversarial-panel prompts, or corrections to anything that over- or under-claims. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the agent file format, the Claude Code ↔ opencode tool-grant mapping, the checklist workflow and the full local test matrix. `agents/*.md` is canonical — after editing one, run:
 
